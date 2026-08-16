@@ -1,16 +1,66 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 import type { ChartResponse, Interval } from "@/lib/types";
 import { INTERVAL_SPECS } from "@/lib/yahoo/limits";
 
-interface CacheEntry {
-  data: ChartResponse;
+// 차트 데이터 외부 스토어: 같은 종목+주기를 보는 모든 컴포넌트가
+// 항목을 공유해 중복 요청을 막는다 (종목 상세 헤더/차트, 홈 배지 공용).
+
+interface Entry {
+  data: ChartResponse | null;
+  error: string | null;
   fetchedAt: number;
+  inFlight: boolean;
 }
 
-// 탭 전환/주기 왕복 대비 클라이언트 단기 캐시 (모듈 스코프 — 페이지 이동에도 유지)
-const cache = new Map<string, CacheEntry>();
+const EMPTY_ENTRY: Entry = { data: null, error: null, fetchedAt: 0, inFlight: false };
+
+const store = new Map<string, Entry>();
+const listeners = new Set<() => void>();
+
+function emit() {
+  listeners.forEach((l) => l());
+}
+
+function subscribe(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+function keyOf(symbol: string, interval: Interval) {
+  return `${symbol}|${interval}`;
+}
+
+export function ensureChartData(symbol: string, interval: Interval, force = false): void {
+  const key = keyOf(symbol, interval);
+  const entry = store.get(key);
+  const ttlMs = INTERVAL_SPECS[interval].ttlSeconds * 1000;
+  if (entry?.inFlight) return;
+  if (!force && entry?.data && Date.now() - entry.fetchedAt < ttlMs) return;
+
+  store.set(key, { ...(entry ?? EMPTY_ENTRY), error: null, inFlight: true });
+  emit();
+
+  fetch(`/api/chart?symbol=${encodeURIComponent(symbol)}&interval=${interval}`)
+    .then(async (res) => {
+      const body = await res.json();
+      if (!res.ok) throw new Error(body?.error?.message ?? "차트를 불러오지 못했어요");
+      store.set(key, { data: body, error: null, fetchedAt: Date.now(), inFlight: false });
+    })
+    .catch((e: unknown) => {
+      const prev = store.get(key);
+      store.set(key, {
+        data: prev?.data ?? null, // 갱신 실패 시 기존 데이터 유지 (SWR)
+        error: e instanceof Error ? e.message : "차트를 불러오지 못했어요",
+        fetchedAt: prev?.fetchedAt ?? 0,
+        inFlight: false,
+      });
+    })
+    .finally(emit);
+}
 
 export interface ChartDataState {
   data: ChartResponse | null;
@@ -20,50 +70,23 @@ export interface ChartDataState {
 }
 
 export function useChartData(symbol: string | null, interval: Interval): ChartDataState {
-  const [data, setData] = useState<ChartResponse | null>(null);
-  const [loading, setLoading] = useState(!!symbol);
-  const [error, setError] = useState<string | null>(null);
-  const [tick, setTick] = useState(0);
-  const abortRef = useRef<AbortController | null>(null);
+  const key = symbol ? keyOf(symbol, interval) : null;
+  const entry = useSyncExternalStore(
+    subscribe,
+    () => (key ? (store.get(key) ?? EMPTY_ENTRY) : EMPTY_ENTRY),
+    () => EMPTY_ENTRY
+  );
 
   useEffect(() => {
-    if (!symbol) return;
-    const key = `${symbol}|${interval}`;
-    const ttlMs = INTERVAL_SPECS[interval].ttlSeconds * 1000;
-    const cached = cache.get(key);
-    if (cached && Date.now() - cached.fetchedAt < ttlMs) {
-      setData(cached.data);
-      setLoading(false);
-      setError(null);
-      return;
-    }
-    // 캐시가 오래됐어도 우선 보여주고 뒤에서 갱신 (SWR)
-    if (cached) setData(cached.data);
-    else setData(null);
+    if (symbol) ensureChartData(symbol, interval);
+  }, [symbol, interval]);
 
-    const controller = new AbortController();
-    abortRef.current?.abort();
-    abortRef.current = controller;
-    setLoading(true);
-    setError(null);
-
-    fetch(`/api/chart?symbol=${encodeURIComponent(symbol)}&interval=${interval}`, {
-      signal: controller.signal,
-    })
-      .then(async (res) => {
-        const body = await res.json();
-        if (!res.ok) throw new Error(body?.error?.message ?? "차트를 불러오지 못했어요");
-        cache.set(key, { data: body, fetchedAt: Date.now() });
-        setData(body);
-      })
-      .catch((e: unknown) => {
-        if (e instanceof DOMException && e.name === "AbortError") return;
-        setError(e instanceof Error ? e.message : "차트를 불러오지 못했어요");
-      })
-      .finally(() => setLoading(false));
-
-    return () => controller.abort();
-  }, [symbol, interval, tick]);
-
-  return { data, loading, error, refetch: () => setTick((t) => t + 1) };
+  return {
+    data: entry.data,
+    loading: !!symbol && (entry.inFlight || (!entry.data && !entry.error)),
+    error: entry.error,
+    refetch: () => {
+      if (symbol) ensureChartData(symbol, interval, true);
+    },
+  };
 }

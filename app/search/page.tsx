@@ -4,56 +4,69 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import type { SearchResult } from "@/lib/types";
 import { hasHangul, searchKrx } from "@/lib/krx/search";
-import { addRecentSearch, addRecentSymbol, getRecent, removeRecentSearch } from "@/lib/storage/recent";
+import { useStorageValue } from "@/lib/hooks/useStorage";
+import {
+  EMPTY_RECENT,
+  RECENT_KEY,
+  addRecentSearch,
+  addRecentSymbol,
+  removeRecentSearch,
+  type RecentData,
+} from "@/lib/storage/recent";
+
+interface ResultsFor {
+  query: string;
+  items: SearchResult[];
+}
+interface ErrorFor {
+  query: string;
+  message: string;
+}
 
 export default function SearchPage() {
   const router = useRouter();
   const inputRef = useRef<HTMLInputElement>(null);
   const [q, setQ] = useState("");
-  const [results, setResults] = useState<SearchResult[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [recentSearches, setRecentSearches] = useState<string[]>([]);
+  const [results, setResults] = useState<ResultsFor | null>(null);
+  const [fetchError, setFetchError] = useState<ErrorFor | null>(null);
+  const recent = useStorageValue<RecentData>(RECENT_KEY, EMPTY_RECENT);
 
   useEffect(() => {
     inputRef.current?.focus();
-    setRecentSearches(getRecent().searches);
   }, []);
+
+  const query = q.trim();
 
   // 300ms 디바운스 검색: 한글 → KRX 로컬 인덱스, 그 외 → 야후 프록시
   useEffect(() => {
-    const query = q.trim();
-    if (!query) {
-      setResults([]);
-      setError(null);
-      setLoading(false);
-      return;
-    }
-    setLoading(true);
+    if (!query) return;
     const timer = setTimeout(async () => {
       try {
-        let found: SearchResult[];
+        let items: SearchResult[];
         if (hasHangul(query)) {
-          found = await searchKrx(query);
+          items = await searchKrx(query);
         } else {
           const res = await fetch(`/api/search?q=${encodeURIComponent(query)}`);
           const body = await res.json();
           if (!res.ok) throw new Error(body?.error?.message ?? "검색이 잠시 안 돼요");
-          found = body.results;
+          items = body.results;
         }
-        setResults(found);
-        setError(null);
+        setResults({ query, items });
+        setFetchError(null);
       } catch (e) {
-        setError(e instanceof Error ? e.message : "검색이 잠시 안 돼요");
-      } finally {
-        setLoading(false);
+        setFetchError({ query, message: e instanceof Error ? e.message : "검색이 잠시 안 돼요" });
       }
     }, 300);
     return () => clearTimeout(timer);
-  }, [q]);
+  }, [query]);
+
+  // 렌더 시점 파생: 현재 입력에 대한 결과/에러/로딩
+  const items = results?.query === query ? results.items : null;
+  const errorMessage = fetchError?.query === query ? fetchError.message : null;
+  const searching = !!query && items === null && errorMessage === null;
 
   function goToStock(r: SearchResult) {
-    addRecentSearch(q.trim());
+    addRecentSearch(query);
     addRecentSymbol(r.symbol, r.name);
     router.push(`/stock/${encodeURIComponent(r.symbol)}`);
   }
@@ -89,21 +102,14 @@ export default function SearchPage() {
       </div>
 
       {/* 입력 전: 최근 검색 */}
-      {!q.trim() && recentSearches.length > 0 && (
+      {!query && recent.searches.length > 0 && (
         <section className="mt-6">
           <h2 className="text-[13px] font-medium text-secondary">최근 검색</h2>
           <div className="mt-3 flex flex-wrap gap-2">
-            {recentSearches.map((s) => (
+            {recent.searches.map((s) => (
               <span key={s} className="flex items-center gap-1.5 rounded-full bg-surface px-3.5 py-2 text-[13px]">
                 <button onClick={() => setQ(s)}>{s}</button>
-                <button
-                  onClick={() => {
-                    removeRecentSearch(s);
-                    setRecentSearches(getRecent().searches);
-                  }}
-                  className="text-tertiary"
-                  aria-label={`${s} 삭제`}
-                >
+                <button onClick={() => removeRecentSearch(s)} className="text-tertiary" aria-label={`${s} 삭제`}>
                   ✕
                 </button>
               </span>
@@ -114,49 +120,49 @@ export default function SearchPage() {
 
       {/* 결과 */}
       <section className="mt-4">
-        {loading && (
+        {searching && (
           <div className="flex flex-col gap-3 pt-2">
             {[0, 1, 2].map((i) => (
               <div key={i} className="h-12 animate-pulse rounded-xl bg-surface" />
             ))}
           </div>
         )}
-        {!loading && error && (
-          <p className="pt-6 text-center text-[14px] text-secondary">{error}</p>
-        )}
-        {!loading && !error && q.trim() && results.length === 0 && (
+        {errorMessage && <p className="pt-6 text-center text-[14px] text-secondary">{errorMessage}</p>}
+        {query && items?.length === 0 && (
           <p className="pt-6 text-center text-[14px] text-secondary">
-            &lsquo;{q.trim()}&rsquo; 검색 결과가 없어요
+            &lsquo;{query}&rsquo; 검색 결과가 없어요
           </p>
         )}
-        <ul>
-          {results.map((r) => (
-            <li key={r.symbol}>
-              <button
-                onClick={() => goToStock(r)}
-                className="flex w-full items-center justify-between py-3.5 text-left"
-              >
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2">
-                    <span className="truncate text-[15px] font-semibold">{r.name}</span>
-                    <span className="shrink-0 rounded-md border border-subtle px-1.5 py-0.5 text-[11px] text-secondary">
-                      {r.exchange}
-                    </span>
-                    {r.type === "ETF" && (
+        {query && items && (
+          <ul>
+            {items.map((r) => (
+              <li key={r.symbol}>
+                <button
+                  onClick={() => goToStock(r)}
+                  className="flex w-full items-center justify-between py-3.5 text-left"
+                >
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <span className="truncate text-[15px] font-semibold">{r.name}</span>
                       <span className="shrink-0 rounded-md border border-subtle px-1.5 py-0.5 text-[11px] text-secondary">
-                        ETF
+                        {r.exchange}
                       </span>
-                    )}
+                      {r.type === "ETF" && (
+                        <span className="shrink-0 rounded-md border border-subtle px-1.5 py-0.5 text-[11px] text-secondary">
+                          ETF
+                        </span>
+                      )}
+                    </div>
+                    <div className="mt-0.5 text-[13px] text-tertiary">{r.symbol}</div>
                   </div>
-                  <div className="mt-0.5 text-[13px] text-tertiary">{r.symbol}</div>
-                </div>
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" className="shrink-0 text-tertiary">
-                  <path d="m9 6 6 6-6 6" />
-                </svg>
-              </button>
-            </li>
-          ))}
-        </ul>
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" className="shrink-0 text-tertiary">
+                    <path d="m9 6 6 6-6 6" />
+                  </svg>
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
       </section>
     </main>
   );

@@ -31,6 +31,9 @@ export interface SearchResult {
   type: "EQUITY" | "ETF";
 }
 
+/** 지표 시리즈: 입력 캔들과 같은 길이, 워밍업 구간은 null */
+export type Series = (number | null)[];
+
 export type MaType = "SMA" | "EMA";
 
 export interface MaConfig {

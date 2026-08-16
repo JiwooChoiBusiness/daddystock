@@ -6,37 +6,83 @@ import {
   ColorType,
   CrosshairMode,
   HistogramSeries,
+  LineSeries,
+  LineStyle,
   TrackingModeExitMode,
   createChart,
   type IChartApi,
   type ISeriesApi,
   type UTCTimestamp,
 } from "lightweight-charts";
-import type { Candle, Interval } from "@/lib/types";
+import type { Candle, Interval, MaConfig, Series } from "@/lib/types";
+import type { MacdResult } from "@/lib/indicators";
 import { INTERVAL_SPECS } from "@/lib/yahoo/limits";
+
+export interface ChartIndicators {
+  rsi?: Series;
+  macd?: MacdResult;
+  disparity?: Series;
+}
 
 interface StockChartProps {
   candles: Candle[];
   gmtoffset: number; // 거래소 UTC 오프셋(초) — 표시 시각 보정
   currency: string;
   interval: Interval;
-  /** 전체(캔들+거래량) 높이 px */
-  height: number;
+  maSeries: { config: MaConfig; data: Series }[];
+  indicators: ChartIndicators;
+  /** 캔들 pane 높이 px (거래량/지표 pane은 내부 고정값) */
+  candleHeight: number;
 }
 
-const VOLUME_PANE_HEIGHT = 80;
+export const VOLUME_PANE_HEIGHT = 80;
+export const INDICATOR_PANE_HEIGHT = 100;
+
+const UP_ALPHA = "rgba(240, 68, 82, 0.4)";
+const DOWN_ALPHA = "rgba(52, 133, 250, 0.4)";
 
 function cssVar(name: string): string {
   return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 }
 
-export default function StockChart({ candles, gmtoffset, currency, interval, height }: StockChartProps) {
+/** 시리즈 값과 캔들 시각을 짝지어 null 워밍업 구간 제거 */
+function lineData(candles: Candle[], series: Series, gmtoffset: number) {
+  const out: { time: UTCTimestamp; value: number }[] = [];
+  for (let i = 0; i < candles.length; i++) {
+    const v = series[i];
+    if (v != null) out.push({ time: (candles[i].time + gmtoffset) as UTCTimestamp, value: v });
+  }
+  return out;
+}
+
+// 주의: 지표 pane 구성(rsi/macd/disparity 켜짐 여부)이 바뀔 때는
+// 부모가 key를 바꿔 이 컴포넌트를 리마운트한다. 마운트 시점 구성이 곧 pane 구성.
+export default function StockChart({
+  candles,
+  gmtoffset,
+  currency,
+  interval,
+  maSeries,
+  indicators,
+  candleHeight,
+}: StockChartProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<IChartApi | null>(null);
   const candleSeriesRef = useRef<ISeriesApi<"Candlestick"> | null>(null);
   const volumeSeriesRef = useRef<ISeriesApi<"Histogram"> | null>(null);
+  const maRefs = useRef<ISeriesApi<"Line">[]>([]);
+  const rsiRef = useRef<ISeriesApi<"Line"> | null>(null);
+  const macdLineRef = useRef<ISeriesApi<"Line"> | null>(null);
+  const macdSignalRef = useRef<ISeriesApi<"Line"> | null>(null);
+  const macdHistRef = useRef<ISeriesApi<"Histogram"> | null>(null);
+  const disparityRef = useRef<ISeriesApi<"Line"> | null>(null);
+  const paneHeightsRef = useRef<number[]>([]);
 
-  // 차트 인스턴스 생성 (1회)
+  const hasRsi = !!indicators.rsi;
+  const hasMacd = !!indicators.macd;
+  const hasDisparity = !!indicators.disparity;
+
+  // 차트 + pane 구성 생성 (리마운트 시에만 실행)
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
@@ -64,36 +110,93 @@ export default function StockChart({ candles, gmtoffset, currency, interval, hei
       trackingMode: { exitMode: TrackingModeExitMode.OnNextTap },
     });
 
-    const candleSeries = chart.addSeries(
+    candleSeriesRef.current = chart.addSeries(
       CandlestickSeries,
-      {
-        upColor: up,
-        downColor: down,
-        wickUpColor: up,
-        wickDownColor: down,
-        borderVisible: false,
-      },
+      { upColor: up, downColor: down, wickUpColor: up, wickDownColor: down, borderVisible: false },
       0
     );
-    const volumeSeries = chart.addSeries(
+    volumeSeriesRef.current = chart.addSeries(
       HistogramSeries,
       { priceFormat: { type: "volume" }, priceScaleId: "right" },
       1
     );
 
+    const heights = [candleHeight, VOLUME_PANE_HEIGHT];
+    let pane = 2;
+    if (hasRsi) {
+      const rsiSeries = chart.addSeries(
+        LineSeries,
+        { color: cssVar("--ma-2"), lineWidth: 2, priceLineVisible: false, lastValueVisible: false },
+        pane
+      );
+      const lineOpts = { color: cssVar("--text-tertiary"), lineWidth: 1 as const, lineStyle: LineStyle.Dashed, axisLabelVisible: false, title: "" };
+      rsiSeries.createPriceLine({ ...lineOpts, price: 70 });
+      rsiSeries.createPriceLine({ ...lineOpts, price: 30 });
+      rsiRef.current = rsiSeries;
+      heights.push(INDICATOR_PANE_HEIGHT);
+      pane++;
+    }
+    if (hasMacd) {
+      macdHistRef.current = chart.addSeries(
+        HistogramSeries,
+        { priceFormat: { type: "price", precision: 2, minMove: 0.01 }, priceLineVisible: false, lastValueVisible: false },
+        pane
+      );
+      macdLineRef.current = chart.addSeries(
+        LineSeries,
+        { color: cssVar("--accent"), lineWidth: 2, priceLineVisible: false, lastValueVisible: false },
+        pane
+      );
+      macdSignalRef.current = chart.addSeries(
+        LineSeries,
+        { color: cssVar("--ma-1"), lineWidth: 2, priceLineVisible: false, lastValueVisible: false },
+        pane
+      );
+      heights.push(INDICATOR_PANE_HEIGHT);
+      pane++;
+    }
+    if (hasDisparity) {
+      const dispSeries = chart.addSeries(
+        LineSeries,
+        { color: cssVar("--ma-5"), lineWidth: 2, priceLineVisible: false, lastValueVisible: false },
+        pane
+      );
+      dispSeries.createPriceLine({
+        price: 100,
+        color: cssVar("--text-tertiary"),
+        lineWidth: 1,
+        lineStyle: LineStyle.Dashed,
+        axisLabelVisible: false,
+        title: "",
+      });
+      disparityRef.current = dispSeries;
+      heights.push(INDICATOR_PANE_HEIGHT);
+    }
+
+    paneHeightsRef.current = heights;
     chartRef.current = chart;
-    candleSeriesRef.current = candleSeries;
-    volumeSeriesRef.current = volumeSeries;
+
+    if (process.env.NODE_ENV !== "production") {
+      // 개발 편의: 콘솔/자동화에서 차트 인스턴스 접근용
+      (window as unknown as Record<string, unknown>).__chart = chart;
+    }
 
     return () => {
       chart.remove();
       chartRef.current = null;
       candleSeriesRef.current = null;
       volumeSeriesRef.current = null;
+      maRefs.current = [];
+      rsiRef.current = null;
+      macdLineRef.current = null;
+      macdSignalRef.current = null;
+      macdHistRef.current = null;
+      disparityRef.current = null;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- pane 구성 변경은 부모 key 리마운트로 처리
   }, []);
 
-  // 데이터/주기 반영
+  // 데이터 반영
   useEffect(() => {
     const chart = chartRef.current;
     const candleSeries = candleSeriesRef.current;
@@ -116,8 +219,6 @@ export default function StockChart({ candles, gmtoffset, currency, interval, hei
         : { type: "price", precision: 2, minMove: 0.01 },
     });
 
-    const upBg = "rgba(240, 68, 82, 0.4)";
-    const downBg = "rgba(52, 133, 250, 0.4)";
     candleSeries.setData(
       candles.map((c) => ({
         time: (c.time + gmtoffset) as UTCTimestamp,
@@ -131,19 +232,68 @@ export default function StockChart({ candles, gmtoffset, currency, interval, hei
       candles.map((c) => ({
         time: (c.time + gmtoffset) as UTCTimestamp,
         value: c.volume,
-        color: c.close >= c.open ? upBg : downBg,
+        color: c.close >= c.open ? UP_ALPHA : DOWN_ALPHA,
       }))
     );
 
-    const panes = chart.panes();
-    if (panes[1]) panes[1].setHeight(VOLUME_PANE_HEIGHT);
+    // MA 오버레이: 개수/설정이 자유롭게 바뀌므로 전부 제거 후 재생성 (LineSeries 생성은 저렴)
+    maRefs.current.forEach((s) => chart.removeSeries(s));
+    maRefs.current = maSeries
+      .filter((m) => m.config.visible)
+      .map((m) => {
+        const s = chart.addSeries(
+          LineSeries,
+          {
+            color: m.config.color,
+            lineWidth: 2,
+            lineStyle: m.config.type === "EMA" ? LineStyle.Dashed : LineStyle.Solid,
+            priceLineVisible: false,
+            lastValueVisible: false,
+            crosshairMarkerVisible: false,
+          },
+          0
+        );
+        s.setData(lineData(candles, m.data, gmtoffset));
+        return s;
+      });
 
-    // 초기 표시 구간: 최근 initialBars 봉 (과거 데이터는 팬/줌으로 탐색)
+    if (rsiRef.current && indicators.rsi) {
+      rsiRef.current.setData(lineData(candles, indicators.rsi, gmtoffset));
+    }
+    if (macdLineRef.current && macdSignalRef.current && macdHistRef.current && indicators.macd) {
+      macdLineRef.current.setData(lineData(candles, indicators.macd.macdLine, gmtoffset));
+      macdSignalRef.current.setData(lineData(candles, indicators.macd.signalLine, gmtoffset));
+      macdHistRef.current.setData(
+        lineData(candles, indicators.macd.histogram, gmtoffset).map((p) => ({
+          ...p,
+          color: p.value >= 0 ? UP_ALPHA : DOWN_ALPHA,
+        }))
+      );
+    }
+    if (disparityRef.current && indicators.disparity) {
+      disparityRef.current.setData(lineData(candles, indicators.disparity, gmtoffset));
+    }
+
+    // pane 높이 배분: setHeight는 첫 레이아웃 전에 호출하면 무시되므로
+    // 레이아웃과 무관한 stretch factor로 비율을 지정한다 (컨테이너 총 높이 = 합계라 px와 일치)
+    const panes = chart.panes();
+    paneHeightsRef.current.forEach((h, i) => {
+      if (panes[i]) panes[i].setStretchFactor(h);
+    });
+
+    // 초기 표시 구간: 최근 initialBars 봉 (과거는 팬/줌으로 탐색)
     chart.timeScale().setVisibleLogicalRange({
       from: Math.max(0, candles.length - spec.initialBars),
       to: candles.length + 3,
     });
-  }, [candles, gmtoffset, currency, interval]);
+  }, [candles, gmtoffset, currency, interval, maSeries, indicators]);
 
-  return <div ref={containerRef} className="chart-touch w-full" style={{ height }} />;
+  const totalHeight =
+    candleHeight +
+    VOLUME_PANE_HEIGHT +
+    (hasRsi ? INDICATOR_PANE_HEIGHT : 0) +
+    (hasMacd ? INDICATOR_PANE_HEIGHT : 0) +
+    (hasDisparity ? INDICATOR_PANE_HEIGHT : 0);
+
+  return <div ref={containerRef} className="chart-touch w-full" style={{ height: totalHeight }} />;
 }

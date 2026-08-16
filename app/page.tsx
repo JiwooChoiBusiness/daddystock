@@ -1,15 +1,11 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
-import { getRecent, type RecentSymbol } from "@/lib/storage/recent";
+import { useStorageValue } from "@/lib/hooks/useStorage";
+import { EMPTY_RECENT, RECENT_KEY, type RecentData } from "@/lib/storage/recent";
 
 export default function HomePage() {
-  const [recentSymbols, setRecentSymbols] = useState<RecentSymbol[]>([]);
-
-  useEffect(() => {
-    setRecentSymbols(getRecent().symbols);
-  }, []);
+  const recent = useStorageValue<RecentData>(RECENT_KEY, EMPTY_RECENT);
 
   return (
     <main className="px-5 pt-6">
@@ -42,11 +38,11 @@ export default function HomePage() {
         </Link>
       </div>
 
-      {recentSymbols.length > 0 && (
+      {recent.symbols.length > 0 && (
         <section className="mt-14">
           <h2 className="text-[13px] font-medium text-secondary">최근 본 종목</h2>
           <ul className="mt-2">
-            {recentSymbols.map((s) => (
+            {recent.symbols.map((s) => (
               <li key={s.symbol}>
                 <Link
                   href={`/stock/${encodeURIComponent(s.symbol)}`}
