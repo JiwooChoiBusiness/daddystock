@@ -1,26 +1,78 @@
 @import "tailwindcss";
 
+/* 토스증권 스타일 디자인 토큰 — 다크 기본. 라이트 모드는 [data-theme="light"]로 전환(M4). */
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  --bg-base: #111214;
+  --bg-surface: #1b1d21;
+  --bg-elevated: #242730;
+  --text-primary: #e9ebee;
+  --text-secondary: #8b95a1;
+  --text-tertiary: #4e5968;
+  --border-subtle: #2a2e37;
+  --up: #f04452;
+  --down: #3485fa;
+  --accent: #3182f6;
+  --up-bg: rgba(240, 68, 82, 0.12);
+  --down-bg: rgba(52, 133, 250, 0.12);
+  --chart-grid: #1e2126;
+  --ma-1: #f5a623;
+  --ma-2: #b084f5;
+  --ma-3: #2bc48a;
+  --ma-4: #f26bb2;
+  --ma-5: #4dc8e0;
+  --ma-6: #a3ad70;
+}
+
+[data-theme="light"] {
+  --bg-base: #ffffff;
+  --bg-surface: #f7f8fa;
+  --bg-elevated: #ffffff;
+  --text-primary: #191f28;
+  --text-secondary: #6b7684;
+  --text-tertiary: #8b95a1;
+  --border-subtle: #e5e8eb;
+  --up: #f04452;
+  --down: #3182f6;
+  --up-bg: rgba(240, 68, 82, 0.08);
+  --down-bg: rgba(49, 130, 246, 0.08);
+  --chart-grid: #f2f4f6;
 }
 
 @theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  --color-base: var(--bg-base);
+  --color-surface: var(--bg-surface);
+  --color-elevated: var(--bg-elevated);
+  --color-primary: var(--text-primary);
+  --color-secondary: var(--text-secondary);
+  --color-tertiary: var(--text-tertiary);
+  --color-subtle: var(--border-subtle);
+  --color-up: var(--up);
+  --color-down: var(--down);
+  --color-accent: var(--accent);
+  --color-up-bg: var(--up-bg);
+  --color-down-bg: var(--down-bg);
+  --font-sans:
+    "Pretendard Variable", Pretendard, -apple-system, BlinkMacSystemFont,
+    "Apple SD Gothic Neo", "Malgun Gothic", system-ui, sans-serif;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
+html {
+  -webkit-tap-highlight-color: transparent;
 }
 
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  background: var(--bg-base);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  letter-spacing: -0.01em;
+  overscroll-behavior-y: none;
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+/* 차트 컨테이너: 세로 제스처는 페이지 스크롤로 (가로 팬/핀치는 차트가 처리) */
+.chart-touch {
+  touch-action: pan-y;
 }
