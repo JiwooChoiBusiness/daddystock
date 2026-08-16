@@ -31,9 +31,11 @@ export default function WatchlistRow({ item }: { item: WatchlistItem }) {
   const badge = useMemo(() => {
     if (!data || data.candles.length === 0) return null;
     const price = data.meta.regularMarketPrice;
-    // 레벨 도달이 크로스보다 우선 (직접 설정한 조건이 더 급한 정보)
-    if (levels?.target != null && price >= levels.target) return { golden: true, text: "🎯 목표 도달" };
-    if (levels?.stop != null && price <= levels.stop) return { golden: false, text: "⚠️ 손절선 이탈" };
+    // 레벨 도달이 크로스보다 우선 (직접 설정한 조건이 더 급한 정보) — 가격 이벤트라 빨강/파랑 유지
+    if (levels?.target != null && price >= levels.target)
+      return { golden: true, level: true, text: "🎯 목표 도달" };
+    if (levels?.stop != null && price <= levels.stop)
+      return { golden: false, level: true, text: "⚠️ 손절선 이탈" };
     const signals = computeMaCrossSignals(
       item.symbol,
       data.candles,
@@ -47,6 +49,7 @@ export default function WatchlistRow({ item }: { item: WatchlistItem }) {
     const days = lastIdx - s.barIndex;
     return {
       golden: s.direction === "golden",
+      level: false,
       text: `${s.direction === "golden" ? "골든크로스" : "데드크로스"} · ${
         days === 0 ? "오늘" : `${days}일 전`
       }`,
@@ -82,7 +85,13 @@ export default function WatchlistRow({ item }: { item: WatchlistItem }) {
             {badge && (
               <span
                 className={`shrink-0 rounded-md px-1.5 py-0.5 text-[11px] font-bold ${
-                  badge.golden ? "bg-up-bg text-up" : "bg-down-bg text-down"
+                  badge.level
+                    ? badge.golden
+                      ? "bg-up-bg text-up"
+                      : "bg-down-bg text-down"
+                    : badge.golden
+                      ? "bg-gc-bg text-gc"
+                      : "bg-dc-bg text-dc"
                 }`}
               >
                 {badge.text}

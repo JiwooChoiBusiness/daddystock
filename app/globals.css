@@ -23,6 +23,11 @@
   --ma-4: #f26bb2;
   --ma-5: #4dc8e0;
   --ma-6: #a3ad70;
+  /* 신호 전용 색 (골든=금색, 데드=보라) — 가격의 빨강/파랑과 역할 분리, 차트·배지·배너 공통 */
+  --signal-gc: #ffc93c;
+  --signal-dc: #a06bff;
+  --signal-gc-bg: rgba(255, 201, 60, 0.14);
+  --signal-dc-bg: rgba(160, 107, 255, 0.14);
 }
 
 [data-theme="light"] {
@@ -48,6 +53,10 @@
   --ma-4: #d43d8f;
   --ma-5: #1793ad;
   --ma-6: #6e7a3a;
+  --signal-gc: #a37b00;
+  --signal-dc: #7c3fe0;
+  --signal-gc-bg: rgba(163, 123, 0, 0.1);
+  --signal-dc-bg: rgba(124, 63, 224, 0.08);
 }
 
 @theme inline {
@@ -65,6 +74,10 @@
   --color-accent: var(--accent);
   --color-up-bg: var(--up-bg);
   --color-down-bg: var(--down-bg);
+  --color-gc: var(--signal-gc);
+  --color-dc: var(--signal-dc);
+  --color-gc-bg: var(--signal-gc-bg);
+  --color-dc-bg: var(--signal-dc-bg);
   --font-sans:
     "Pretendard Variable", Pretendard, -apple-system, BlinkMacSystemFont,
     "Apple SD Gothic Neo", "Malgun Gothic", system-ui, sans-serif;

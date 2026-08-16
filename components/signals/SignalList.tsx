@@ -62,7 +62,7 @@ export default function SignalList({
                 <div className="flex items-center gap-2">
                   <span
                     className={`shrink-0 rounded-md px-2 py-0.5 text-[12px] font-bold ${
-                      golden ? "bg-up-bg text-up" : "bg-down-bg text-down"
+                      golden ? "bg-gc-bg text-gc" : "bg-dc-bg text-dc"
                     }`}
                   >
                     {golden ? "골든크로스" : "데드크로스"}

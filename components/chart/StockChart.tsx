@@ -118,6 +118,7 @@ export default function StockChart({
   const chartRef = useRef<IChartApi | null>(null);
   const candleSeriesRef = useRef<ISeriesApi<"Candlestick"> | null>(null);
   const volumeSeriesRef = useRef<ISeriesApi<"Histogram"> | null>(null);
+  const lastIndexRef = useRef(-1); // 마지막 캔들 인덱스 (오른쪽 클램프용)
   const maRefs = useRef<ISeriesApi<"Line">[]>([]);
   const rsiRef = useRef<ISeriesApi<"Line"> | null>(null);
   const macdLineRef = useRef<ISeriesApi<"Line"> | null>(null);
@@ -158,8 +159,7 @@ export default function StockChart({
         horzLines: { color: cssVar("--chart-grid") },
       },
       rightPriceScale: { borderVisible: false },
-      // fixRightEdge: 확대/팬 시 마지막 캔들 오른쪽의 빈 공간으로 밀리지 않게 고정
-      timeScale: { borderVisible: false, rightOffset: 2, fixRightEdge: true },
+      timeScale: { borderVisible: false, rightOffset: 2 },
       crosshair: { mode: CrosshairMode.Normal },
       // 모바일: 세로 터치 드래그는 페이지 스크롤에 양보, 롱프레스로 십자선
       handleScroll: { vertTouchDrag: false },
@@ -242,14 +242,33 @@ export default function StockChart({
       };
     }
 
-    // 사용자의 팬/줌 위치를 부모 메모에 계속 기록 (리마운트 후 복원용)
-    if (rangeMemoryRef) {
-      chart.timeScale().subscribeVisibleLogicalRangeChange((range) => {
-        if (range) {
-          rangeMemoryRef.current = { datasetId: datasetIdRef.current, from: range.from, to: range.to };
+    // 팬/줌 위치 기록 + 오른쪽 한계 수동 클램프.
+    // fixRightEdge는 마지막 캔들에 딱 붙여 마커/텍스트가 잘리므로 사용하지 않는다.
+    // 주의: 이벤트 핸들러 안에서 동기 setVisibleLogicalRange를 호출하면 LWC 내부 렌더와
+    // 핑퐁 루프에 빠질 수 있어 반드시 지연(deferred) 적용한다.
+    // 허용 한도: 마지막 캔들 + MAX_RIGHT_PAD칸 (최신 신호 표기가 잘리지 않을 여백)
+    const MAX_RIGHT_PAD = 6;
+    let clampScheduled = false;
+    let disposed = false;
+    chart.timeScale().subscribeVisibleLogicalRangeChange((range) => {
+      if (!range) return;
+      if (rangeMemoryRef) {
+        rangeMemoryRef.current = { datasetId: datasetIdRef.current, from: range.from, to: range.to };
+      }
+      const last = lastIndexRef.current;
+      if (last < 0 || range.to <= last + MAX_RIGHT_PAD || clampScheduled) return;
+      clampScheduled = true;
+      setTimeout(() => {
+        clampScheduled = false;
+        if (disposed) return;
+        const cur = chart.timeScale().getVisibleLogicalRange();
+        const limit = lastIndexRef.current + MAX_RIGHT_PAD;
+        if (cur && cur.to > limit) {
+          const width = cur.to - cur.from;
+          chart.timeScale().setVisibleLogicalRange({ from: limit - width, to: limit });
         }
-      });
-    }
+      }, 0);
+    });
 
     if (process.env.NODE_ENV !== "production") {
       // 개발 편의: 콘솔/자동화에서 차트 인스턴스 접근용
@@ -257,6 +276,7 @@ export default function StockChart({
     }
 
     return () => {
+      disposed = true;
       chart.remove();
       chartRef.current = null;
       candleSeriesRef.current = null;
@@ -308,7 +328,6 @@ export default function StockChart({
         secondsVisible: false,
         borderVisible: false,
         rightOffset: 2,
-        fixRightEdge: true,
         tickMarkFormatter,
       },
       localization: {
@@ -333,6 +352,7 @@ export default function StockChart({
         close: c.close,
       }))
     );
+    lastIndexRef.current = candles.length - 1;
     volumeSeries.setData(
       candles.map((c) => ({
         time: (c.time + gmtoffset) as UTCTimestamp,
@@ -384,8 +404,8 @@ export default function StockChart({
         signals ?? [],
         gmtoffset,
         {
-          up: cssVar("--up"),
-          down: cssVar("--down"),
+          gc: cssVar("--signal-gc"),
+          dc: cssVar("--signal-dc"),
           muted: cssVar("--text-tertiary"),
         },
         selectedSignal ? signalKey(selectedSignal) : null

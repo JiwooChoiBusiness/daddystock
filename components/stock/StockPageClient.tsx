@@ -360,11 +360,11 @@ function StockPageInner({ symbol }: { symbol: string }) {
       {activeSelectedSignal && meta && (
         <div
           className={`mx-5 mt-2 flex items-center justify-between gap-2 rounded-xl px-3.5 py-2.5 ${
-            activeSelectedSignal.direction === "golden" ? "bg-up-bg" : "bg-down-bg"
+            activeSelectedSignal.direction === "golden" ? "bg-gc-bg" : "bg-dc-bg"
           }`}
         >
           <div className="min-w-0 text-[13px]">
-            <span className={`font-bold ${activeSelectedSignal.direction === "golden" ? "text-up" : "text-down"}`}>
+            <span className={`font-bold ${activeSelectedSignal.direction === "golden" ? "text-gc" : "text-dc"}`}>
               📍 {activeSelectedSignal.direction === "golden" ? "골든크로스" : "데드크로스"}
             </span>{" "}
             <span className="text-secondary">

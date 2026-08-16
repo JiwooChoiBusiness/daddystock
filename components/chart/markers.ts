@@ -2,8 +2,8 @@ import type { SeriesMarker, UTCTimestamp } from "lightweight-charts";
 import type { Signal } from "@/lib/types";
 
 interface MarkerColors {
-  up: string;
-  down: string;
+  gc: string; // 골든크로스 (캔들 색과 구분되는 전용 색)
+  dc: string; // 데드크로스
   muted: string; // pending 신호 / 선택 모드에서 비선택 신호
 }
 
@@ -37,7 +37,7 @@ export function signalsToMarkers(
     const tag = golden ? "골든" : "데드";
     const allPending = group.every((x) => x.pending);
     const isSelected = selectedKey != null && group.some((x) => signalKey(x) === selectedKey);
-    const baseColor = allPending ? colors.muted : golden ? colors.up : colors.down;
+    const baseColor = allPending ? colors.muted : golden ? colors.gc : colors.dc;
     markers.push({
       time: (s.time + gmtoffset) as UTCTimestamp,
       position: golden ? "belowBar" : "aboveBar",
@@ -45,12 +45,13 @@ export function signalsToMarkers(
       // 선택 모드: 선택된 신호만 원래 색 + 크게, 나머지는 흐리게·텍스트 없이
       color: selectedKey != null && !isSelected ? colors.muted : baseColor,
       size: isSelected ? 2 : 1,
+      // 상세(어느 선 교차인지)는 카드·배너가 설명 — 차트는 짧게
       text:
         selectedKey != null && !isSelected
           ? undefined
           : group.length > 1
             ? `${tag} ${group.length}건`
-            : `${tag} ${s.pair.fastLabel}×${s.pair.slowLabel}`,
+            : tag,
     });
   }
   markers.sort((a, b) => (a.time as number) - (b.time as number));

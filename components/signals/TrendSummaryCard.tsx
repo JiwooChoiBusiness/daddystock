@@ -37,7 +37,7 @@ export default function TrendSummaryCard({ summary }: { summary: TrendSummary })
           <span className="shrink-0 text-secondary">최근 신호</span>
           {s ? (
             <span className="text-right">
-              <span className={`font-medium ${s.direction === "golden" ? "text-up" : "text-down"}`}>
+              <span className={`font-medium ${s.direction === "golden" ? "text-gc" : "text-dc"}`}>
                 {s.direction === "golden" ? "골든크로스" : "데드크로스"} ·{" "}
                 {summary.barsSince === 0 ? "오늘" : `${summary.barsSince}일 전`}
               </span>
