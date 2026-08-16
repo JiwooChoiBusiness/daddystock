@@ -3,6 +3,7 @@
 import { useState } from "react";
 import type { Signal } from "@/lib/types";
 import { crossPhrase } from "@/lib/signals";
+import { signalKey } from "@/components/chart/markers";
 import { formatBarDate, formatPrice } from "@/lib/format";
 
 interface SignalListProps {
@@ -12,6 +13,8 @@ interface SignalListProps {
   gmtoffset: number;
   /** 이평선 단위: "일"/"주"/"개월"/"봉" (unitForInterval 참고) */
   unit: string;
+  /** 현재 차트에서 강조 중인 신호 */
+  selected?: Signal | null;
   onSelect?: (signal: Signal) => void;
 }
 
@@ -23,10 +26,12 @@ export default function SignalList({
   currency,
   gmtoffset,
   unit,
+  selected,
   onSelect,
 }: SignalListProps) {
   const [limit, setLimit] = useState(PAGE);
   const recent = [...signals].reverse(); // 최신순
+  const selectedId = selected ? signalKey(selected) : null;
 
   if (signals.length === 0) {
     return (
@@ -42,12 +47,18 @@ export default function SignalList({
         {recent.slice(0, limit).map((s) => {
           const golden = s.direction === "golden";
           const returnPct = s.price !== 0 ? ((currentPrice - s.price) / s.price) * 100 : 0;
+          const isSelected = selectedId != null && signalKey(s) === selectedId;
           return (
             <li key={`${s.time}-${s.pair.fastLabel}-${s.pair.slowLabel}-${s.direction}`}>
               <button
                 onClick={() => onSelect?.(s)}
-                className="w-full rounded-2xl bg-surface p-4 text-left"
+                className={`w-full rounded-2xl bg-surface p-4 text-left ${
+                  isSelected ? "ring-2 ring-accent" : ""
+                }`}
               >
+                {isSelected && (
+                  <div className="mb-1.5 text-[11px] font-bold text-accent">📍 차트에 표시 중</div>
+                )}
                 <div className="flex items-center gap-2">
                   <span
                     className={`shrink-0 rounded-md px-2 py-0.5 text-[12px] font-bold ${

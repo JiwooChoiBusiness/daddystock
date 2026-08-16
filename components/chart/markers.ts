@@ -4,14 +4,23 @@ import type { Signal } from "@/lib/types";
 interface MarkerColors {
   up: string;
   down: string;
-  muted: string; // pending 신호
+  muted: string; // pending 신호 / 선택 모드에서 비선택 신호
 }
 
-/** Signal[] → lightweight-charts 마커. 같은 봉+방향 다중 신호는 "n건"으로 묶음 */
+/** 신호 식별 키 (선택 상태 매칭용) */
+export function signalKey(s: Pick<Signal, "time" | "direction" | "pair">): string {
+  return `${s.time}|${s.direction}|${s.pair.fastLabel}x${s.pair.slowLabel}`;
+}
+
+/**
+ * Signal[] → lightweight-charts 마커. 같은 봉+방향 다중 신호는 "n건"으로 묶음.
+ * selectedKey가 있으면 해당 신호만 크게 강조하고 나머지는 흐리게 (신호 카드 탭 → 차트 연결).
+ */
 export function signalsToMarkers(
   signals: Signal[],
   gmtoffset: number,
-  colors: MarkerColors
+  colors: MarkerColors,
+  selectedKey?: string | null
 ): SeriesMarker<UTCTimestamp>[] {
   const groups = new Map<string, Signal[]>();
   for (const s of signals) {
@@ -27,15 +36,21 @@ export function signalsToMarkers(
     const golden = s.direction === "golden";
     const tag = golden ? "골든" : "데드";
     const allPending = group.every((x) => x.pending);
+    const isSelected = selectedKey != null && group.some((x) => signalKey(x) === selectedKey);
+    const baseColor = allPending ? colors.muted : golden ? colors.up : colors.down;
     markers.push({
       time: (s.time + gmtoffset) as UTCTimestamp,
       position: golden ? "belowBar" : "aboveBar",
       shape: golden ? "arrowUp" : "arrowDown",
-      color: allPending ? colors.muted : golden ? colors.up : colors.down,
+      // 선택 모드: 선택된 신호만 원래 색 + 크게, 나머지는 흐리게·텍스트 없이
+      color: selectedKey != null && !isSelected ? colors.muted : baseColor,
+      size: isSelected ? 2 : 1,
       text:
-        group.length > 1
-          ? `${tag} ${group.length}건`
-          : `${tag} ${s.pair.fastLabel}×${s.pair.slowLabel}`,
+        selectedKey != null && !isSelected
+          ? undefined
+          : group.length > 1
+            ? `${tag} ${group.length}건`
+            : `${tag} ${s.pair.fastLabel}×${s.pair.slowLabel}`,
     });
   }
   markers.sort((a, b) => (a.time as number) - (b.time as number));

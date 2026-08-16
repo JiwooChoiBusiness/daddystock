@@ -22,7 +22,7 @@ import type { Candle, Interval, MaConfig, Series, Signal } from "@/lib/types";
 import type { MacdResult } from "@/lib/indicators";
 import { INTERVAL_SPECS } from "@/lib/yahoo/limits";
 import { MA_PALETTE } from "@/lib/presets";
-import { signalsToMarkers } from "./markers";
+import { signalKey, signalsToMarkers } from "./markers";
 
 /** 저장된 팔레트 hex → 현재 테마의 실제 색 (라이트 모드 저명도 버전 반영) */
 function resolveMaColor(color: string): string {
@@ -65,6 +65,8 @@ interface StockChartProps {
   maSeries: { config: MaConfig; data: Series }[];
   indicators: ChartIndicators;
   signals?: Signal[];
+  /** 신호 카드에서 선택된 신호 — 해당 마커만 강조 표시 */
+  selectedSignal?: Signal | null;
   levels?: PriceLevels;
   apiRef?: React.RefObject<StockChartApi | null>;
   /** 데이터셋 정체성 (예: "005930.KS|1d") — 바뀔 때만 초기 표시 구간을 잡는다 */
@@ -105,6 +107,7 @@ export default function StockChart({
   maSeries,
   indicators,
   signals,
+  selectedSignal,
   levels,
   apiRef,
   datasetId,
@@ -377,11 +380,16 @@ export default function StockChart({
     }
 
     markersRef.current?.setMarkers(
-      signalsToMarkers(signals ?? [], gmtoffset, {
-        up: cssVar("--up"),
-        down: cssVar("--down"),
-        muted: cssVar("--text-tertiary"),
-      })
+      signalsToMarkers(
+        signals ?? [],
+        gmtoffset,
+        {
+          up: cssVar("--up"),
+          down: cssVar("--down"),
+          muted: cssVar("--text-tertiary"),
+        },
+        selectedSignal ? signalKey(selectedSignal) : null
+      )
     );
 
     // 포지션 가격 레벨 수평선 (목표=빨강 실선, 진입=회색 점선, 손절=파랑 점선)
@@ -427,7 +435,7 @@ export default function StockChart({
         });
       }
     }
-  }, [candles, gmtoffset, currency, interval, maSeries, indicators, signals, levels, datasetId, rangeMemoryRef]);
+  }, [candles, gmtoffset, currency, interval, maSeries, indicators, signals, selectedSignal, levels, datasetId, rangeMemoryRef]);
 
   const totalHeight =
     candleHeight +

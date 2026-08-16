@@ -6,7 +6,7 @@ import type { Interval, Signal } from "@/lib/types";
 import { INTERVAL_ORDER, INTERVAL_SPECS, isInterval } from "@/lib/yahoo/limits";
 import { useChartData } from "@/lib/hooks/useChartData";
 import { disparity, macd, rsi, sma, ema } from "@/lib/indicators";
-import { formatChange, formatMarketTime, formatPrice } from "@/lib/format";
+import { formatBarDate, formatChange, formatMarketTime, formatPrice } from "@/lib/format";
 import { getKrxName } from "@/lib/krx/search";
 import { addRecentSymbol } from "@/lib/storage/recent";
 import { useStorageValue } from "@/lib/hooks/useStorage";
@@ -20,10 +20,12 @@ import {
 import {
   computeCrossStats,
   computeMaCrossSignals,
+  crossPhraseShort,
   detectOptionsFrom,
   summarizeTrend,
   unitForInterval,
 } from "@/lib/signals";
+import { signalKey } from "@/components/chart/markers";
 import { EMPTY_LEVELS, LEVELS_KEY, saveLevels, type LevelsMap } from "@/lib/storage/levels";
 import { useAutoRefresh } from "@/lib/hooks/useAutoRefresh";
 import {
@@ -92,6 +94,7 @@ function StockPageInner({ symbol }: { symbol: string }) {
   const levelsMap = useStorageValue<LevelsMap>(LEVELS_KEY, EMPTY_LEVELS);
   const levels = levelsMap[symbol];
   const [levelsSheetOpen, setLevelsSheetOpen] = useState(false);
+  const [selectedSignal, setSelectedSignal] = useState<Signal | null>(null);
 
   // 장중 자동 새로고침 (1분, 탭이 보일 때만)
   useAutoRefresh(
@@ -198,12 +201,21 @@ function StockPageInner({ symbol }: { symbol: string }) {
     }
   }
 
+  // 설정 변경 등으로 신호가 재계산되면 선택이 더 이상 존재하지 않을 수 있음
+  const activeSelectedSignal = useMemo(() => {
+    if (!selectedSignal) return null;
+    const key = signalKey(selectedSignal);
+    return signals.find((s) => signalKey(s) === key) ?? null;
+  }, [selectedSignal, signals]);
+
   function onSelectSignal(s: Signal) {
+    setSelectedSignal(s);
     chartApiRef.current?.focusBar(s.barIndex);
     document.querySelector(".chart-touch")?.scrollIntoView({ behavior: "smooth", block: "start" });
   }
 
   function setInterval(next: Interval) {
+    setSelectedSignal(null); // 주기가 바뀌면 신호 목록 자체가 달라짐
     const params = new URLSearchParams(searchParams.toString());
     if (next === "1d") params.delete("interval");
     else params.set("interval", next);
@@ -344,6 +356,35 @@ function StockPageInner({ symbol }: { symbol: string }) {
         ))}
       </nav>
 
+      {/* 선택한 신호 안내 배너 (신호 카드 탭 → 차트에서 어떤 신호인지 확실하게) */}
+      {activeSelectedSignal && meta && (
+        <div
+          className={`mx-5 mt-2 flex items-center justify-between gap-2 rounded-xl px-3.5 py-2.5 ${
+            activeSelectedSignal.direction === "golden" ? "bg-up-bg" : "bg-down-bg"
+          }`}
+        >
+          <div className="min-w-0 text-[13px]">
+            <span className={`font-bold ${activeSelectedSignal.direction === "golden" ? "text-up" : "text-down"}`}>
+              📍 {activeSelectedSignal.direction === "golden" ? "골든크로스" : "데드크로스"}
+            </span>{" "}
+            <span className="text-secondary">
+              {formatBarDate(activeSelectedSignal.time, meta.gmtoffset)} ·{" "}
+              {crossPhraseShort(activeSelectedSignal.pair, activeSelectedSignal.direction, unitForInterval(interval))}
+              {" — 차트에 크게 표시했어요"}
+            </span>
+          </div>
+          <button
+            onClick={() => setSelectedSignal(null)}
+            aria-label="선택 해제"
+            className="-mr-1 shrink-0 p-2 text-tertiary"
+          >
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round">
+              <path d="M6 6l12 12M18 6 6 18" />
+            </svg>
+          </button>
+        </div>
+      )}
+
       {/* 차트 — 데이터 우선: SWR로 유지 중인 캐시가 있으면 갱신 실패에도 차트를 내리지 않는다 */}
       <section className="mt-2">
         {chartState.data ? (
@@ -357,6 +398,7 @@ function StockPageInner({ symbol }: { symbol: string }) {
               maSeries={maSeries}
               indicators={indicators}
               signals={signals}
+              selectedSignal={activeSelectedSignal}
               levels={levels ? { entry: levels.entry, target: levels.target, stop: levels.stop } : undefined}
               apiRef={chartApiRef}
               datasetId={`${symbol}|${interval}`}
@@ -408,6 +450,7 @@ function StockPageInner({ symbol }: { symbol: string }) {
             currency={meta.currency}
             gmtoffset={meta.gmtoffset}
             unit={unitForInterval(interval)}
+            selected={activeSelectedSignal}
             onSelect={onSelectSignal}
           />
         )}
