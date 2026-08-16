@@ -20,7 +20,23 @@ import {
 import type { Candle, Interval, MaConfig, Series, Signal } from "@/lib/types";
 import type { MacdResult } from "@/lib/indicators";
 import { INTERVAL_SPECS } from "@/lib/yahoo/limits";
+import { MA_PALETTE } from "@/lib/presets";
 import { signalsToMarkers } from "./markers";
+
+/** 저장된 팔레트 hex → 현재 테마의 실제 색 (라이트 모드 저명도 버전 반영) */
+function resolveMaColor(color: string): string {
+  const idx = MA_PALETTE.indexOf(color.toLowerCase());
+  if (idx < 0) return color;
+  const themed = cssVar(`--ma-${idx + 1}`);
+  return themed || color;
+}
+
+/** 리마운트를 넘어 팬/줌 위치를 보존하기 위한 부모 소유 메모 */
+export interface RangeMemory {
+  datasetId: string;
+  from: number;
+  to: number;
+}
 
 export interface ChartIndicators {
   rsi?: Series;
@@ -50,6 +66,10 @@ interface StockChartProps {
   signals?: Signal[];
   levels?: PriceLevels;
   apiRef?: React.RefObject<StockChartApi | null>;
+  /** 데이터셋 정체성 (예: "005930.KS|1d") — 바뀔 때만 초기 표시 구간을 잡는다 */
+  datasetId: string;
+  /** 부모가 소유하는 팬/줌 위치 메모 — pane 토글/테마 변경 리마운트에도 위치 유지 */
+  rangeMemoryRef?: React.RefObject<RangeMemory | null>;
   /** 캔들 pane 높이 px (거래량/지표 pane은 내부 고정값) */
   candleHeight: number;
 }
@@ -86,6 +106,8 @@ export default function StockChart({
   signals,
   levels,
   apiRef,
+  datasetId,
+  rangeMemoryRef,
   candleHeight,
 }: StockChartProps) {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -102,6 +124,10 @@ export default function StockChart({
   const levelLinesRef = useRef<IPriceLine[]>([]);
   const paneHeightsRef = useRef<number[]>([]);
   const datasetKeyRef = useRef("");
+  const datasetIdRef = useRef(datasetId);
+  useEffect(() => {
+    datasetIdRef.current = datasetId;
+  }, [datasetId]);
 
   const hasRsi = !!indicators.rsi;
   const hasMacd = !!indicators.macd;
@@ -211,6 +237,15 @@ export default function StockChart({
       };
     }
 
+    // 사용자의 팬/줌 위치를 부모 메모에 계속 기록 (리마운트 후 복원용)
+    if (rangeMemoryRef) {
+      chart.timeScale().subscribeVisibleLogicalRangeChange((range) => {
+        if (range) {
+          rangeMemoryRef.current = { datasetId: datasetIdRef.current, from: range.from, to: range.to };
+        }
+      });
+    }
+
     if (process.env.NODE_ENV !== "production") {
       // 개발 편의: 콘솔/자동화에서 차트 인스턴스 접근용
       (window as unknown as Record<string, unknown>).__chart = chart;
@@ -281,7 +316,7 @@ export default function StockChart({
         const s = chart.addSeries(
           LineSeries,
           {
-            color: m.config.color,
+            color: resolveMaColor(m.config.color),
             lineWidth: 2,
             lineStyle: m.config.type === "EMA" ? LineStyle.Dashed : LineStyle.Solid,
             priceLineVisible: false,
@@ -348,16 +383,21 @@ export default function StockChart({
     });
 
     // 초기 표시 구간: 데이터셋(종목/주기)이 바뀐 첫 로드에만 설정 —
-    // 설정 변경/백그라운드 재조회로 사용자의 팬/줌 위치를 리셋하지 않는다
-    const datasetKey = `${interval}|${candles[0]?.time ?? 0}|${gmtoffset}`;
-    if (datasetKeyRef.current !== datasetKey) {
-      datasetKeyRef.current = datasetKey;
-      chart.timeScale().setVisibleLogicalRange({
-        from: Math.max(0, candles.length - spec.initialBars),
-        to: candles.length + 3,
-      });
+    // 설정 변경/백그라운드 재조회로 사용자의 팬/줌 위치를 리셋하지 않는다.
+    // 같은 데이터셋의 리마운트(지표 토글/테마 변경)는 부모 메모에서 위치 복원.
+    if (datasetKeyRef.current !== datasetId) {
+      datasetKeyRef.current = datasetId;
+      const saved = rangeMemoryRef?.current;
+      if (saved && saved.datasetId === datasetId) {
+        chart.timeScale().setVisibleLogicalRange({ from: saved.from, to: saved.to });
+      } else {
+        chart.timeScale().setVisibleLogicalRange({
+          from: Math.max(0, candles.length - spec.initialBars),
+          to: candles.length + 3,
+        });
+      }
     }
-  }, [candles, gmtoffset, currency, interval, maSeries, indicators, signals, levels]);
+  }, [candles, gmtoffset, currency, interval, maSeries, indicators, signals, levels, datasetId, rangeMemoryRef]);
 
   const totalHeight =
     candleHeight +

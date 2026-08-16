@@ -1,7 +1,15 @@
 import type { MaConfig, MaType } from "./types";
 
-// MA 선 팔레트 — 캔들 빨강/파랑과 구분되는 6색 (다크/라이트 양쪽 대비 확보)
+// MA 선 팔레트 — 캔들 빨강/파랑과 구분되는 6색.
+// 저장되는 값은 이 hex 리터럴이지만, 렌더링 시 maColorVar()로 CSS 변수(--ma-N)로
+// 해석해 라이트 테마에서는 저명도 버전이 적용된다 (globals.css 참고).
 export const MA_PALETTE = ["#f5a623", "#b084f5", "#2bc48a", "#f26bb2", "#4dc8e0", "#a3ad70"];
+
+/** 팔레트 색이면 테마 대응 CSS 변수로, 아니면 원본 그대로 */
+export function maColorVar(color: string): string {
+  const idx = MA_PALETTE.indexOf(color.toLowerCase());
+  return idx >= 0 ? `var(--ma-${idx + 1})` : color;
+}
 
 let seq = 0;
 

@@ -96,14 +96,14 @@ export default function SearchPage() {
             autoCorrect="off"
           />
           {q && (
-            <button onClick={() => setQ("")} className="shrink-0 text-tertiary" aria-label="지우기">
+            <button onClick={() => setQ("")} className="-my-3 -mr-2 shrink-0 p-3 text-tertiary" aria-label="지우기">
               <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
                 <path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm3.5 12.1-1.4 1.4L12 13.4l-2.1 2.1-1.4-1.4 2.1-2.1-2.1-2.1 1.4-1.4 2.1 2.1 2.1-2.1 1.4 1.4-2.1 2.1 2.1 2.1Z" />
               </svg>
             </button>
           )}
         </div>
-        <button onClick={() => router.back()} className="shrink-0 text-[15px] text-secondary">
+        <button onClick={() => router.back()} className="h-12 shrink-0 px-2 text-[15px] text-secondary">
           취소
         </button>
       </div>
@@ -114,9 +114,15 @@ export default function SearchPage() {
           <h2 className="text-[13px] font-medium text-secondary">최근 검색</h2>
           <div className="mt-3 flex flex-wrap gap-2">
             {recent.searches.map((s) => (
-              <span key={s} className="flex items-center gap-1.5 rounded-full bg-surface px-3.5 py-2 text-[13px]">
-                <button onClick={() => setQ(s)}>{s}</button>
-                <button onClick={() => removeRecentSearch(s)} className="text-tertiary" aria-label={`${s} 삭제`}>
+              <span key={s} className="flex items-center gap-0.5 rounded-full bg-surface pl-3.5 pr-1 text-[13px]">
+                <button onClick={() => setQ(s)} className="py-2.5">
+                  {s}
+                </button>
+                <button
+                  onClick={() => removeRecentSearch(s)}
+                  className="px-2.5 py-2.5 text-tertiary"
+                  aria-label={`${s} 삭제`}
+                >
                   ✕
                 </button>
               </span>
@@ -136,9 +142,14 @@ export default function SearchPage() {
         )}
         {errorMessage && <p className="pt-6 text-center text-[14px] text-secondary">{errorMessage}</p>}
         {query && items?.length === 0 && (
-          <p className="pt-6 text-center text-[14px] text-secondary">
-            &lsquo;{query}&rsquo; 검색 결과가 없어요
-          </p>
+          <div className="pt-6 text-center">
+            <p className="text-[14px] text-secondary">&lsquo;{query}&rsquo; 검색 결과가 없어요</p>
+            {hasHangul(query) && (
+              <p className="mt-1.5 text-[13px] text-tertiary">
+                해외 종목은 영문 이름이나 심볼로 검색해 주세요 (예: 테슬라 → TSLA)
+              </p>
+            )}
+          </div>
         )}
         {query && items && (
           <ul>

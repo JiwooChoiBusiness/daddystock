@@ -76,7 +76,8 @@ export default function PositionCard({ levels, price, currency, onEdit }: Positi
                 <span className="font-bold text-down">⚠️ 이탈</span>
               ) : (
                 <span className="tabular font-medium text-secondary">
-                  여유 {pctText((price / stop - 1) * 100)}
+                  {/* 현재가 기준 하락 여유 (거리이므로 부호 없이) */}
+                  여유 {((1 - stop / price) * 100).toFixed(2)}%
                 </span>
               )}
             </div>

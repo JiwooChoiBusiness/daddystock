@@ -88,7 +88,7 @@ function LevelsForm({ currentPrice, currency, levels, onSave }: LevelsFormProps)
           <button
             key={q.label}
             onClick={() => commit({ ...draft, [key]: String(roundPrice(q.value())) })}
-            className="h-7 rounded-full bg-surface px-2.5 text-[11px] font-medium text-secondary"
+            className="h-9 rounded-full bg-surface px-3 text-[12px] font-medium text-secondary"
           >
             {q.label}
           </button>
@@ -96,7 +96,7 @@ function LevelsForm({ currentPrice, currency, levels, onSave }: LevelsFormProps)
         {draft[key] && (
           <button
             onClick={() => commit({ ...draft, [key]: "" })}
-            className="h-7 rounded-full px-2.5 text-[11px] text-tertiary"
+            className="h-9 rounded-full px-3 text-[12px] text-tertiary"
           >
             지우기
           </button>
@@ -154,6 +154,20 @@ function LevelsForm({ currentPrice, currency, levels, onSave }: LevelsFormProps)
             className="mt-2 h-11 w-full rounded-xl bg-surface px-3.5 text-[14px] outline-none placeholder:text-tertiary"
           />
         </div>
+
+        {levels != null && (
+          <button
+            onClick={() => {
+              if (window.confirm("이 종목의 포지션 정보를 모두 지울까요?")) {
+                onSave(null);
+                setDraft(toDraft(undefined));
+              }
+            }}
+            className="mb-2 h-11 w-full rounded-xl text-[14px] font-medium text-down"
+          >
+            포지션 전체 지우기
+          </button>
+        )}
       </div>
     </>
   );

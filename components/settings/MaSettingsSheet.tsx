@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import type { MaConfig, MaType } from "@/lib/types";
-import { MA_PALETTE, MA_PRESETS, MAX_MA_LINES, makeMaLine } from "@/lib/presets";
+import { MA_PALETTE, MA_PRESETS, MAX_MA_LINES, maColorVar, makeMaLine } from "@/lib/presets";
 import BottomSheet from "@/components/ui/BottomSheet";
 
 interface MaSettingsSheetProps {
@@ -14,6 +14,8 @@ interface MaSettingsSheetProps {
 
 export default function MaSettingsSheet({ open, onClose, lines, onChange }: MaSettingsSheetProps) {
   const [expandedId, setExpandedId] = useState<string | null>(null);
+  // 기간 입력 중간 상태 (빈 칸 허용 — 유효한 숫자일 때만 커밋)
+  const [periodDraft, setPeriodDraft] = useState<string>("");
 
   function update(id: string, patch: Partial<MaConfig>) {
     onChange(lines.map((l) => (l.id === id ? { ...l, ...patch } : l)));
@@ -53,11 +55,28 @@ export default function MaSettingsSheet({ open, onClose, lines, onChange }: MaSe
   }
 
   function setPeriod(line: MaConfig, raw: number) {
+    if (!Number.isFinite(raw)) return;
     const period = Math.max(1, Math.min(300, Math.round(raw)));
-    if (Number.isNaN(period)) return;
     // 같은 종류+기간 중복 방지
     if (lines.some((l) => l.id !== line.id && l.type === line.type && l.period === period)) return;
+    setPeriodDraft(String(period));
     update(line.id, { period });
+  }
+
+  function onPeriodInput(line: MaConfig, raw: string) {
+    setPeriodDraft(raw);
+    const n = Number(raw);
+    // 입력 중간의 빈 칸/불완전 값은 커밋하지 않음 (지우고 다시 입력 가능)
+    if (raw.trim() === "" || !Number.isFinite(n) || n < 1) return;
+    const period = Math.min(300, Math.round(n));
+    if (lines.some((l) => l.id !== line.id && l.type === line.type && l.period === period)) return;
+    update(line.id, { period });
+  }
+
+  function toggleExpanded(line: MaConfig) {
+    const next = expandedId === line.id ? null : line.id;
+    setExpandedId(next);
+    if (next) setPeriodDraft(String(line.period));
   }
 
   return (
@@ -89,18 +108,18 @@ export default function MaSettingsSheet({ open, onClose, lines, onChange }: MaSe
                 >
                   <span
                     className="h-2.5 w-2.5 rounded-full"
-                    style={{ background: line.color, opacity: line.visible ? 1 : 0.25 }}
+                    style={{ background: maColorVar(line.color), opacity: line.visible ? 1 : 0.25 }}
                   />
                   <span className={`text-[15px] font-medium ${line.visible ? "" : "text-tertiary line-through"}`}>
                     {line.type} {line.period}
                   </span>
                 </button>
-                <span className="h-0.5 w-8" style={{ background: line.color, opacity: line.visible ? 0.9 : 0.2 }} />
+                <span
+                  className="h-0.5 w-8"
+                  style={{ background: maColorVar(line.color), opacity: line.visible ? 0.9 : 0.2 }}
+                />
                 <div className="flex-1" />
-                <button
-                  onClick={() => setExpandedId(expanded ? null : line.id)}
-                  className="p-2 text-[12px] text-secondary"
-                >
+                <button onClick={() => toggleExpanded(line)} className="p-2 text-[12px] text-secondary">
                   {expanded ? "닫기" : "편집"}
                 </button>
                 <button onClick={() => remove(line.id)} className="p-2 text-tertiary" aria-label="삭제">
@@ -117,7 +136,7 @@ export default function MaSettingsSheet({ open, onClose, lines, onChange }: MaSe
                         key={t}
                         onClick={() => setType(line, t)}
                         className={`h-8 flex-1 rounded-lg text-[13px] font-semibold ${
-                          line.type === t ? "bg-elevated text-primary" : "text-tertiary"
+                          line.type === t ? "bg-fill text-primary" : "text-tertiary"
                         }`}
                       >
                         {t}
@@ -129,22 +148,23 @@ export default function MaSettingsSheet({ open, onClose, lines, onChange }: MaSe
                     <span className="text-[13px] text-secondary">기간</span>
                     <button
                       onClick={() => setPeriod(line, line.period - 1)}
-                      className="h-9 w-9 rounded-xl bg-surface text-[16px]"
+                      className="h-11 w-11 rounded-xl bg-surface text-[17px]"
                     >
                       −
                     </button>
                     <input
                       type="number"
                       inputMode="numeric"
-                      value={line.period}
+                      value={periodDraft}
                       min={1}
                       max={300}
-                      onChange={(e) => setPeriod(line, Number(e.target.value))}
-                      className="tabular h-9 w-16 rounded-xl bg-surface text-center text-[15px] font-semibold outline-none"
+                      onChange={(e) => onPeriodInput(line, e.target.value)}
+                      onBlur={() => setPeriodDraft(String(line.period))}
+                      className="tabular h-11 w-16 rounded-xl bg-surface text-center text-[15px] font-semibold outline-none"
                     />
                     <button
                       onClick={() => setPeriod(line, line.period + 1)}
-                      className="h-9 w-9 rounded-xl bg-surface text-[16px]"
+                      className="h-11 w-11 rounded-xl bg-surface text-[17px]"
                     >
                       +
                     </button>
@@ -156,8 +176,8 @@ export default function MaSettingsSheet({ open, onClose, lines, onChange }: MaSe
                       <button
                         key={c}
                         onClick={() => update(line.id, { color: c })}
-                        className="flex h-7 w-7 items-center justify-center rounded-full"
-                        style={{ background: c }}
+                        className="flex h-9 w-9 items-center justify-center rounded-full"
+                        style={{ background: maColorVar(c) }}
                         aria-label={`색상 ${c}`}
                       >
                         {line.color === c && (

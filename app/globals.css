@@ -5,6 +5,8 @@
   --bg-base: #111214;
   --bg-surface: #1b1d21;
   --bg-elevated: #242730;
+  --bg-fill: #2e323c; /* 선택된 칩/세그먼트 배경 (elevated와 분리 — 라이트에서 흰색과 겹치지 않게) */
+  --accent-bg: rgba(49, 130, 246, 0.14);
   --text-primary: #e9ebee;
   --text-secondary: #8b95a1;
   --text-tertiary: #4e5968;
@@ -27,21 +29,33 @@
   --bg-base: #ffffff;
   --bg-surface: #f7f8fa;
   --bg-elevated: #ffffff;
+  --bg-fill: #e8ebee;
+  --accent-bg: rgba(49, 130, 246, 0.1);
   --text-primary: #191f28;
-  --text-secondary: #6b7684;
-  --text-tertiary: #8b95a1;
+  /* 소형 정보 텍스트가 surface 카드 위에서도 WCAG AA를 넘도록 다크보다 어둡게 */
+  --text-secondary: #55626f;
+  --text-tertiary: #6b7684;
   --border-subtle: #e5e8eb;
   --up: #f04452;
   --down: #3182f6;
   --up-bg: rgba(240, 68, 82, 0.08);
   --down-bg: rgba(49, 130, 246, 0.08);
   --chart-grid: #f2f4f6;
+  /* MA 팔레트: 흰 차트 배경 대비 3:1 이상 (다크용 밝은 색의 저명도 버전) */
+  --ma-1: #b97509;
+  --ma-2: #7c4fd8;
+  --ma-3: #1a8a60;
+  --ma-4: #d43d8f;
+  --ma-5: #1793ad;
+  --ma-6: #6e7a3a;
 }
 
 @theme inline {
   --color-base: var(--bg-base);
   --color-surface: var(--bg-surface);
   --color-elevated: var(--bg-elevated);
+  --color-fill: var(--bg-fill);
+  --color-accent-bg: var(--accent-bg);
   --color-primary: var(--text-primary);
   --color-secondary: var(--text-secondary);
   --color-tertiary: var(--text-tertiary);
@@ -75,6 +89,16 @@ body {
 /* 차트 컨테이너: 세로 제스처는 페이지 스크롤로 (가로 팬/핀치는 차트가 처리) */
 .chart-touch {
   touch-action: pan-y;
+  /* 신호 카드 탭 → scrollIntoView 시 스티키 헤더에 가려지지 않게 */
+  scroll-margin-top: calc(3.5rem + env(safe-area-inset-top));
+}
+
+/* 터치 기기에서 탭 피드백 (탭 하이라이트를 껐으므로 필수) */
+@media (hover: none) {
+  button:active,
+  a:active {
+    opacity: 0.65;
+  }
 }
 
 @keyframes sheet-up {

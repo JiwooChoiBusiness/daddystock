@@ -201,6 +201,13 @@ export default function SettingsPage() {
         showToast("형식이 올바르지 않아요");
         return;
       }
+      // 파괴적 교체 — 범위를 알려주고 확인 받기
+      const ok = window.confirm(
+        `관심종목 ${sanitized.watchlist?.length ?? 0}개, 포지션 ${
+          Object.keys(sanitized.levels ?? {}).length
+        }개로 지금 데이터를 교체해요. 계속할까요?`
+      );
+      if (!ok) return;
       if (sanitized.settings) storageSet(SETTINGS_KEY, sanitized.settings);
       if (sanitized.watchlist) storageSet(WATCHLIST_KEY, sanitized.watchlist);
       if (sanitized.recent) storageSet(RECENT_KEY, sanitized.recent);
@@ -231,7 +238,7 @@ export default function SettingsPage() {
                 key={value}
                 onClick={() => update({ theme: value })}
                 className={`h-8 rounded-lg px-4 text-[13px] font-semibold ${
-                  settings.theme === value ? "bg-elevated text-primary" : "text-tertiary"
+                  settings.theme === value ? "bg-fill text-primary" : "text-tertiary"
                 }`}
               >
                 {label}
@@ -255,7 +262,7 @@ export default function SettingsPage() {
                 key={o.value}
                 onClick={() => update({ signal: { ...settings.signal, confirmBars: o.value } })}
                 className={`h-9 flex-1 rounded-xl text-[13px] font-semibold ${
-                  settings.signal.confirmBars === o.value ? "bg-elevated text-primary" : "bg-base text-tertiary"
+                  settings.signal.confirmBars === o.value ? "bg-fill text-primary" : "bg-base text-tertiary"
                 }`}
               >
                 {o.label}
@@ -276,7 +283,7 @@ export default function SettingsPage() {
                 key={o.value}
                 onClick={() => update({ signal: { ...settings.signal, minGapPct: o.value } })}
                 className={`h-9 flex-1 rounded-xl text-[13px] font-semibold ${
-                  settings.signal.minGapPct === o.value ? "bg-elevated text-primary" : "bg-base text-tertiary"
+                  settings.signal.minGapPct === o.value ? "bg-fill text-primary" : "bg-base text-tertiary"
                 }`}
               >
                 {o.label}

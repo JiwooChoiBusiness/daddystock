@@ -26,7 +26,11 @@ import {
   toggleWatchlist,
   type WatchlistItem,
 } from "@/lib/storage/watchlist";
-import StockChart, { type ChartIndicators, type StockChartApi } from "@/components/chart/StockChart";
+import StockChart, {
+  type ChartIndicators,
+  type RangeMemory,
+  type StockChartApi,
+} from "@/components/chart/StockChart";
 import MaSettingsSheet from "@/components/settings/MaSettingsSheet";
 import SignalList from "@/components/signals/SignalList";
 import TrendSummaryCard from "@/components/signals/TrendSummaryCard";
@@ -68,8 +72,16 @@ function StockPageInner({ symbol }: { symbol: string }) {
 
   const watchlist = useStorageValue<WatchlistItem[]>(WATCHLIST_KEY, EMPTY_WATCHLIST);
   const inWatchlist = watchlist.some((w) => w.symbol === symbol);
-  const [toast, setToast] = useState<string | null>(null);
+  const [toast, setToast] = useState<{ message: string; action?: { label: string; onClick: () => void } } | null>(null);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const chartApiRef = useRef<StockChartApi | null>(null);
+  const rangeMemoryRef = useRef<RangeMemory | null>(null);
+
+  function showToast(message: string, action?: { label: string; onClick: () => void }) {
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    setToast({ message, action });
+    toastTimerRef.current = setTimeout(() => setToast(null), action ? 4000 : 2500);
+  }
 
   const levelsMap = useStorageValue<LevelsMap>(LEVELS_KEY, EMPTY_LEVELS);
   const levels = levelsMap[symbol];
@@ -165,8 +177,18 @@ function StockPageInner({ symbol }: { symbol: string }) {
   function onToggleWatchlist() {
     const result = toggleWatchlist(symbol, displayName);
     if (result === null) {
-      setToast("관심종목은 최대 20개까지 담을 수 있어요");
-      setTimeout(() => setToast(null), 2500);
+      showToast("관심종목은 최대 20개까지 담을 수 있어요");
+    } else if (result === true) {
+      showToast("관심종목에 담았어요");
+    } else {
+      // 실수 탭으로 포지션 있는 종목이 홈에서 사라지는 사고 방지 — 되돌리기 제공
+      showToast("관심종목에서 뺐어요", {
+        label: "되돌리기",
+        onClick: () => {
+          toggleWatchlist(symbol, displayName);
+          setToast(null);
+        },
+      });
     }
   }
 
@@ -274,7 +296,7 @@ function StockPageInner({ symbol }: { symbol: string }) {
             key={iv}
             onClick={() => setInterval(iv)}
             className={`h-9 shrink-0 rounded-full px-4 text-[13px] font-semibold ${
-              iv === interval ? "bg-elevated text-primary" : "text-secondary"
+              iv === interval ? "bg-fill text-primary" : "text-secondary"
             }`}
           >
             {INTERVAL_SPECS[iv].label}
@@ -308,7 +330,7 @@ function StockPageInner({ symbol }: { symbol: string }) {
             key={key}
             onClick={() => toggleIndicator(key)}
             className={`h-8 shrink-0 rounded-full px-3.5 text-[12px] font-semibold ${
-              settings.indicators[key] ? "bg-elevated text-primary" : "bg-surface text-tertiary"
+              settings.indicators[key] ? "bg-accent-bg text-accent" : "bg-surface text-tertiary"
             }`}
           >
             {label}
@@ -331,6 +353,8 @@ function StockPageInner({ symbol }: { symbol: string }) {
               signals={signals}
               levels={levels ? { entry: levels.entry, target: levels.target, stop: levels.stop } : undefined}
               apiRef={chartApiRef}
+              datasetId={`${symbol}|${interval}`}
+              rangeMemoryRef={rangeMemoryRef}
               candleHeight={300}
             />
             {chartState.loading && (
@@ -387,7 +411,14 @@ function StockPageInner({ symbol }: { symbol: string }) {
 
       {toast && (
         <div className="fixed inset-x-0 bottom-20 z-50 flex justify-center px-5">
-          <div className="rounded-xl bg-elevated px-4 py-3 text-[13px] shadow-lg">{toast}</div>
+          <div className="flex items-center gap-3 rounded-xl bg-elevated px-4 py-3 text-[13px] shadow-lg">
+            {toast.message}
+            {toast.action && (
+              <button onClick={toast.action.onClick} className="font-bold text-accent">
+                {toast.action.label}
+              </button>
+            )}
+          </div>
         </div>
       )}
 

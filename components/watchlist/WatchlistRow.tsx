@@ -47,7 +47,7 @@ export default function WatchlistRow({ item }: { item: WatchlistItem }) {
     const days = lastIdx - s.barIndex;
     return {
       golden: s.direction === "golden",
-      text: `${s.direction === "golden" ? "GC" : "DC"} ${s.pair.fastLabel}×${s.pair.slowLabel} · ${
+      text: `${s.direction === "golden" ? "골든" : "데드"} ${s.pair.fastLabel}×${s.pair.slowLabel} · ${
         days === 0 ? "오늘" : `${days}일 전`
       }`,
     };
