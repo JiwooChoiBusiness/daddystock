@@ -7,3 +7,4 @@ export {
   type DetectOptions,
 } from "./cross";
 export { summarizeTrend, type TrendSummary, type Alignment } from "./summary";
+export { computeCrossStats, type StrategyStats } from "./stats";

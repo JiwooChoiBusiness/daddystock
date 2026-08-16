@@ -2,14 +2,21 @@
 
 import Link from "next/link";
 import { useStorageValue } from "@/lib/hooks/useStorage";
+import { useAutoRefresh } from "@/lib/hooks/useAutoRefresh";
 import { EMPTY_RECENT, RECENT_KEY, type RecentData } from "@/lib/storage/recent";
 import { EMPTY_WATCHLIST, WATCHLIST_KEY, type WatchlistItem } from "@/lib/storage/watchlist";
+import { EMPTY_LEVELS, LEVELS_KEY, type LevelsMap } from "@/lib/storage/levels";
 import WatchlistRow from "@/components/watchlist/WatchlistRow";
+import PortfolioSummary from "@/components/watchlist/PortfolioSummary";
 
 export default function HomePage() {
   const recent = useStorageValue<RecentData>(RECENT_KEY, EMPTY_RECENT);
   const watchlist = useStorageValue<WatchlistItem[]>(WATCHLIST_KEY, EMPTY_WATCHLIST);
+  const levelsMap = useStorageValue<LevelsMap>(LEVELS_KEY, EMPTY_LEVELS);
   const recentOnly = recent.symbols.filter((s) => !watchlist.some((w) => w.symbol === s.symbol));
+
+  // 장중 자동 새로고침: 관심종목 일봉 (1분, 탭이 보일 때만)
+  useAutoRefresh(watchlist.map((w) => ({ symbol: w.symbol, interval: "1d" as const })));
 
   return (
     <main className="px-5 pt-6">
@@ -26,6 +33,8 @@ export default function HomePage() {
         </svg>
         종목명 또는 심볼 검색
       </Link>
+
+      {watchlist.length > 0 && <PortfolioSummary watchlist={watchlist} levelsMap={levelsMap} />}
 
       {watchlist.length > 0 ? (
         <ul className="mt-3">

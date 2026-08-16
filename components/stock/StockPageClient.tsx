@@ -17,7 +17,9 @@ import {
   saveSettings,
   type DashSettings,
 } from "@/lib/storage/settings";
-import { computeMaCrossSignals, detectOptionsFrom, summarizeTrend } from "@/lib/signals";
+import { computeCrossStats, computeMaCrossSignals, detectOptionsFrom, summarizeTrend } from "@/lib/signals";
+import { EMPTY_LEVELS, LEVELS_KEY, saveLevels, type LevelsMap } from "@/lib/storage/levels";
+import { useAutoRefresh } from "@/lib/hooks/useAutoRefresh";
 import {
   EMPTY_WATCHLIST,
   WATCHLIST_KEY,
@@ -28,6 +30,9 @@ import StockChart, { type ChartIndicators, type StockChartApi } from "@/componen
 import MaSettingsSheet from "@/components/settings/MaSettingsSheet";
 import SignalList from "@/components/signals/SignalList";
 import TrendSummaryCard from "@/components/signals/TrendSummaryCard";
+import StrategyStatsCard from "@/components/signals/StrategyStatsCard";
+import LevelsSheet from "@/components/levels/LevelsSheet";
+import PositionCard from "@/components/levels/PositionCard";
 
 const INTRADAY_NOTE: Partial<Record<Interval, string>> = {
   "5m": "5분봉은 최근 60일까지 볼 수 있어요 · 이평선 기간은 봉 개수 기준이에요",
@@ -65,6 +70,20 @@ function StockPageInner({ symbol }: { symbol: string }) {
   const inWatchlist = watchlist.some((w) => w.symbol === symbol);
   const [toast, setToast] = useState<string | null>(null);
   const chartApiRef = useRef<StockChartApi | null>(null);
+
+  const levelsMap = useStorageValue<LevelsMap>(LEVELS_KEY, EMPTY_LEVELS);
+  const levels = levelsMap[symbol];
+  const [levelsSheetOpen, setLevelsSheetOpen] = useState(false);
+
+  // 장중 자동 새로고침 (1분, 탭이 보일 때만)
+  useAutoRefresh(
+    interval === "1d"
+      ? [{ symbol, interval: "1d" as const }]
+      : [
+          { symbol, interval: "1d" as const },
+          { symbol, interval },
+        ]
+  );
 
   const [krxName, setKrxName] = useState<string | null>(null);
   useEffect(() => {
@@ -120,16 +139,25 @@ function StockPageInner({ symbol }: { symbol: string }) {
     );
   }, [candles, symbol, settings.maLines, settings.signal, interval]);
 
-  // 추세 요약: 항상 일봉 기준 (주기를 바꿔도 판단 기준 고정)
+  // 일봉 신호: 추세 요약·전략 승률의 기준 (주기를 바꿔도 판단 기준 고정)
+  const dailySignals = useMemo<Signal[]>(() => {
+    const dailyCandles = daily.data?.candles;
+    if (!dailyCandles || dailyCandles.length === 0) return [];
+    if (interval === "1d") return signals;
+    return computeMaCrossSignals(symbol, dailyCandles, settings.maLines, detectOptionsFrom(settings.signal, false));
+  }, [daily.data, interval, signals, symbol, settings.maLines, settings.signal]);
+
   const summary = useMemo(() => {
     const dailyCandles = daily.data?.candles;
     if (!dailyCandles || dailyCandles.length === 0) return null;
-    const dailySignals =
-      interval === "1d"
-        ? signals
-        : computeMaCrossSignals(symbol, dailyCandles, settings.maLines, detectOptionsFrom(settings.signal, false));
     return summarizeTrend(dailyCandles, settings.maLines, dailySignals, settings.disparityBase);
-  }, [daily.data, interval, signals, symbol, settings.maLines, settings.signal, settings.disparityBase]);
+  }, [daily.data, dailySignals, settings.maLines, settings.disparityBase]);
+
+  const strategyStats = useMemo(() => {
+    const dailyCandles = daily.data?.candles;
+    if (!dailyCandles || dailyCandles.length === 0) return null;
+    return computeCrossStats(dailyCandles, dailySignals);
+  }, [daily.data, dailySignals]);
 
   // pane 구성/테마가 바뀌면 차트 리마운트 (색상·pane은 마운트 시점에 결정 — StockChart 주석 참고)
   const paneKey = `${settings.indicators.rsi}-${settings.indicators.macd}-${settings.indicators.disparity}-${settings.theme}`;
@@ -214,6 +242,31 @@ function StockPageInner({ symbol }: { symbol: string }) {
         )}
       </section>
 
+      {/* 내 포지션 (진입가·목표가·손절가·메모) */}
+      {meta &&
+        (levels ? (
+          <div className="mt-4">
+            <PositionCard
+              levels={levels}
+              price={meta.regularMarketPrice}
+              currency={meta.currency}
+              onEdit={() => setLevelsSheetOpen(true)}
+            />
+          </div>
+        ) : (
+          <div className="mt-3 px-5">
+            <button
+              onClick={() => setLevelsSheetOpen(true)}
+              className="flex h-9 items-center gap-1.5 rounded-full bg-surface px-3.5 text-[12px] font-semibold text-secondary"
+            >
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round">
+                <path d="M12 5v14M5 12h14" />
+              </svg>
+              진입가·목표가 설정
+            </button>
+          </div>
+        ))}
+
       {/* 주기 선택 칩 */}
       <nav className="mt-4 flex gap-1.5 overflow-x-auto px-5 [scrollbar-width:none]">
         {INTERVAL_ORDER.map((iv) => (
@@ -276,6 +329,7 @@ function StockPageInner({ symbol }: { symbol: string }) {
               maSeries={maSeries}
               indicators={indicators}
               signals={signals}
+              levels={levels ? { entry: levels.entry, target: levels.target, stop: levels.stop } : undefined}
               apiRef={chartApiRef}
               candleHeight={300}
             />
@@ -319,6 +373,7 @@ function StockPageInner({ symbol }: { symbol: string }) {
       {/* 신호 기록 */}
       <section className="mt-6 pb-6">
         <h2 className="px-5 text-[15px] font-bold">신호 기록</h2>
+        {strategyStats && <StrategyStatsCard stats={strategyStats} />}
         {meta && (
           <SignalList
             signals={signals}
@@ -342,6 +397,17 @@ function StockPageInner({ symbol }: { symbol: string }) {
         lines={settings.maLines}
         onChange={(maLines) => updateSettings({ ...settings, maLines })}
       />
+      {meta && (
+        <LevelsSheet
+          open={levelsSheetOpen}
+          onClose={() => setLevelsSheetOpen(false)}
+          symbol={symbol}
+          currentPrice={meta.regularMarketPrice}
+          currency={meta.currency}
+          levels={levels}
+          onSave={(next) => saveLevels(symbol, next)}
+        />
+      )}
     </main>
   );
 }

@@ -20,7 +20,8 @@ export interface IntervalSpec {
 }
 
 export const INTERVAL_SPECS: Record<Interval, IntervalSpec> = {
-  "1d": { rangeToken: "5y", maxAgeDays: null, initialBars: 130, ttlSeconds: 300, timeVisible: false, label: "일" },
+  // 1d TTL 60초: 장중 자동 새로고침(1분 주기)이 현재가를 갱신할 수 있는 상한
+  "1d": { rangeToken: "5y", maxAgeDays: null, initialBars: 130, ttlSeconds: 60, timeVisible: false, label: "일" },
   "1wk": { rangeToken: "10y", maxAgeDays: null, initialBars: 120, ttlSeconds: 1800, timeVisible: false, label: "주" },
   "1mo": { rangeToken: "max", maxAgeDays: null, initialBars: 120, ttlSeconds: 1800, timeVisible: false, label: "월" },
   "5m": { rangeToken: null, maxAgeDays: 59, initialBars: 120, ttlSeconds: 30, timeVisible: true, label: "5분" },

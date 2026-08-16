@@ -12,6 +12,7 @@ import {
   createChart,
   createSeriesMarkers,
   type IChartApi,
+  type IPriceLine,
   type ISeriesApi,
   type ISeriesMarkersPluginApi,
   type UTCTimestamp,
@@ -32,6 +33,13 @@ export interface StockChartApi {
   focusBar: (barIndex: number) => void;
 }
 
+/** 사용자 포지션 가격 레벨 — 차트에 수평선으로 표시 */
+export interface PriceLevels {
+  entry?: number;
+  target?: number;
+  stop?: number;
+}
+
 interface StockChartProps {
   candles: Candle[];
   gmtoffset: number; // 거래소 UTC 오프셋(초) — 표시 시각 보정
@@ -40,6 +48,7 @@ interface StockChartProps {
   maSeries: { config: MaConfig; data: Series }[];
   indicators: ChartIndicators;
   signals?: Signal[];
+  levels?: PriceLevels;
   apiRef?: React.RefObject<StockChartApi | null>;
   /** 캔들 pane 높이 px (거래량/지표 pane은 내부 고정값) */
   candleHeight: number;
@@ -75,6 +84,7 @@ export default function StockChart({
   maSeries,
   indicators,
   signals,
+  levels,
   apiRef,
   candleHeight,
 }: StockChartProps) {
@@ -89,6 +99,7 @@ export default function StockChart({
   const macdHistRef = useRef<ISeriesApi<"Histogram"> | null>(null);
   const disparityRef = useRef<ISeriesApi<"Line"> | null>(null);
   const markersRef = useRef<ISeriesMarkersPluginApi<UTCTimestamp> | null>(null);
+  const levelLinesRef = useRef<IPriceLine[]>([]);
   const paneHeightsRef = useRef<number[]>([]);
   const datasetKeyRef = useRef("");
 
@@ -308,6 +319,27 @@ export default function StockChart({
       })
     );
 
+    // 포지션 가격 레벨 수평선 (목표=빨강 실선, 진입=회색 점선, 손절=파랑 점선)
+    levelLinesRef.current.forEach((line) => candleSeries.removePriceLine(line));
+    levelLinesRef.current = [];
+    const levelDefs = [
+      levels?.target != null && { price: levels.target, color: cssVar("--up"), style: LineStyle.Solid, title: "목표" },
+      levels?.entry != null && { price: levels.entry, color: cssVar("--text-secondary"), style: LineStyle.Dashed, title: "진입" },
+      levels?.stop != null && { price: levels.stop, color: cssVar("--down"), style: LineStyle.Dashed, title: "손절" },
+    ].filter((d): d is { price: number; color: string; style: LineStyle; title: string } => !!d);
+    for (const d of levelDefs) {
+      levelLinesRef.current.push(
+        candleSeries.createPriceLine({
+          price: d.price,
+          color: d.color,
+          lineWidth: 1,
+          lineStyle: d.style,
+          axisLabelVisible: true,
+          title: d.title,
+        })
+      );
+    }
+
     // pane 높이 배분: setHeight는 첫 레이아웃 전에 호출하면 무시되므로
     // 레이아웃과 무관한 stretch factor로 비율을 지정한다 (컨테이너 총 높이 = 합계라 px와 일치)
     const panes = chart.panes();
@@ -325,7 +357,7 @@ export default function StockChart({
         to: candles.length + 3,
       });
     }
-  }, [candles, gmtoffset, currency, interval, maSeries, indicators, signals]);
+  }, [candles, gmtoffset, currency, interval, maSeries, indicators, signals, levels]);
 
   const totalHeight =
     candleHeight +

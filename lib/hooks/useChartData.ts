@@ -18,8 +18,10 @@ const EMPTY_ENTRY: Entry = { data: null, error: null, fetchedAt: 0, inFlight: fa
 
 const store = new Map<string, Entry>();
 const listeners = new Set<() => void>();
+let version = 0; // 스토어 변경 카운터 (집계 컴포넌트의 스냅샷 키)
 
 function emit() {
+  version++;
   listeners.forEach((l) => l());
 }
 
@@ -60,6 +62,20 @@ export function ensureChartData(symbol: string, interval: Interval, force = fals
       });
     })
     .finally(emit);
+}
+
+/** 여러 종목을 집계하는 컴포넌트용: 스토어가 바뀔 때마다 리렌더 트리거 */
+export function useChartStoreVersion(): number {
+  return useSyncExternalStore(
+    subscribe,
+    () => version,
+    () => 0
+  );
+}
+
+/** 렌더 중 스토어 직접 읽기 (useChartStoreVersion과 함께 사용) */
+export function peekChartData(symbol: string, interval: Interval): ChartResponse | null {
+  return store.get(keyOf(symbol, interval))?.data ?? null;
 }
 
 export interface ChartDataState {

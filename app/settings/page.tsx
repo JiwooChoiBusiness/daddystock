@@ -13,20 +13,53 @@ import {
 import { storageGet, storageSet } from "@/lib/storage/store";
 import { EMPTY_RECENT, RECENT_KEY, type RecentData } from "@/lib/storage/recent";
 import { EMPTY_WATCHLIST, MAX_WATCHLIST, WATCHLIST_KEY, type WatchlistItem } from "@/lib/storage/watchlist";
+import { EMPTY_LEVELS, LEVELS_KEY, type LevelsMap, type StockLevels } from "@/lib/storage/levels";
 import { MAX_MA_LINES } from "@/lib/presets";
 import type { MaConfig } from "@/lib/types";
 
 // 가져오기 페이로드 정화: 잘못된 JSON이 localStorage에 영속돼 앱 전역이 깨지는 것을 방지
+function sanitizeLevels(raw: unknown): LevelsMap | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const out: LevelsMap = {};
+  const num = (v: unknown): number | undefined =>
+    typeof v === "number" && Number.isFinite(v) && v > 0 ? v : undefined;
+  for (const [symbol, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (!value || typeof value !== "object") continue;
+    const v = value as Record<string, unknown>;
+    const levels: StockLevels = {
+      entry: num(v.entry),
+      qty: num(v.qty),
+      target: num(v.target),
+      stop: num(v.stop),
+      memo: typeof v.memo === "string" ? v.memo.slice(0, 80) : undefined,
+      updatedAt: typeof v.updatedAt === "number" ? v.updatedAt : Date.now(),
+    };
+    if (levels.entry != null || levels.qty != null || levels.target != null || levels.stop != null || levels.memo) {
+      out[symbol] = levels;
+    }
+  }
+  return out;
+}
+
 function sanitizeImport(payload: unknown): {
   settings?: Partial<DashSettings>;
   watchlist?: WatchlistItem[];
   recent?: RecentData;
+  levels?: LevelsMap;
 } | null {
   if (!payload || typeof payload !== "object") return null;
   const p = payload as Record<string, unknown>;
   if (p.version !== 1) return null;
 
-  const out: { settings?: Partial<DashSettings>; watchlist?: WatchlistItem[]; recent?: RecentData } = {};
+  const out: {
+    settings?: Partial<DashSettings>;
+    watchlist?: WatchlistItem[];
+    recent?: RecentData;
+    levels?: LevelsMap;
+  } = {};
+
+  const levels = sanitizeLevels(p.levels);
+  if (levels) out.levels = levels;
 
   if (p.settings && typeof p.settings === "object") {
     const s = p.settings as Record<string, unknown>;
@@ -149,6 +182,7 @@ export default function SettingsPage() {
       settings: storageGet<Partial<DashSettings>>(SETTINGS_KEY, EMPTY_STORED_SETTINGS),
       watchlist: storageGet<WatchlistItem[]>(WATCHLIST_KEY, EMPTY_WATCHLIST),
       recent: storageGet<RecentData>(RECENT_KEY, EMPTY_RECENT),
+      levels: storageGet<LevelsMap>(LEVELS_KEY, EMPTY_LEVELS),
     };
     try {
       await navigator.clipboard.writeText(JSON.stringify(payload));
@@ -170,6 +204,7 @@ export default function SettingsPage() {
       if (sanitized.settings) storageSet(SETTINGS_KEY, sanitized.settings);
       if (sanitized.watchlist) storageSet(WATCHLIST_KEY, sanitized.watchlist);
       if (sanitized.recent) storageSet(RECENT_KEY, sanitized.recent);
+      if (sanitized.levels) storageSet(LEVELS_KEY, sanitized.levels);
       showToast("설정을 불러왔어요");
     } catch {
       showToast("형식이 올바르지 않아요");
