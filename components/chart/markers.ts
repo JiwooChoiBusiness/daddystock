@@ -25,7 +25,7 @@ export function signalsToMarkers(
   for (const group of groups.values()) {
     const s = group[0];
     const golden = s.direction === "golden";
-    const tag = golden ? "GC" : "DC";
+    const tag = golden ? "골든" : "데드";
     const allPending = group.every((x) => x.pending);
     markers.push({
       time: (s.time + gmtoffset) as UTCTimestamp,

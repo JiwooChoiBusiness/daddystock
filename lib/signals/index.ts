@@ -8,3 +8,4 @@ export {
 } from "./cross";
 export { summarizeTrend, type TrendSummary, type Alignment } from "./summary";
 export { computeCrossStats, type StrategyStats } from "./stats";
+export { unitForInterval, maLineName, crossPhrase, crossPhraseShort, describePairLabel } from "./labels";

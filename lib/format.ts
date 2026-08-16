@@ -27,18 +27,18 @@ export function formatChange(price: number, prevClose: number, currency: string)
   };
 }
 
-/** epoch(초) + 거래소 오프셋(초) → "08.16 15:30" (거래소 현지 시각) */
+/** epoch(초) + 거래소 오프셋(초) → "25년 8월 16일 15:30" (거래소 현지 시각, 한국식) */
 export function formatMarketTime(epochSec: number, gmtoffset: number): string {
   const d = new Date((epochSec + gmtoffset) * 1000);
-  const mm = String(d.getUTCMonth() + 1).padStart(2, "0");
-  const dd = String(d.getUTCDate()).padStart(2, "0");
+  const yy = String(d.getUTCFullYear()).slice(2);
   const hh = String(d.getUTCHours()).padStart(2, "0");
   const mi = String(d.getUTCMinutes()).padStart(2, "0");
-  return `${mm}.${dd} ${hh}:${mi}`;
+  return `${yy}년 ${d.getUTCMonth() + 1}월 ${d.getUTCDate()}일 ${hh}:${mi}`;
 }
 
-/** epoch(초) → "8월 12일" (일봉 신호 목록용, 거래소 현지 날짜) */
+/** epoch(초) → "25년 8월 12일" (신호 목록용, 거래소 현지 날짜, 한국식) */
 export function formatBarDate(epochSec: number, gmtoffset: number): string {
   const d = new Date((epochSec + gmtoffset) * 1000);
-  return `${d.getUTCMonth() + 1}월 ${d.getUTCDate()}일`;
+  const yy = String(d.getUTCFullYear()).slice(2);
+  return `${yy}년 ${d.getUTCMonth() + 1}월 ${d.getUTCDate()}일`;
 }

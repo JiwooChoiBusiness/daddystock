@@ -8,6 +8,7 @@ import {
   HistogramSeries,
   LineSeries,
   LineStyle,
+  TickMarkType,
   TrackingModeExitMode,
   createChart,
   createSeriesMarkers,
@@ -154,7 +155,8 @@ export default function StockChart({
         horzLines: { color: cssVar("--chart-grid") },
       },
       rightPriceScale: { borderVisible: false },
-      timeScale: { borderVisible: false, rightOffset: 3 },
+      // fixRightEdge: 확대/팬 시 마지막 캔들 오른쪽의 빈 공간으로 밀리지 않게 고정
+      timeScale: { borderVisible: false, rightOffset: 2, fixRightEdge: true },
       crosshair: { mode: CrosshairMode.Normal },
       // 모바일: 세로 터치 드래그는 페이지 스크롤에 양보, 롱프레스로 십자선
       handleScroll: { vertTouchDrag: false },
@@ -277,12 +279,40 @@ export default function StockChart({
 
     const spec = INTERVAL_SPECS[interval];
     const isKrw = currency === "KRW";
+    // 시간축·십자선 한국식 날짜 (시각은 gmtoffset이 이미 반영된 값)
+    const tickMarkFormatter = (time: UTCTimestamp, type: TickMarkType) => {
+      const d = new Date((time as number) * 1000);
+      switch (type) {
+        case TickMarkType.Year:
+          return `${d.getUTCFullYear()}년`;
+        case TickMarkType.Month:
+          return `${d.getUTCMonth() + 1}월`;
+        case TickMarkType.DayOfMonth:
+          return `${d.getUTCDate()}일`;
+        default:
+          return `${String(d.getUTCHours()).padStart(2, "0")}:${String(d.getUTCMinutes()).padStart(2, "0")}`;
+      }
+    };
+    const crosshairTimeFormatter = (time: UTCTimestamp) => {
+      const d = new Date((time as number) * 1000);
+      const base = `${String(d.getUTCFullYear()).slice(2)}년 ${d.getUTCMonth() + 1}월 ${d.getUTCDate()}일`;
+      if (!spec.timeVisible) return base;
+      return `${base} ${String(d.getUTCHours()).padStart(2, "0")}:${String(d.getUTCMinutes()).padStart(2, "0")}`;
+    };
     chart.applyOptions({
-      timeScale: { timeVisible: spec.timeVisible, secondsVisible: false, borderVisible: false, rightOffset: 3 },
+      timeScale: {
+        timeVisible: spec.timeVisible,
+        secondsVisible: false,
+        borderVisible: false,
+        rightOffset: 2,
+        fixRightEdge: true,
+        tickMarkFormatter,
+      },
       localization: {
         priceFormatter: isKrw
           ? (p: number) => Math.round(p).toLocaleString("ko-KR")
           : (p: number) => p.toFixed(2),
+        timeFormatter: crosshairTimeFormatter,
       },
     });
     candleSeries.applyOptions({
@@ -393,7 +423,7 @@ export default function StockChart({
       } else {
         chart.timeScale().setVisibleLogicalRange({
           from: Math.max(0, candles.length - spec.initialBars),
-          to: candles.length + 3,
+          to: candles.length + 2,
         });
       }
     }

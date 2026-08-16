@@ -17,7 +17,13 @@ import {
   saveSettings,
   type DashSettings,
 } from "@/lib/storage/settings";
-import { computeCrossStats, computeMaCrossSignals, detectOptionsFrom, summarizeTrend } from "@/lib/signals";
+import {
+  computeCrossStats,
+  computeMaCrossSignals,
+  detectOptionsFrom,
+  summarizeTrend,
+  unitForInterval,
+} from "@/lib/signals";
 import { EMPTY_LEVELS, LEVELS_KEY, saveLevels, type LevelsMap } from "@/lib/storage/levels";
 import { useAutoRefresh } from "@/lib/hooks/useAutoRefresh";
 import {
@@ -388,9 +394,6 @@ function StockPageInner({ symbol }: { symbol: string }) {
       {summary && (
         <section className="mt-5">
           <TrendSummaryCard summary={summary} />
-          {interval !== "1d" && (
-            <p className="mt-1.5 px-5 text-[11px] text-tertiary">추세 요약은 일봉 기준이에요</p>
-          )}
         </section>
       )}
 
@@ -404,6 +407,7 @@ function StockPageInner({ symbol }: { symbol: string }) {
             currentPrice={meta.regularMarketPrice}
             currency={meta.currency}
             gmtoffset={meta.gmtoffset}
+            unit={unitForInterval(interval)}
             onSelect={onSelectSignal}
           />
         )}

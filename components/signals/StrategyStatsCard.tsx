@@ -1,6 +1,7 @@
 "use client";
 
 import type { StrategyStats } from "@/lib/signals";
+import { describePairLabel } from "@/lib/signals";
 
 export default function StrategyStatsCard({ stats }: { stats: StrategyStats }) {
   if (stats.trades === 0 && !stats.open) return null;
@@ -9,8 +10,9 @@ export default function StrategyStatsCard({ stats }: { stats: StrategyStats }) {
   return (
     <div className="mx-5 mt-3 rounded-2xl bg-surface p-4">
       <h3 className="text-[13px] font-medium text-secondary">
-        골든크로스 전략 성과 ({stats.pairLabel} · 교차 매수→매도 반복 시)
+        이 종목에서 골든크로스마다 사고 데드크로스마다 팔았다면
       </h3>
+      <p className="mt-0.5 text-[11px] text-tertiary">{describePairLabel(stats.pairLabel, "일")} 기준 · 최근 5년</p>
       {stats.trades > 0 && winRate != null ? (
         <div className="tabular mt-2 flex items-baseline gap-3">
           <span className="text-[20px] font-bold">승률 {winRate}%</span>
@@ -25,7 +27,7 @@ export default function StrategyStatsCard({ stats }: { stats: StrategyStats }) {
       )}
       {stats.open && (
         <p className="tabular mt-1 text-[12px] text-tertiary">
-          진행 중: 마지막 골든크로스 이후 {stats.open.returnPct > 0 ? "+" : ""}
+          지금 보유 중이었다면: 마지막 골든크로스 이후 {stats.open.returnPct > 0 ? "+" : ""}
           {stats.open.returnPct.toFixed(1)}%
         </p>
       )}

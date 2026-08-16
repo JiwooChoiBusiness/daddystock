@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import type { Signal } from "@/lib/types";
+import { crossPhrase } from "@/lib/signals";
 import { formatBarDate, formatPrice } from "@/lib/format";
 
 interface SignalListProps {
@@ -9,12 +10,21 @@ interface SignalListProps {
   currentPrice: number;
   currency: string;
   gmtoffset: number;
+  /** 이평선 단위: "일"/"주"/"개월"/"봉" (unitForInterval 참고) */
+  unit: string;
   onSelect?: (signal: Signal) => void;
 }
 
 const PAGE = 10;
 
-export default function SignalList({ signals, currentPrice, currency, gmtoffset, onSelect }: SignalListProps) {
+export default function SignalList({
+  signals,
+  currentPrice,
+  currency,
+  gmtoffset,
+  unit,
+  onSelect,
+}: SignalListProps) {
   const [limit, setLimit] = useState(PAGE);
   const recent = [...signals].reverse(); // 최신순
 
@@ -40,25 +50,20 @@ export default function SignalList({ signals, currentPrice, currency, gmtoffset,
               >
                 <div className="flex items-center gap-2">
                   <span
-                    className={`rounded-md px-1.5 py-0.5 text-[11px] font-bold ${
+                    className={`shrink-0 rounded-md px-2 py-0.5 text-[12px] font-bold ${
                       golden ? "bg-up-bg text-up" : "bg-down-bg text-down"
                     }`}
                   >
-                    {golden ? "GC" : "DC"}
-                  </span>
-                  <span className="text-[14px] font-semibold">
                     {golden ? "골든크로스" : "데드크로스"}
                   </span>
-                  <span className="text-[13px] text-secondary">
-                    {s.pair.fastLabel} {golden ? "↗" : "↘"} {s.pair.slowLabel}
-                  </span>
                   {s.pending && (
-                    <span className="rounded-md bg-elevated px-1.5 py-0.5 text-[11px] text-tertiary">
+                    <span className="shrink-0 rounded-md bg-elevated px-1.5 py-0.5 text-[11px] text-tertiary">
                       미확정
                     </span>
                   )}
                 </div>
-                <div className="tabular mt-1.5 text-[13px] text-secondary">
+                <div className="mt-2 text-[14px] font-medium">{crossPhrase(s.pair, s.direction, unit)}</div>
+                <div className="tabular mt-1 text-[13px] text-secondary">
                   {formatBarDate(s.time, gmtoffset)} · 종가 {formatPrice(s.price, currency)}
                 </div>
                 {!s.pending && (
@@ -67,7 +72,7 @@ export default function SignalList({ signals, currentPrice, currency, gmtoffset,
                       returnPct > 0 ? "text-up" : returnPct < 0 ? "text-down" : "text-secondary"
                     }`}
                   >
-                    이후 수익률 {returnPct > 0 ? "+" : ""}
+                    이 신호 이후 지금까지 {returnPct > 0 ? "+" : ""}
                     {returnPct.toFixed(2)}%
                   </div>
                 )}
