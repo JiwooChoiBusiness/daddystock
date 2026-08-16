@@ -3,9 +3,13 @@
 import Link from "next/link";
 import { useStorageValue } from "@/lib/hooks/useStorage";
 import { EMPTY_RECENT, RECENT_KEY, type RecentData } from "@/lib/storage/recent";
+import { EMPTY_WATCHLIST, WATCHLIST_KEY, type WatchlistItem } from "@/lib/storage/watchlist";
+import WatchlistRow from "@/components/watchlist/WatchlistRow";
 
 export default function HomePage() {
   const recent = useStorageValue<RecentData>(RECENT_KEY, EMPTY_RECENT);
+  const watchlist = useStorageValue<WatchlistItem[]>(WATCHLIST_KEY, EMPTY_WATCHLIST);
+  const recentOnly = recent.symbols.filter((s) => !watchlist.some((w) => w.symbol === s.symbol));
 
   return (
     <main className="px-5 pt-6">
@@ -23,36 +27,43 @@ export default function HomePage() {
         종목명 또는 심볼 검색
       </Link>
 
-      {/* 관심종목 (M3에서 구현) — 지금은 빈 상태 */}
-      <div className="mt-16 flex flex-col items-center gap-4 text-center">
-        <div className="text-4xl">📈</div>
-        <p className="text-[17px] font-semibold">관심 있는 종목을 추가해 보세요</p>
-        <p className="text-[13px] text-secondary">
-          검색에서 종목을 찾고 ☆을 눌러 등록할 수 있어요
-        </p>
-        <Link
-          href="/search"
-          className="mt-2 flex h-14 w-full max-w-xs items-center justify-center rounded-2xl bg-accent text-[16px] font-semibold text-white"
-        >
-          종목 검색하기
-        </Link>
-      </div>
+      {watchlist.length > 0 ? (
+        <ul className="mt-3">
+          {watchlist.map((item) => (
+            <WatchlistRow key={item.symbol} item={item} />
+          ))}
+        </ul>
+      ) : (
+        <div className="mt-16 flex flex-col items-center gap-4 text-center">
+          <div className="text-4xl">📈</div>
+          <p className="text-[17px] font-semibold">관심 있는 종목을 추가해 보세요</p>
+          <p className="text-[13px] text-secondary">
+            검색에서 종목을 찾고 종목 화면의 ★을 눌러 등록할 수 있어요
+          </p>
+          <Link
+            href="/search"
+            className="mt-2 flex h-14 w-full max-w-xs items-center justify-center rounded-2xl bg-accent text-[16px] font-semibold text-white"
+          >
+            종목 검색하기
+          </Link>
+        </div>
+      )}
 
-      {recent.symbols.length > 0 && (
-        <section className="mt-14">
+      {recentOnly.length > 0 && (
+        <section className="mt-12">
           <h2 className="text-[13px] font-medium text-secondary">최근 본 종목</h2>
           <ul className="mt-2">
-            {recent.symbols.map((s) => (
-              <li key={s.symbol}>
-                <Link
-                  href={`/stock/${encodeURIComponent(s.symbol)}`}
-                  className="flex items-center justify-between py-3"
-                >
-                  <span className="text-[15px] font-medium">{s.name}</span>
-                  <span className="text-[13px] text-tertiary">{s.symbol}</span>
-                </Link>
-              </li>
-            ))}
+            {recentOnly.map((s) => (
+                <li key={s.symbol}>
+                  <Link
+                    href={`/stock/${encodeURIComponent(s.symbol)}`}
+                    className="flex items-center justify-between py-3"
+                  >
+                    <span className="text-[15px] font-medium">{s.name}</span>
+                    <span className="text-[13px] text-tertiary">{s.symbol}</span>
+                  </Link>
+                </li>
+              ))}
           </ul>
         </section>
       )}

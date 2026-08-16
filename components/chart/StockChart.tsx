@@ -10,18 +10,26 @@ import {
   LineStyle,
   TrackingModeExitMode,
   createChart,
+  createSeriesMarkers,
   type IChartApi,
   type ISeriesApi,
+  type ISeriesMarkersPluginApi,
   type UTCTimestamp,
 } from "lightweight-charts";
-import type { Candle, Interval, MaConfig, Series } from "@/lib/types";
+import type { Candle, Interval, MaConfig, Series, Signal } from "@/lib/types";
 import type { MacdResult } from "@/lib/indicators";
 import { INTERVAL_SPECS } from "@/lib/yahoo/limits";
+import { signalsToMarkers } from "./markers";
 
 export interface ChartIndicators {
   rsi?: Series;
   macd?: MacdResult;
   disparity?: Series;
+}
+
+export interface StockChartApi {
+  /** 해당 봉이 화면 중앙에 오도록 스크롤 (신호 카드 탭 → 차트 이동) */
+  focusBar: (barIndex: number) => void;
 }
 
 interface StockChartProps {
@@ -31,6 +39,8 @@ interface StockChartProps {
   interval: Interval;
   maSeries: { config: MaConfig; data: Series }[];
   indicators: ChartIndicators;
+  signals?: Signal[];
+  apiRef?: React.RefObject<StockChartApi | null>;
   /** 캔들 pane 높이 px (거래량/지표 pane은 내부 고정값) */
   candleHeight: number;
 }
@@ -64,6 +74,8 @@ export default function StockChart({
   interval,
   maSeries,
   indicators,
+  signals,
+  apiRef,
   candleHeight,
 }: StockChartProps) {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -76,6 +88,7 @@ export default function StockChart({
   const macdSignalRef = useRef<ISeriesApi<"Line"> | null>(null);
   const macdHistRef = useRef<ISeriesApi<"Histogram"> | null>(null);
   const disparityRef = useRef<ISeriesApi<"Line"> | null>(null);
+  const markersRef = useRef<ISeriesMarkersPluginApi<UTCTimestamp> | null>(null);
   const paneHeightsRef = useRef<number[]>([]);
 
   const hasRsi = !!indicators.rsi;
@@ -110,11 +123,13 @@ export default function StockChart({
       trackingMode: { exitMode: TrackingModeExitMode.OnNextTap },
     });
 
-    candleSeriesRef.current = chart.addSeries(
+    const candleSeries = chart.addSeries(
       CandlestickSeries,
       { upColor: up, downColor: down, wickUpColor: up, wickDownColor: down, borderVisible: false },
       0
     );
+    candleSeriesRef.current = candleSeries;
+    markersRef.current = createSeriesMarkers(candleSeries) as ISeriesMarkersPluginApi<UTCTimestamp>;
     volumeSeriesRef.current = chart.addSeries(
       HistogramSeries,
       { priceFormat: { type: "volume" }, priceScaleId: "right" },
@@ -175,6 +190,14 @@ export default function StockChart({
 
     paneHeightsRef.current = heights;
     chartRef.current = chart;
+
+    if (apiRef) {
+      apiRef.current = {
+        focusBar: (barIndex: number) => {
+          chart.timeScale().setVisibleLogicalRange({ from: barIndex - 40, to: barIndex + 40 });
+        },
+      };
+    }
 
     if (process.env.NODE_ENV !== "production") {
       // 개발 편의: 콘솔/자동화에서 차트 인스턴스 접근용
@@ -274,6 +297,14 @@ export default function StockChart({
       disparityRef.current.setData(lineData(candles, indicators.disparity, gmtoffset));
     }
 
+    markersRef.current?.setMarkers(
+      signalsToMarkers(signals ?? [], gmtoffset, {
+        up: cssVar("--up"),
+        down: cssVar("--down"),
+        muted: cssVar("--text-tertiary"),
+      })
+    );
+
     // pane 높이 배분: setHeight는 첫 레이아웃 전에 호출하면 무시되므로
     // 레이아웃과 무관한 stretch factor로 비율을 지정한다 (컨테이너 총 높이 = 합계라 px와 일치)
     const panes = chart.panes();
@@ -286,7 +317,7 @@ export default function StockChart({
       from: Math.max(0, candles.length - spec.initialBars),
       to: candles.length + 3,
     });
-  }, [candles, gmtoffset, currency, interval, maSeries, indicators]);
+  }, [candles, gmtoffset, currency, interval, maSeries, indicators, signals]);
 
   const totalHeight =
     candleHeight +

@@ -1,8 +1,8 @@
 "use client";
 
 import { useRouter, useSearchParams } from "next/navigation";
-import { Suspense, useEffect, useMemo, useState } from "react";
-import type { Interval } from "@/lib/types";
+import { Suspense, useEffect, useMemo, useRef, useState } from "react";
+import type { Interval, Signal } from "@/lib/types";
 import { INTERVAL_ORDER, INTERVAL_SPECS, isInterval } from "@/lib/yahoo/limits";
 import { useChartData } from "@/lib/hooks/useChartData";
 import { disparity, macd, rsi, sma, ema } from "@/lib/indicators";
@@ -17,8 +17,17 @@ import {
   saveSettings,
   type DashSettings,
 } from "@/lib/storage/settings";
-import StockChart, { type ChartIndicators } from "@/components/chart/StockChart";
+import { computeMaCrossSignals, defaultDetectOptions, summarizeTrend } from "@/lib/signals";
+import {
+  EMPTY_WATCHLIST,
+  WATCHLIST_KEY,
+  toggleWatchlist,
+  type WatchlistItem,
+} from "@/lib/storage/watchlist";
+import StockChart, { type ChartIndicators, type StockChartApi } from "@/components/chart/StockChart";
 import MaSettingsSheet from "@/components/settings/MaSettingsSheet";
+import SignalList from "@/components/signals/SignalList";
+import TrendSummaryCard from "@/components/signals/TrendSummaryCard";
 
 const INTRADAY_NOTE: Partial<Record<Interval, string>> = {
   "5m": "5분봉은 최근 60일까지 볼 수 있어요 · 이평선 기간은 봉 개수 기준이에요",
@@ -51,6 +60,11 @@ function StockPageInner({ symbol }: { symbol: string }) {
 
   // 저장하면 스토어 구독으로 화면에 반영된다
   const updateSettings = saveSettings;
+
+  const watchlist = useStorageValue<WatchlistItem[]>(WATCHLIST_KEY, EMPTY_WATCHLIST);
+  const inWatchlist = watchlist.some((w) => w.symbol === symbol);
+  const [toast, setToast] = useState<string | null>(null);
+  const chartApiRef = useRef<StockChartApi | null>(null);
 
   const [krxName, setKrxName] = useState<string | null>(null);
   useEffect(() => {
@@ -94,8 +108,43 @@ function StockPageInner({ symbol }: { symbol: string }) {
     return out;
   }, [candles, settings.indicators, settings.disparityBase]);
 
+  // 크로스 신호: 표시 중인 주기의 캔들 기준 (차트 마커·신호 목록)
+  const signals = useMemo<Signal[]>(() => {
+    if (!candles) return [];
+    return computeMaCrossSignals(
+      symbol,
+      candles,
+      settings.maLines,
+      defaultDetectOptions(interval !== "1d" && interval !== "1wk" && interval !== "1mo")
+    );
+  }, [candles, symbol, settings.maLines, interval]);
+
+  // 추세 요약: 항상 일봉 기준 (주기를 바꿔도 판단 기준 고정)
+  const summary = useMemo(() => {
+    const dailyCandles = daily.data?.candles;
+    if (!dailyCandles || dailyCandles.length === 0) return null;
+    const dailySignals =
+      interval === "1d"
+        ? signals
+        : computeMaCrossSignals(symbol, dailyCandles, settings.maLines, defaultDetectOptions(false));
+    return summarizeTrend(dailyCandles, settings.maLines, dailySignals, settings.disparityBase);
+  }, [daily.data, interval, signals, symbol, settings.maLines, settings.disparityBase]);
+
   // pane 구성이 바뀌면 차트 리마운트 (StockChart 주석 참고)
   const paneKey = `${settings.indicators.rsi}-${settings.indicators.macd}-${settings.indicators.disparity}`;
+
+  function onToggleWatchlist() {
+    const result = toggleWatchlist(symbol, displayName);
+    if (result === null) {
+      setToast("관심종목은 최대 20개까지 담을 수 있어요");
+      setTimeout(() => setToast(null), 2500);
+    }
+  }
+
+  function onSelectSignal(s: Signal) {
+    chartApiRef.current?.focusBar(s.barIndex);
+    document.querySelector(".chart-touch")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
 
   function setInterval(next: Interval) {
     const params = new URLSearchParams(searchParams.toString());
@@ -124,7 +173,15 @@ function StockPageInner({ symbol }: { symbol: string }) {
           <div className="truncate text-[16px] font-semibold">{displayName}</div>
           <div className="text-[11px] text-tertiary">{symbol}</div>
         </div>
-        {/* 관심종목 토글 — M3에서 활성화 */}
+        <button
+          onClick={onToggleWatchlist}
+          aria-label={inWatchlist ? "관심종목 해제" : "관심종목 등록"}
+          className={`p-2 ${inWatchlist ? "text-accent" : "text-tertiary"}`}
+        >
+          <svg width="22" height="22" viewBox="0 0 24 24" fill={inWatchlist ? "currentColor" : "none"} stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round">
+            <path d="m12 3 2.7 5.8 6.3.7-4.7 4.3 1.3 6.2-5.6-3.2L6.4 20l1.3-6.2L3 9.5l6.3-.7L12 3Z" />
+          </svg>
+        </button>
       </header>
 
       {/* 가격 헤더 */}
@@ -226,6 +283,8 @@ function StockPageInner({ symbol }: { symbol: string }) {
               interval={interval}
               maSeries={maSeries}
               indicators={indicators}
+              signals={signals}
+              apiRef={chartApiRef}
               candleHeight={300}
             />
             {chartState.loading && (
@@ -236,6 +295,36 @@ function StockPageInner({ symbol }: { symbol: string }) {
           <div className="mx-5 h-[380px] animate-pulse rounded-2xl bg-surface" />
         )}
       </section>
+
+      {/* 추세 요약 (일봉 기준) */}
+      {summary && (
+        <section className="mt-5">
+          <TrendSummaryCard summary={summary} />
+          {interval !== "1d" && (
+            <p className="mt-1.5 px-5 text-[11px] text-tertiary">추세 요약은 일봉 기준이에요</p>
+          )}
+        </section>
+      )}
+
+      {/* 신호 기록 */}
+      <section className="mt-6 pb-6">
+        <h2 className="px-5 text-[15px] font-bold">신호 기록</h2>
+        {meta && (
+          <SignalList
+            signals={signals}
+            currentPrice={meta.regularMarketPrice}
+            currency={meta.currency}
+            gmtoffset={meta.gmtoffset}
+            onSelect={onSelectSignal}
+          />
+        )}
+      </section>
+
+      {toast && (
+        <div className="fixed inset-x-0 bottom-20 z-50 flex justify-center px-5">
+          <div className="rounded-xl bg-elevated px-4 py-3 text-[13px] shadow-lg">{toast}</div>
+        </div>
+      )}
 
       <MaSettingsSheet
         open={sheetOpen}
