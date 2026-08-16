@@ -40,6 +40,8 @@ export default function SearchPage() {
   // 300ms 디바운스 검색: 한글 → KRX 로컬 인덱스, 그 외 → 야후 프록시
   useEffect(() => {
     if (!query) return;
+    // 느린 이전 쿼리 응답이 최신 결과를 덮어쓰지 않도록 (stale 응답 무시)
+    let stale = false;
     const timer = setTimeout(async () => {
       try {
         let items: SearchResult[];
@@ -51,13 +53,18 @@ export default function SearchPage() {
           if (!res.ok) throw new Error(body?.error?.message ?? "검색이 잠시 안 돼요");
           items = body.results;
         }
+        if (stale) return;
         setResults({ query, items });
         setFetchError(null);
       } catch (e) {
+        if (stale) return;
         setFetchError({ query, message: e instanceof Error ? e.message : "검색이 잠시 안 돼요" });
       }
     }, 300);
-    return () => clearTimeout(timer);
+    return () => {
+      stale = true;
+      clearTimeout(timer);
+    };
   }, [query]);
 
   // 렌더 시점 파생: 현재 입력에 대한 결과/에러/로딩

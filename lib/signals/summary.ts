@@ -47,7 +47,11 @@ export function summarizeTrend(
 
   return {
     alignment,
-    orderText: chain.map((c) => c.label).join(" > "),
+    // 실제 현재 값 내림차순으로 표기 (역배열이면 "60 > 20 > 5 > 주가")
+    orderText: [...chain]
+      .sort((a, b) => b.value - a.value)
+      .map((c) => c.label)
+      .join(" > "),
     lastSignal,
     barsSince: lastSignal ? lastIdx - lastSignal.barIndex : null,
     disparity,

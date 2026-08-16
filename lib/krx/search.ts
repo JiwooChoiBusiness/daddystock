@@ -30,13 +30,14 @@ export async function getKrxName(symbol: string): Promise<string | null> {
 
 export async function searchKrx(q: string, limit = 20): Promise<SearchResult[]> {
   const index = await loadIndex();
-  const query = q.replace(/\s+/g, "");
+  // 대소문자 정규화: "lg화학" → "LG화학", "iM금융지주"도 역방향 매칭 (종목명에 라틴 문자 혼용 다수)
+  const query = q.replace(/\s+/g, "").toUpperCase();
   if (!query) return [];
 
   const starts: KrxItem[] = [];
   const contains: KrxItem[] = [];
   for (const item of index) {
-    const name = item.name.replace(/\s+/g, "");
+    const name = item.name.replace(/\s+/g, "").toUpperCase();
     if (name.startsWith(query)) starts.push(item);
     else if (name.includes(query)) contains.push(item);
     if (starts.length >= limit) break;

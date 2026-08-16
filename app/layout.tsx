@@ -1,10 +1,13 @@
 import type { Metadata, Viewport } from "next";
 import "./globals.css";
 import BottomTabBar from "@/components/ui/BottomTabBar";
+import ThemeApplier from "@/components/ui/ThemeApplier";
 
 export const metadata: Metadata = {
   title: "추세 대시보드",
   description: "이동평균 크로스오버 기반 추세 전환 감지 대시보드",
+  manifest: "/manifest.json",
+  appleWebApp: { capable: true, statusBarStyle: "black-translucent", title: "추세 대시보드" },
 };
 
 export const viewport: Viewport = {
@@ -16,16 +19,24 @@ export const viewport: Viewport = {
   viewportFit: "cover",
 };
 
+// 첫 페인트 전에 저장된 테마 적용 (라이트 사용자 FOUC 방지)
+const themeInit = `try{var s=JSON.parse(localStorage.getItem("td.v1.settings")||"{}");if(s.theme==="light")document.documentElement.dataset.theme="light"}catch(e){}`;
+
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
-    <html lang="ko" className="antialiased">
+    // suppressHydrationWarning: data-theme을 첫 페인트 전 인라인 스크립트가 넣으므로
+    // 서버 HTML과 달라지는 것이 의도된 동작
+    <html lang="ko" className="antialiased" suppressHydrationWarning>
       <head>
+        <script dangerouslySetInnerHTML={{ __html: themeInit }} />
         <link
           rel="stylesheet"
           href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css"
         />
+        <link rel="apple-touch-icon" href="/icon-192.png" />
       </head>
-      <body className="mx-auto min-h-dvh max-w-3xl pb-24">
+      <body className="mx-auto min-h-dvh max-w-3xl pb-24 pt-[env(safe-area-inset-top)]">
+        <ThemeApplier />
         {children}
         <BottomTabBar />
       </body>

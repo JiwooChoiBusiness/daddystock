@@ -17,7 +17,7 @@ import {
   saveSettings,
   type DashSettings,
 } from "@/lib/storage/settings";
-import { computeMaCrossSignals, defaultDetectOptions, summarizeTrend } from "@/lib/signals";
+import { computeMaCrossSignals, detectOptionsFrom, summarizeTrend } from "@/lib/signals";
 import {
   EMPTY_WATCHLIST,
   WATCHLIST_KEY,
@@ -111,13 +111,14 @@ function StockPageInner({ symbol }: { symbol: string }) {
   // 크로스 신호: 표시 중인 주기의 캔들 기준 (차트 마커·신호 목록)
   const signals = useMemo<Signal[]>(() => {
     if (!candles) return [];
+    const intraday = interval !== "1d" && interval !== "1wk" && interval !== "1mo";
     return computeMaCrossSignals(
       symbol,
       candles,
       settings.maLines,
-      defaultDetectOptions(interval !== "1d" && interval !== "1wk" && interval !== "1mo")
+      detectOptionsFrom(settings.signal, intraday)
     );
-  }, [candles, symbol, settings.maLines, interval]);
+  }, [candles, symbol, settings.maLines, settings.signal, interval]);
 
   // 추세 요약: 항상 일봉 기준 (주기를 바꿔도 판단 기준 고정)
   const summary = useMemo(() => {
@@ -126,12 +127,12 @@ function StockPageInner({ symbol }: { symbol: string }) {
     const dailySignals =
       interval === "1d"
         ? signals
-        : computeMaCrossSignals(symbol, dailyCandles, settings.maLines, defaultDetectOptions(false));
+        : computeMaCrossSignals(symbol, dailyCandles, settings.maLines, detectOptionsFrom(settings.signal, false));
     return summarizeTrend(dailyCandles, settings.maLines, dailySignals, settings.disparityBase);
-  }, [daily.data, interval, signals, symbol, settings.maLines, settings.disparityBase]);
+  }, [daily.data, interval, signals, symbol, settings.maLines, settings.signal, settings.disparityBase]);
 
-  // pane 구성이 바뀌면 차트 리마운트 (StockChart 주석 참고)
-  const paneKey = `${settings.indicators.rsi}-${settings.indicators.macd}-${settings.indicators.disparity}`;
+  // pane 구성/테마가 바뀌면 차트 리마운트 (색상·pane은 마운트 시점에 결정 — StockChart 주석 참고)
+  const paneKey = `${settings.indicators.rsi}-${settings.indicators.macd}-${settings.indicators.disparity}-${settings.theme}`;
 
   function onToggleWatchlist() {
     const result = toggleWatchlist(symbol, displayName);
@@ -163,7 +164,8 @@ function StockPageInner({ symbol }: { symbol: string }) {
   return (
     <main>
       {/* 스티키 헤더 */}
-      <header className="sticky top-0 z-30 flex h-14 items-center gap-2 bg-base/95 px-3 backdrop-blur-sm">
+      {/* sticky 시 헤더 배경이 노치/상태바 영역까지 덮도록 safe-area 만큼 확장 */}
+      <header className="sticky top-0 z-30 -mt-[env(safe-area-inset-top)] flex h-[calc(3.5rem+env(safe-area-inset-top))] items-center gap-2 bg-base/95 px-3 pt-[env(safe-area-inset-top)] backdrop-blur-sm">
         <button onClick={() => router.back()} aria-label="뒤로" className="p-2">
           <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
             <path d="m15 5-7 7 7 7" />
@@ -261,19 +263,9 @@ function StockPageInner({ symbol }: { symbol: string }) {
         ))}
       </nav>
 
-      {/* 차트 */}
+      {/* 차트 — 데이터 우선: SWR로 유지 중인 캐시가 있으면 갱신 실패에도 차트를 내리지 않는다 */}
       <section className="mt-2">
-        {chartState.error ? (
-          <div className="mx-5 flex h-[380px] flex-col items-center justify-center gap-3 rounded-2xl bg-surface">
-            <p className="text-[14px] text-secondary">{chartState.error}</p>
-            <button
-              onClick={chartState.refetch}
-              className="h-10 rounded-xl bg-accent px-5 text-[14px] font-semibold text-white"
-            >
-              다시 시도
-            </button>
-          </div>
-        ) : chartState.data ? (
+        {chartState.data ? (
           <div className="relative">
             <StockChart
               key={paneKey}
@@ -290,6 +282,24 @@ function StockPageInner({ symbol }: { symbol: string }) {
             {chartState.loading && (
               <div className="absolute inset-x-0 top-0 h-0.5 animate-pulse bg-accent" />
             )}
+            {chartState.error && !chartState.loading && (
+              <div className="mx-5 mt-2 flex items-center justify-between rounded-xl bg-surface px-4 py-2.5 text-[12px] text-secondary">
+                <span>최신 데이터를 불러오지 못했어요</span>
+                <button onClick={chartState.refetch} className="font-semibold text-accent">
+                  다시 시도
+                </button>
+              </div>
+            )}
+          </div>
+        ) : chartState.error ? (
+          <div className="mx-5 flex h-[380px] flex-col items-center justify-center gap-3 rounded-2xl bg-surface">
+            <p className="text-[14px] text-secondary">{chartState.error}</p>
+            <button
+              onClick={chartState.refetch}
+              className="h-10 rounded-xl bg-accent px-5 text-[14px] font-semibold text-white"
+            >
+              다시 시도
+            </button>
           </div>
         ) : (
           <div className="mx-5 h-[380px] animate-pulse rounded-2xl bg-surface" />

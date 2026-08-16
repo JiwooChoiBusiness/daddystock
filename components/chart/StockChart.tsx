@@ -90,6 +90,7 @@ export default function StockChart({
   const disparityRef = useRef<ISeriesApi<"Line"> | null>(null);
   const markersRef = useRef<ISeriesMarkersPluginApi<UTCTimestamp> | null>(null);
   const paneHeightsRef = useRef<number[]>([]);
+  const datasetKeyRef = useRef("");
 
   const hasRsi = !!indicators.rsi;
   const hasMacd = !!indicators.macd;
@@ -215,6 +216,8 @@ export default function StockChart({
       macdSignalRef.current = null;
       macdHistRef.current = null;
       disparityRef.current = null;
+      // dispose된 차트를 감싼 focusBar 클로저가 남지 않도록
+      if (apiRef) apiRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- pane 구성 변경은 부모 key 리마운트로 처리
   }, []);
@@ -312,11 +315,16 @@ export default function StockChart({
       if (panes[i]) panes[i].setStretchFactor(h);
     });
 
-    // 초기 표시 구간: 최근 initialBars 봉 (과거는 팬/줌으로 탐색)
-    chart.timeScale().setVisibleLogicalRange({
-      from: Math.max(0, candles.length - spec.initialBars),
-      to: candles.length + 3,
-    });
+    // 초기 표시 구간: 데이터셋(종목/주기)이 바뀐 첫 로드에만 설정 —
+    // 설정 변경/백그라운드 재조회로 사용자의 팬/줌 위치를 리셋하지 않는다
+    const datasetKey = `${interval}|${candles[0]?.time ?? 0}|${gmtoffset}`;
+    if (datasetKeyRef.current !== datasetKey) {
+      datasetKeyRef.current = datasetKey;
+      chart.timeScale().setVisibleLogicalRange({
+        from: Math.max(0, candles.length - spec.initialBars),
+        to: candles.length + 3,
+      });
+    }
   }, [candles, gmtoffset, currency, interval, maSeries, indicators, signals]);
 
   const totalHeight =

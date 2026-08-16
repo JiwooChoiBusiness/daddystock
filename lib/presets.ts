@@ -3,9 +3,13 @@ import type { MaConfig, MaType } from "./types";
 // MA 선 팔레트 — 캔들 빨강/파랑과 구분되는 6색 (다크/라이트 양쪽 대비 확보)
 export const MA_PALETTE = ["#f5a623", "#b084f5", "#2bc48a", "#f26bb2", "#4dc8e0", "#a3ad70"];
 
+let seq = 0;
+
 export function makeMaLine(period: number, type: MaType, colorIndex: number): MaConfig {
   return {
-    id: `${type}${period}`, // 같은 종류+기간 중복 추가는 UI에서 차단
+    // id는 생성 시 1회 부여되는 불변 값 (편집으로 바뀌지 않음 — React key 안정성).
+    // 같은 종류+기간 중복은 UI에서 type/period 필드 비교로 차단.
+    id: `ma-${(seq++).toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
     period,
     type,
     color: MA_PALETTE[colorIndex % MA_PALETTE.length],

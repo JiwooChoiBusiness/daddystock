@@ -2,7 +2,7 @@ export {
   detectCrosses,
   deriveCrossPairs,
   computeMaCrossSignals,
-  defaultDetectOptions,
+  detectOptionsFrom,
   maLabel,
   type DetectOptions,
 } from "./cross";

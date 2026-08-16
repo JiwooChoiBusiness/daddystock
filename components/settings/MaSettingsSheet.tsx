@@ -16,21 +16,7 @@ export default function MaSettingsSheet({ open, onClose, lines, onChange }: MaSe
   const [expandedId, setExpandedId] = useState<string | null>(null);
 
   function update(id: string, patch: Partial<MaConfig>) {
-    onChange(
-      lines.map((l) => {
-        if (l.id !== id) return l;
-        const next = { ...l, ...patch };
-        next.id = `${next.type}${next.period}`;
-        return next;
-      })
-    );
-    if (patch.type != null || patch.period != null) {
-      const target = lines.find((l) => l.id === id);
-      if (target) {
-        const next = { ...target, ...patch };
-        setExpandedId(`${next.type}${next.period}`);
-      }
-    }
+    onChange(lines.map((l) => (l.id === id ? { ...l, ...patch } : l)));
   }
 
   function remove(id: string) {
@@ -49,6 +35,13 @@ export default function MaSettingsSheet({ open, onClose, lines, onChange }: MaSe
     const line = { ...makeMaLine(period, "SMA", 0), color };
     onChange([...lines, line]);
     setExpandedId(line.id);
+  }
+
+  function setType(line: MaConfig, t: MaType) {
+    if (t === line.type) return;
+    // 같은 종류+기간 중복 방지 (setPeriod와 대칭)
+    if (lines.some((l) => l.id !== line.id && l.type === t && l.period === line.period)) return;
+    update(line.id, { type: t });
   }
 
   function applyPreset(presetId: string) {
@@ -122,7 +115,7 @@ export default function MaSettingsSheet({ open, onClose, lines, onChange }: MaSe
                     {(["SMA", "EMA"] as MaType[]).map((t) => (
                       <button
                         key={t}
-                        onClick={() => update(line.id, { type: t })}
+                        onClick={() => setType(line, t)}
                         className={`h-8 flex-1 rounded-lg text-[13px] font-semibold ${
                           line.type === t ? "bg-elevated text-primary" : "text-tertiary"
                         }`}

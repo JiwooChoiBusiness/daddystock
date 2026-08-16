@@ -125,7 +125,13 @@ export function computeMaCrossSignals(
   return all;
 }
 
-/** 주기별 기본 노이즈 필터 (일봉보다 분봉이 노이즈가 큼) */
-export function defaultDetectOptions(intraday: boolean): DetectOptions {
-  return intraday ? { confirmBars: 2, minGapPct: 0.1 } : { confirmBars: 1, minGapPct: 0.1 };
+/** 사용자 신호 필터 → 감지 옵션. 분봉은 노이즈가 커서 확정 기준 +1봉 */
+export function detectOptionsFrom(
+  filter: { confirmBars: number; minGapPct: number },
+  intraday: boolean
+): DetectOptions {
+  return {
+    confirmBars: intraday ? filter.confirmBars + 1 : filter.confirmBars,
+    minGapPct: filter.minGapPct,
+  };
 }

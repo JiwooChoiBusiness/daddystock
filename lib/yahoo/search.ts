@@ -1,7 +1,8 @@
 import type { SearchResult } from "@/lib/types";
-import { yahooFetch } from "./client";
+import { YahooError, yahooFetch } from "./client";
 
 interface YahooSearchResponse {
+  finance?: { error?: { code: string; description: string } | null };
   quotes?: {
     symbol?: string;
     shortname?: string;
@@ -32,6 +33,10 @@ export async function fetchSearch(q: string): Promise<SearchResult[]> {
     { q, quotesCount: "10", newsCount: "0" },
     86400
   );
+  // 야후 4xx는 200처럼 JSON 에러 봉투로 올 수 있다 — 빈 결과로 둔갑시키면 CDN에 하루 캐시되므로 throw
+  if (raw.finance?.error || !Array.isArray(raw.quotes)) {
+    throw new YahooError(502, raw.finance?.error?.description || "yahoo search: unexpected response");
+  }
   const results: SearchResult[] = [];
   for (const quote of raw.quotes ?? []) {
     if (!quote.symbol) continue;

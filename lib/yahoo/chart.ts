@@ -43,8 +43,9 @@ export async function fetchChart(symbol: string, interval: Interval): Promise<Ch
   if (spec.rangeToken) {
     params.range = spec.rangeToken;
   } else {
-    // 분봉: 야후 한도 내에서 period1/period2 로 최대 구간 요청
-    const now = Math.floor(Date.now() / 1000);
+    // 분봉: 야후 한도 내에서 period1/period2 로 최대 구간 요청.
+    // now를 TTL 버킷으로 내림 — URL이 TTL 창 동안 고정돼야 fetch 데이터 캐시(키=URL)가 히트한다
+    const now = Math.floor(Date.now() / 1000 / spec.ttlSeconds) * spec.ttlSeconds;
     params.period2 = String(now);
     params.period1 = String(now - spec.maxAgeDays! * 86400);
   }

@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useMemo } from "react";
 import { useChartData } from "@/lib/hooks/useChartData";
 import { useStorageValue } from "@/lib/hooks/useStorage";
-import { computeMaCrossSignals, defaultDetectOptions } from "@/lib/signals";
+import { computeMaCrossSignals, detectOptionsFrom } from "@/lib/signals";
 import {
   EMPTY_STORED_SETTINGS,
   SETTINGS_KEY,
@@ -19,11 +19,18 @@ const BADGE_MAX_BARS = 3; // 최근 3봉(≈3거래일) 이내 확정 신호만 
 export default function WatchlistRow({ item }: { item: WatchlistItem }) {
   const { data, loading } = useChartData(item.symbol, "1d");
   const storedSettings = useStorageValue<Partial<DashSettings>>(SETTINGS_KEY, EMPTY_STORED_SETTINGS);
-  const maLines = useMemo(() => mergeSettings(storedSettings).maLines, [storedSettings]);
+  const merged = useMemo(() => mergeSettings(storedSettings), [storedSettings]);
+  const maLines = merged.maLines;
+  const signalFilter = merged.signal;
 
   const badge = useMemo(() => {
     if (!data || data.candles.length === 0) return null;
-    const signals = computeMaCrossSignals(item.symbol, data.candles, maLines, defaultDetectOptions(false));
+    const signals = computeMaCrossSignals(
+      item.symbol,
+      data.candles,
+      maLines,
+      detectOptionsFrom(signalFilter, false)
+    );
     const lastIdx = data.candles.length - 1;
     const fresh = signals.filter((s) => !s.pending && lastIdx - s.barIndex <= BADGE_MAX_BARS);
     if (fresh.length === 0) return null;
@@ -35,7 +42,7 @@ export default function WatchlistRow({ item }: { item: WatchlistItem }) {
         days === 0 ? "오늘" : `${days}일 전`
       }`,
     };
-  }, [data, item.symbol, maLines]);
+  }, [data, item.symbol, maLines, signalFilter]);
 
   const change = useMemo(() => {
     if (!data || data.candles.length < 2) return null;

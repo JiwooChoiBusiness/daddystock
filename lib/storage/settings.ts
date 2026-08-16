@@ -2,17 +2,30 @@ import type { MaConfig } from "@/lib/types";
 import { MA_PRESETS } from "@/lib/presets";
 import { storageGet, storageSet } from "./store";
 
+export type Theme = "dark" | "light";
+
+export interface SignalFilter {
+  /** 교차 후 n봉 유지 시 확정 (분봉은 +1봉 가산) */
+  confirmBars: number;
+  /** 교차 봉 최소 이격 % */
+  minGapPct: number;
+}
+
 export interface DashSettings {
   maLines: MaConfig[];
   indicators: { rsi: boolean; macd: boolean; disparity: boolean };
   /** 이격도 기준 MA 기간 */
   disparityBase: number;
+  signal: SignalFilter;
+  theme: Theme;
 }
 
 export const DEFAULT_SETTINGS: DashSettings = {
   maLines: MA_PRESETS[0].lines,
   indicators: { rsi: true, macd: true, disparity: false },
   disparityBase: 20,
+  signal: { confirmBars: 1, minGapPct: 0.1 },
+  theme: "dark",
 };
 
 export const SETTINGS_KEY = "settings";
@@ -24,6 +37,7 @@ export function mergeSettings(stored: Partial<DashSettings>): DashSettings {
     ...DEFAULT_SETTINGS,
     ...stored,
     indicators: { ...DEFAULT_SETTINGS.indicators, ...stored.indicators },
+    signal: { ...DEFAULT_SETTINGS.signal, ...stored.signal },
   };
 }
 
