@@ -1,0 +1,29 @@
+# 푸시 알림 스캔 스케줄러 — daddystock.vercel.app의 /api/cron/scan 호출
+# 필요 시크릿: CRON_SECRET (저장소 Settings → Secrets and variables → Actions)
+# 참고: GitHub 스케줄은 몇 분 지연될 수 있고, 저장소가 60일간 활동이 없으면 자동 비활성화됨
+name: alerts
+
+on:
+  schedule:
+    - cron: "*/10 0-6 * * 1-5" # 한국 장중 (09:00–15:59 KST) — 목표/손절 체크
+    - cron: "*/10 13-21 * * 1-5" # 미국 장중 (서머타임 기준 09:30–16:00 ET 포함) — 목표/손절 체크
+    - cron: "45 6 * * 1-5" # 한국 장 마감 후 (15:45 KST) — 크로스 확정 체크
+    - cron: "15 22 * * 1-5" # 미국 장 마감 후 — 크로스 확정 체크
+  workflow_dispatch: # 수동 실행 (Actions 탭에서 테스트용)
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Scan price levels
+        if: github.event_name == 'workflow_dispatch' || (github.event.schedule != '45 6 * * 1-5' && github.event.schedule != '15 22 * * 1-5')
+        run: |
+          curl -sf -X POST "https://daddystock.vercel.app/api/cron/scan?mode=levels" \
+            -H "Authorization: Bearer ${{ secrets.CRON_SECRET }}"
+
+      - name: Scan crossovers
+        if: github.event_name == 'workflow_dispatch' || github.event.schedule == '45 6 * * 1-5' || github.event.schedule == '15 22 * * 1-5'
+        run: |
+          curl -sf -X POST "https://daddystock.vercel.app/api/cron/scan?mode=cross" \
+            -H "Authorization: Bearer ${{ secrets.CRON_SECRET }}"

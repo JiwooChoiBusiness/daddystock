@@ -50,11 +50,28 @@ components/       차트·검색·관심종목·설정 UI
 data/krx.json     KRX 전 종목 한글 인덱스 (생성 파일)
 ```
 
-## 로드맵 (2단계)
+## 푸시 알림 (설정 방법)
 
-- 웹 푸시 알림: 외부 스케줄러(GitHub Actions cron) → `/api/cron/scan` → 관심종목 크로스 감지
-  (`lib/signals` 재사용) → web-push 발송. iOS는 홈 화면 추가 필수
-- MACD 크로스 신호, 사용자 정의 프리셋, 종목별 MA 설정
+목표가/손절가 도달(장중 10분 간격)과 골든/데드크로스 확정(장 마감 후)을 휴대폰 푸시로 알려준다.
+GitHub Actions 스케줄러(`.github/workflows/alerts.yml`) → `/api/cron/scan` → web-push 발송 구조.
+
+최초 1회 설정:
+
+1. **Vercel Blob**: Vercel 대시보드 → daddystock 프로젝트 → Storage → Create Database → Blob →
+   생성 후 Connect (BLOB_READ_WRITE_TOKEN이 자동 주입됨)
+2. **환경변수**: Vercel → Settings → Environment Variables에 아래 5개 추가 후 Redeploy
+   (`.env.local`에 생성해 둔 값 사용 — 이 파일은 커밋되지 않음):
+   `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`, `CRON_SECRET`, `NEXT_PUBLIC_VAPID_PUBLIC_KEY`
+3. **GitHub 시크릿**: 저장소 → Settings → Secrets and variables → Actions → New repository secret →
+   이름 `CRON_SECRET`, 값은 2번과 동일
+4. 휴대폰에서 사이트 접속 (아이폰은 **홈 화면에 추가 후 그 아이콘으로 열기** — iOS 정책상 필수) →
+   설정 → 알림 켜기 → "테스트 알림 보내기"로 확인
+
+로컬 개발: `.env.local`만 있으면 됨 — 기기 저장소는 `.push-store/` 파일 폴백 사용.
+
+## 로드맵
+
+- MACD 크로스 신호, 사용자 정의 프리셋, 종목별 MA 설정, 접근 암호
 
 ## 주의
 
