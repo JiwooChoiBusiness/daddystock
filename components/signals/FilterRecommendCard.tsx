@@ -17,13 +17,11 @@ interface FilterRecommendCardProps {
 }
 
 function CandidateRow({
-  icon,
   name,
   candidate,
   active,
   onApply,
 }: {
-  icon: string;
   name: string;
   candidate: FilterCandidate;
   active: boolean;
@@ -33,7 +31,7 @@ function CandidateRow({
     <div className="flex items-center justify-between gap-2 py-2">
       <div className="min-w-0">
         <div className="text-[14px] font-semibold">
-          {icon} {name}{" "}
+          {name}{" "}
           <span className="tabular text-accent">{candidate.minGapPct.toFixed(2)}%</span>
         </div>
         <div className="tabular mt-0.5 text-[12px] text-secondary">
@@ -90,7 +88,6 @@ export default function FilterRecommendCard({
         <div className="mt-2 divide-y divide-subtle">
           {rec.conservative && (
             <CandidateRow
-              icon="🛡️"
               name="보수적"
               candidate={rec.conservative}
               active={overrideGapPct === rec.conservative.minGapPct}
@@ -99,7 +96,6 @@ export default function FilterRecommendCard({
           )}
           {rec.aggressive && (
             <CandidateRow
-              icon="⚡"
               name="진보적"
               candidate={rec.aggressive}
               active={overrideGapPct === rec.aggressive.minGapPct}
