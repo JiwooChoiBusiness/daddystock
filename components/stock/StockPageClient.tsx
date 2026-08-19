@@ -27,6 +27,12 @@ import {
 } from "@/lib/signals";
 import { signalKey } from "@/components/chart/markers";
 import { EMPTY_LEVELS, LEVELS_KEY, saveLevels, type LevelsMap } from "@/lib/storage/levels";
+import {
+  EMPTY_OVERRIDES,
+  SIGNAL_OVERRIDES_KEY,
+  setGapOverride,
+  type SignalOverrides,
+} from "@/lib/storage/signalOverrides";
 import { useAutoRefresh } from "@/lib/hooks/useAutoRefresh";
 import {
   EMPTY_WATCHLIST,
@@ -43,6 +49,7 @@ import MaSettingsSheet from "@/components/settings/MaSettingsSheet";
 import SignalList from "@/components/signals/SignalList";
 import TrendSummaryCard from "@/components/signals/TrendSummaryCard";
 import StrategyStatsCard from "@/components/signals/StrategyStatsCard";
+import FilterRecommendCard from "@/components/signals/FilterRecommendCard";
 import LevelsSheet from "@/components/levels/LevelsSheet";
 import PositionCard from "@/components/levels/PositionCard";
 
@@ -95,6 +102,17 @@ function StockPageInner({ symbol }: { symbol: string }) {
   const levels = levelsMap[symbol];
   const [levelsSheetOpen, setLevelsSheetOpen] = useState(false);
   const [selectedSignal, setSelectedSignal] = useState<Signal | null>(null);
+
+  // 종목별 이격 필터 오버라이드 — 있으면 전역 설정보다 우선
+  const overrides = useStorageValue<SignalOverrides>(SIGNAL_OVERRIDES_KEY, EMPTY_OVERRIDES);
+  const overrideGapPct = overrides[symbol]?.minGapPct ?? null;
+  const effectiveSignalFilter = useMemo(
+    () => ({
+      confirmBars: settings.signal.confirmBars,
+      minGapPct: overrideGapPct ?? settings.signal.minGapPct,
+    }),
+    [settings.signal, overrideGapPct]
+  );
 
   // 장중 자동 새로고침 (1분, 탭이 보일 때만)
   useAutoRefresh(
@@ -156,17 +174,22 @@ function StockPageInner({ symbol }: { symbol: string }) {
       symbol,
       candles,
       settings.maLines,
-      detectOptionsFrom(settings.signal, intraday)
+      detectOptionsFrom(effectiveSignalFilter, intraday)
     );
-  }, [candles, symbol, settings.maLines, settings.signal, interval]);
+  }, [candles, symbol, settings.maLines, effectiveSignalFilter, interval]);
 
   // 일봉 신호: 추세 요약·전략 승률의 기준 (주기를 바꿔도 판단 기준 고정)
   const dailySignals = useMemo<Signal[]>(() => {
     const dailyCandles = daily.data?.candles;
     if (!dailyCandles || dailyCandles.length === 0) return [];
     if (interval === "1d") return signals;
-    return computeMaCrossSignals(symbol, dailyCandles, settings.maLines, detectOptionsFrom(settings.signal, false));
-  }, [daily.data, interval, signals, symbol, settings.maLines, settings.signal]);
+    return computeMaCrossSignals(
+      symbol,
+      dailyCandles,
+      settings.maLines,
+      detectOptionsFrom(effectiveSignalFilter, false)
+    );
+  }, [daily.data, interval, signals, symbol, settings.maLines, effectiveSignalFilter]);
 
   const summary = useMemo(() => {
     const dailyCandles = daily.data?.candles;
@@ -443,6 +466,24 @@ function StockPageInner({ symbol }: { symbol: string }) {
       <section className="mt-6 pb-6">
         <h2 className="px-5 text-[15px] font-bold">신호 기록</h2>
         {strategyStats && <StrategyStatsCard stats={strategyStats} />}
+        {daily.data && daily.data.candles.length > 0 && (
+          <FilterRecommendCard
+            symbol={symbol}
+            dailyCandles={daily.data.candles}
+            maLines={settings.maLines}
+            confirmBars={settings.signal.confirmBars}
+            globalGapPct={settings.signal.minGapPct}
+            overrideGapPct={overrideGapPct}
+            onApply={(gap) => {
+              setGapOverride(symbol, gap);
+              showToast(
+                gap == null
+                  ? "전체 기본 필터로 되돌렸어요"
+                  : `이 종목에 ${gap.toFixed(2)}% 필터를 적용했어요`
+              );
+            }}
+          />
+        )}
         {meta && (
           <SignalList
             signals={signals}

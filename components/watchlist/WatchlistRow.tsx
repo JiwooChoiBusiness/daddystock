@@ -13,6 +13,11 @@ import {
 } from "@/lib/storage/settings";
 import type { WatchlistItem } from "@/lib/storage/watchlist";
 import { EMPTY_LEVELS, LEVELS_KEY, type LevelsMap } from "@/lib/storage/levels";
+import {
+  EMPTY_OVERRIDES,
+  SIGNAL_OVERRIDES_KEY,
+  type SignalOverrides,
+} from "@/lib/storage/signalOverrides";
 import { formatChange, formatPrice } from "@/lib/format";
 
 const BADGE_MAX_BARS = 3; // 최근 3봉(≈3거래일) 이내 확정 신호만 배지 표시
@@ -27,6 +32,8 @@ export default function WatchlistRow({ item }: { item: WatchlistItem }) {
 
   const levelsMap = useStorageValue<LevelsMap>(LEVELS_KEY, EMPTY_LEVELS);
   const levels = levelsMap[item.symbol];
+  const overrides = useStorageValue<SignalOverrides>(SIGNAL_OVERRIDES_KEY, EMPTY_OVERRIDES);
+  const overrideGap = overrides[item.symbol]?.minGapPct;
 
   const badge = useMemo(() => {
     if (!data || data.candles.length === 0) return null;
@@ -40,7 +47,10 @@ export default function WatchlistRow({ item }: { item: WatchlistItem }) {
       item.symbol,
       data.candles,
       maLines,
-      detectOptionsFrom(signalFilter, false)
+      detectOptionsFrom(
+        { ...signalFilter, minGapPct: overrideGap ?? signalFilter.minGapPct },
+        false
+      )
     );
     const lastIdx = data.candles.length - 1;
     const fresh = signals.filter((s) => !s.pending && lastIdx - s.barIndex <= BADGE_MAX_BARS);
@@ -54,7 +64,7 @@ export default function WatchlistRow({ item }: { item: WatchlistItem }) {
         days === 0 ? "오늘" : `${days}일 전`
       }`,
     };
-  }, [data, item.symbol, maLines, signalFilter, levels]);
+  }, [data, item.symbol, maLines, signalFilter, overrideGap, levels]);
 
   const myPnl = useMemo(() => {
     if (!data || levels?.entry == null || levels.entry <= 0) return null;

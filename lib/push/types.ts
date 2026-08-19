@@ -14,6 +14,8 @@ export interface PushDeviceRecord {
   levels: Record<string, { target?: number; stop?: number }>;
   maLines: MaConfig[];
   signal: SignalFilter;
+  /** 종목별 이격 필터 오버라이드 — 크로스 판정 시 전역 signal보다 우선 */
+  signalOverrides?: Record<string, { minGapPct: number }>;
   /** 중복 발송 방지 상태 — 크론 스캔이 갱신 */
   alerts?: {
     /** `${symbol}|target|${value}` 또는 `${symbol}|stop|${value}` → 발송 epoch(ms) */

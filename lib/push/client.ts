@@ -5,6 +5,7 @@ import { storageGet, storageSet } from "@/lib/storage/store";
 import { getSettings } from "@/lib/storage/settings";
 import { getWatchlist } from "@/lib/storage/watchlist";
 import { getLevelsMap } from "@/lib/storage/levels";
+import { getSignalOverrides } from "@/lib/storage/signalOverrides";
 import type { PushDeviceRecord } from "./types";
 
 export interface PushState {
@@ -57,6 +58,7 @@ async function buildRecord(): Promise<PushDeviceRecord | null> {
     levels,
     maLines: settings.maLines,
     signal: settings.signal,
+    signalOverrides: getSignalOverrides(),
     updatedAt: Date.now(),
   };
 }

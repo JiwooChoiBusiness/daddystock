@@ -14,6 +14,11 @@ import { storageGet, storageSet } from "@/lib/storage/store";
 import { EMPTY_RECENT, RECENT_KEY, type RecentData } from "@/lib/storage/recent";
 import { EMPTY_WATCHLIST, MAX_WATCHLIST, WATCHLIST_KEY, type WatchlistItem } from "@/lib/storage/watchlist";
 import { EMPTY_LEVELS, LEVELS_KEY, type LevelsMap, type StockLevels } from "@/lib/storage/levels";
+import {
+  EMPTY_OVERRIDES,
+  SIGNAL_OVERRIDES_KEY,
+  type SignalOverrides,
+} from "@/lib/storage/signalOverrides";
 import { MAX_MA_LINES } from "@/lib/presets";
 import type { MaConfig } from "@/lib/types";
 import {
@@ -50,11 +55,25 @@ function sanitizeLevels(raw: unknown): LevelsMap | null {
   return out;
 }
 
+function sanitizeSignalOverrides(raw: unknown): SignalOverrides | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const out: SignalOverrides = {};
+  for (const [symbol, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (!value || typeof value !== "object") continue;
+    const gap = (value as Record<string, unknown>).minGapPct;
+    if (typeof gap === "number" && Number.isFinite(gap) && gap >= 0 && gap <= 5) {
+      out[symbol] = { minGapPct: gap };
+    }
+  }
+  return out;
+}
+
 function sanitizeImport(payload: unknown): {
   settings?: Partial<DashSettings>;
   watchlist?: WatchlistItem[];
   recent?: RecentData;
   levels?: LevelsMap;
+  signalOverrides?: SignalOverrides;
 } | null {
   if (!payload || typeof payload !== "object") return null;
   const p = payload as Record<string, unknown>;
@@ -65,10 +84,13 @@ function sanitizeImport(payload: unknown): {
     watchlist?: WatchlistItem[];
     recent?: RecentData;
     levels?: LevelsMap;
+    signalOverrides?: SignalOverrides;
   } = {};
 
   const levels = sanitizeLevels(p.levels);
   if (levels) out.levels = levels;
+  const signalOverrides = sanitizeSignalOverrides(p.signalOverrides);
+  if (signalOverrides) out.signalOverrides = signalOverrides;
 
   if (p.settings && typeof p.settings === "object") {
     const s = p.settings as Record<string, unknown>;
@@ -219,6 +241,7 @@ export default function SettingsPage() {
       watchlist: storageGet<WatchlistItem[]>(WATCHLIST_KEY, EMPTY_WATCHLIST),
       recent: storageGet<RecentData>(RECENT_KEY, EMPTY_RECENT),
       levels: storageGet<LevelsMap>(LEVELS_KEY, EMPTY_LEVELS),
+      signalOverrides: storageGet<SignalOverrides>(SIGNAL_OVERRIDES_KEY, EMPTY_OVERRIDES),
     };
     try {
       await navigator.clipboard.writeText(JSON.stringify(payload));
@@ -248,6 +271,7 @@ export default function SettingsPage() {
       if (sanitized.watchlist) storageSet(WATCHLIST_KEY, sanitized.watchlist);
       if (sanitized.recent) storageSet(RECENT_KEY, sanitized.recent);
       if (sanitized.levels) storageSet(LEVELS_KEY, sanitized.levels);
+      if (sanitized.signalOverrides) storageSet(SIGNAL_OVERRIDES_KEY, sanitized.signalOverrides);
       showToast("설정을 불러왔어요");
     } catch {
       showToast("형식이 올바르지 않아요");
@@ -356,7 +380,8 @@ export default function SettingsPage() {
           </div>
           <p className="mt-0.5 text-[12px] text-tertiary">
             교차 시점의 두 이평선 간격이 이보다 작으면 노이즈로 보고 무시해요. 높일수록 신호는
-            줄고 신뢰도는 올라가요.
+            줄고 신뢰도는 올라가요. 종목 화면에서 &ldquo;맞춤 필터&rdquo;를 적용한 종목은 그
+            값이 우선해요.
           </p>
           <input
             type="range"

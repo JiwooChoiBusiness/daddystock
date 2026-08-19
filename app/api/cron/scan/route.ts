@@ -84,11 +84,15 @@ export async function POST(req: NextRequest) {
       for (const w of device.watchlist) {
         const chart = charts.get(w.symbol);
         if (!chart || chart.candles.length === 0) continue;
+        const overrideGap = device.signalOverrides?.[w.symbol]?.minGapPct;
         const signals = computeMaCrossSignals(
           w.symbol,
           chart.candles,
           device.maLines,
-          detectOptionsFrom(device.signal, false)
+          detectOptionsFrom(
+            { ...device.signal, minGapPct: overrideGap ?? device.signal.minGapPct },
+            false
+          )
         ).filter((s) => !s.pending);
         if (signals.length === 0) continue;
         const latest = signals[signals.length - 1];
