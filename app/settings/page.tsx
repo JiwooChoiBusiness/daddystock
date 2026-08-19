@@ -165,11 +165,9 @@ const CONFIRM_OPTIONS = [
   { value: 2, label: "2봉 유지", desc: "보수적 — 속임수 신호 최소화" },
 ];
 
-const GAP_OPTIONS = [
-  { value: 0, label: "끔" },
-  { value: 0.1, label: "0.1%" },
-  { value: 0.3, label: "0.3%" },
-];
+const GAP_MIN = 0;
+const GAP_MAX = 0.8;
+const GAP_STEP = 0.05;
 
 export default function SettingsPage() {
   const stored = useStorageValue<Partial<DashSettings>>(SETTINGS_KEY, EMPTY_STORED_SETTINGS);
@@ -350,22 +348,33 @@ export default function SettingsPage() {
             {CONFIRM_OPTIONS.find((o) => o.value === settings.signal.confirmBars)?.desc}
           </p>
 
-          <div className="mt-4 border-t border-subtle pt-4 text-[15px]">최소 이격 필터</div>
+          <div className="mt-4 flex items-baseline justify-between border-t border-subtle pt-4">
+            <span className="text-[15px]">최소 이격 필터</span>
+            <span className="tabular text-[16px] font-bold text-accent">
+              {settings.signal.minGapPct.toFixed(2)}%
+            </span>
+          </div>
           <p className="mt-0.5 text-[12px] text-tertiary">
-            교차 시점의 두 이평선 간격이 이보다 작으면 노이즈로 보고 무시해요.
+            교차 시점의 두 이평선 간격이 이보다 작으면 노이즈로 보고 무시해요. 높일수록 신호는
+            줄고 신뢰도는 올라가요.
           </p>
-          <div className="mt-3 flex gap-1.5">
-            {GAP_OPTIONS.map((o) => (
-              <button
-                key={o.value}
-                onClick={() => update({ signal: { ...settings.signal, minGapPct: o.value } })}
-                className={`h-9 flex-1 rounded-xl text-[13px] font-semibold ${
-                  settings.signal.minGapPct === o.value ? "bg-fill text-primary" : "bg-base text-tertiary"
-                }`}
-              >
-                {o.label}
-              </button>
-            ))}
+          <input
+            type="range"
+            min={GAP_MIN}
+            max={GAP_MAX}
+            step={GAP_STEP}
+            value={settings.signal.minGapPct}
+            onChange={(e) =>
+              update({ signal: { ...settings.signal, minGapPct: Number(e.target.value) } })
+            }
+            aria-label="최소 이격 필터"
+            className="mt-3 h-8 w-full"
+            style={{ accentColor: "var(--accent)" }}
+          />
+          <div className="flex justify-between text-[11px] text-tertiary">
+            <span>0% (끔)</span>
+            <span>0.40%</span>
+            <span>0.80%</span>
           </div>
 
           <div className="mt-4 flex items-center justify-between border-t border-subtle pt-4">
