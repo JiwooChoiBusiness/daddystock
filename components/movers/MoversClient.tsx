@@ -5,6 +5,7 @@ import { useEffect, useMemo, useState } from "react";
 import type { KrxMarket } from "@/lib/krx/openapi";
 import type { KrxSnapshot } from "@/lib/krx/snapshot";
 import { MAX_STREAK, MIN_STREAK, selectMovers, type StreakRow } from "@/lib/krx/movers";
+import ExportSheet from "./ExportSheet";
 
 // 연속 상승·하락 대시보드 — 카톡 [전체 보기]와 하단 "연속" 탭에서 열림
 
@@ -72,6 +73,7 @@ export default function MoversClient({ basDd, streakDays: initialDays, markets }
   const [sort, setSort] = useState<SortKey>("streak");
   const [query, setQuery] = useState("");
   const [limit, setLimit] = useState(PAGE);
+  const [exportOpen, setExportOpen] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -111,10 +113,32 @@ export default function MoversClient({ basDd, streakDays: initialDays, markets }
 
   return (
     <main className="px-5 pt-6">
-      <h1 className="text-2xl font-bold">연속 상승·하락</h1>
-      <p className="mt-1 text-[13px] text-secondary">
-        {dd ? `${fmtDate(dd)} 장 마감 기준 · ` : ""}국장 개별주 · 정규장 종가 (KRX)
-      </p>
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <h1 className="text-2xl font-bold">연속 상승·하락</h1>
+          <p className="mt-1 text-[13px] text-secondary">
+            {dd ? `${fmtDate(dd)} 장 마감 기준 · ` : ""}국장 개별주 · 정규장 종가 (KRX)
+          </p>
+        </div>
+        <button
+          onClick={() => setExportOpen(true)}
+          disabled={!days || days.length < MIN_STREAK}
+          className="flex h-9 shrink-0 items-center gap-1.5 rounded-full bg-surface px-3.5 text-[13px] font-semibold text-secondary disabled:opacity-40"
+        >
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M12 3v12M7 10l5 5 5-5M5 21h14" />
+          </svg>
+          내보내기
+        </button>
+      </div>
+      {days && (
+        <ExportSheet
+          open={exportOpen}
+          onClose={() => setExportOpen(false)}
+          days={days}
+          defaultStreak={Math.min(streakDays, days.length)}
+        />
+      )}
 
       {/* 연속 일수 */}
       <div className="mt-4 flex items-center gap-2">
