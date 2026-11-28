@@ -47,15 +47,21 @@ function isOpenDate(date: string): boolean {
   return day !== 0 && day !== 6 && !KRX_HOLIDAYS.has(date);
 }
 
-/** 오늘(KST) 이전의 가장 최근 개장일 "YYYY-MM-DD" — 휴장일 목록 기준 */
-export function previousKrxTradingDay(now: Date = new Date()): string {
+/** 오늘(KST) 이전의 개장일 n개 "YYYY-MM-DD", 오래된 날 → 최근 날 순서 — 휴장일 목록 기준 */
+export function previousKrxTradingDays(n: number, now: Date = new Date()): string[] {
+  const out: string[] = [];
   const d = new Date(`${kstDateString(now)}T00:00:00Z`);
-  for (let i = 0; i < 14; i++) {
+  for (let i = 0; i < 60 && out.length < n; i++) {
     d.setUTCDate(d.getUTCDate() - 1);
     const s = d.toISOString().slice(0, 10);
-    if (isOpenDate(s)) return s;
+    if (isOpenDate(s)) out.unshift(s);
   }
-  return d.toISOString().slice(0, 10);
+  return out;
+}
+
+/** 오늘(KST) 이전의 가장 최근 개장일 "YYYY-MM-DD" */
+export function previousKrxTradingDay(now: Date = new Date()): string {
+  return previousKrxTradingDays(1, now)[0];
 }
 
 export function krxTradingDay(now: Date = new Date()): TradingDayResult {

@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { useStorageValue } from "@/lib/hooks/useStorage";
 import { storageSet } from "@/lib/storage/store";
-import type { MoversPrefs } from "@/lib/krx/movers";
+import { MAX_STREAK, MIN_STREAK, type MoversPrefs } from "@/lib/krx/movers";
 
 interface KakaoLocal {
   connectId: string;
@@ -50,8 +50,8 @@ function MoversAlertSettings({
     }
   }
 
-  const stepThreshold = (delta: number) =>
-    save({ ...prefs, thresholdPct: Math.min(30, Math.max(0.5, Math.round((prefs.thresholdPct + delta) * 2) / 2)) });
+  const stepStreak = (delta: number) =>
+    save({ ...prefs, streakDays: Math.min(MAX_STREAK, Math.max(MIN_STREAK, prefs.streakDays + delta)) });
 
   return (
     <div className="mt-3 border-t border-subtle pt-3">
@@ -59,7 +59,7 @@ function MoversAlertSettings({
       <div className="mt-2 rounded-xl bg-base p-3">
         <div className="flex items-center justify-between gap-3">
           <div className="min-w-0">
-            <div className="text-[14px] font-semibold">전날 급등락 종목</div>
+            <div className="text-[14px] font-semibold">연속 상승·하락 종목</div>
             <p className="mt-0.5 text-[12px] text-tertiary">
               국장 개별주 · 정규장 종가 기준 · 개장일 오전 8시 10분
             </p>
@@ -68,7 +68,7 @@ function MoversAlertSettings({
             onClick={() => save({ ...prefs, enabled: !prefs.enabled })}
             role="switch"
             aria-checked={prefs.enabled}
-            aria-label="전날 급등락 종목 알림"
+            aria-label="연속 상승·하락 종목 알림"
             className={`relative h-7 w-12 shrink-0 rounded-full transition-colors ${prefs.enabled ? "bg-accent" : "bg-fill"}`}
           >
             <span
@@ -80,13 +80,13 @@ function MoversAlertSettings({
         {prefs.enabled && (
           <>
             <div className="mt-3 flex items-center justify-between">
-              <span className="text-[13px] text-secondary">기준 (이만큼 이상 오르거나 내림)</span>
+              <span className="text-[13px] text-secondary">며칠 연속으로</span>
               <div className="flex items-center gap-2">
-                <button onClick={() => stepThreshold(-0.5)} className="h-9 w-9 rounded-xl bg-surface text-[16px]" aria-label="기준 낮추기">
+                <button onClick={() => stepStreak(-1)} className="h-9 w-9 rounded-xl bg-surface text-[16px]" aria-label="연속 일수 줄이기">
                   −
                 </button>
-                <span className="tabular w-14 text-center text-[15px] font-bold">±{prefs.thresholdPct}%</span>
-                <button onClick={() => stepThreshold(0.5)} className="h-9 w-9 rounded-xl bg-surface text-[16px]" aria-label="기준 높이기">
+                <span className="tabular w-14 text-center text-[15px] font-bold">{prefs.streakDays}일</span>
+                <button onClick={() => stepStreak(1)} className="h-9 w-9 rounded-xl bg-surface text-[16px]" aria-label="연속 일수 늘리기">
                   +
                 </button>
               </div>

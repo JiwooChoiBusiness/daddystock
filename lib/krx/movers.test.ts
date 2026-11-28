@@ -2,9 +2,9 @@ import { describe, expect, it } from "vitest";
 import type { KrxDailyRow } from "./openapi";
 import { buildMoversMessage, DEFAULT_MOVERS_PREFS, formatMoverLine, selectMovers } from "./movers";
 
-const row = (market: "KOSPI" | "KOSDAQ", name: string, close: number, change: number, changePct: number): KrxDailyRow => ({
+const row = (market: "KOSPI" | "KOSDAQ", code: string, name: string, close: number, change: number, changePct: number): KrxDailyRow => ({
   market,
-  code: "000000",
+  code,
   name,
   close,
   change,
@@ -12,58 +12,86 @@ const row = (market: "KOSPI" | "KOSDAQ", name: string, close: number, change: nu
   sector: "",
 });
 
-const rows: KrxDailyRow[] = [
-  row("KOSPI", "삼성전자", 71900, 1500, 2.13),
-  row("KOSPI", "SK하이닉스", 180000, -9000, -4.76),
-  row("KOSPI", "현대차", 250000, 2000, 0.81), // 기준 미달
-  row("KOSPI", "미래에셋스팩5호", 2100, 300, 16.67), // 스팩 제외
-  row("KOSDAQ", "에코프로비엠", 116700, 12000, 11.46),
-  row("KOSDAQ", "알테오젠", 400000, -8500, -2.08),
-  row("KOSDAQ", "펄어비스", 30000, 590, 2.0), // 경계값 포함
+// 전전날 (D-1)
+const day1: KrxDailyRow[] = [
+  row("KOSPI", "005930", "삼성전자", 70400, 700, 1.0),
+  row("KOSPI", "000660", "SK하이닉스", 189000, -1000, -0.53),
+  row("KOSPI", "005380", "현대차", 248000, 3000, 1.22),
+  row("KOSPI", "900001", "미래에셋스팩5호", 1800, 50, 2.86),
+  row("KOSDAQ", "247540", "에코프로비엠", 104700, -300, -0.29),
+  row("KOSDAQ", "196170", "알테오젠", 408500, -1500, -0.37),
+  row("KOSDAQ", "263750", "펄어비스", 29410, 0, 0), // 보합 — 연속 끊김
+];
+// 전날 (D)
+const day2: KrxDailyRow[] = [
+  row("KOSPI", "005930", "삼성전자", 71900, 1500, 2.13), // 2일 연속 상승
+  row("KOSPI", "000660", "SK하이닉스", 180000, -9000, -4.76), // 2일 연속 하락
+  row("KOSPI", "005380", "현대차", 246000, -2000, -0.81), // 상승→하락: 제외
+  row("KOSPI", "900001", "미래에셋스팩5호", 2100, 300, 16.67), // 스팩 제외
+  row("KOSDAQ", "247540", "에코프로비엠", 116700, 12000, 11.46), // 하락→상승: 제외
+  row("KOSDAQ", "196170", "알테오젠", 400000, -8500, -2.08), // 2일 연속 하락
+  row("KOSDAQ", "263750", "펄어비스", 30000, 590, 2.0), // 보합→상승: 제외
+  row("KOSDAQ", "999999", "신규상장", 10000, 1000, 11.11), // 전날 데이터 없음: 제외
 ];
 
-describe("selectMovers", () => {
-  it("시장별로 ±기준 이상만, 스팩 제외, 큰 순서로 정렬", () => {
-    const [kospi, kosdaq] = selectMovers(rows, DEFAULT_MOVERS_PREFS);
-    expect(kospi.market).toBe("KOSPI");
+describe("selectMovers (연속 상승·하락)", () => {
+  it("2일 연속 같은 방향만, 스팩·보합·신규상장 제외", () => {
+    const [kospi, kosdaq] = selectMovers([day1, day2], DEFAULT_MOVERS_PREFS);
     expect(kospi.up.map((r) => r.name)).toEqual(["삼성전자"]);
     expect(kospi.down.map((r) => r.name)).toEqual(["SK하이닉스"]);
-    expect(kosdaq.up.map((r) => r.name)).toEqual(["에코프로비엠", "펄어비스"]);
+    expect(kosdaq.up).toEqual([]);
     expect(kosdaq.down.map((r) => r.name)).toEqual(["알테오젠"]);
   });
 
+  it("누적 등락률 계산 (복리)", () => {
+    const [kospi] = selectMovers([day1, day2], DEFAULT_MOVERS_PREFS);
+    expect(kospi.up[0].streakPct).toBeCloseTo((1.01 * 1.0213 - 1) * 100, 6);
+  });
+
+  it("데이터 일수가 연속 일수보다 적으면 빈 결과", () => {
+    expect(selectMovers([day2], DEFAULT_MOVERS_PREFS)).toEqual([]);
+  });
+
+  it("3일 연속 설정 시 최근 3일을 본다", () => {
+    const day0 = [row("KOSPI", "005930", "삼성전자", 69700, 200, 0.29), row("KOSPI", "000660", "SK하이닉스", 190000, 1000, 0.53)];
+    const [kospi] = selectMovers([day0, day1, day2], { ...DEFAULT_MOVERS_PREFS, streakDays: 3 });
+    expect(kospi.up.map((r) => r.name)).toEqual(["삼성전자"]);
+    expect(kospi.down).toEqual([]); // 하이닉스는 3일 전 상승
+  });
+
   it("끈 시장은 제외", () => {
-    const out = selectMovers(rows, { ...DEFAULT_MOVERS_PREFS, markets: { KOSPI: false, KOSDAQ: true } });
+    const out = selectMovers([day1, day2], { ...DEFAULT_MOVERS_PREFS, markets: { KOSPI: false, KOSDAQ: true } });
     expect(out.map((m) => m.market)).toEqual(["KOSDAQ"]);
   });
 });
 
 describe("formatMoverLine", () => {
-  it("종목명 / 종가 / 등락 / 등락률", () => {
-    expect(formatMoverLine(rows[0])).toBe("삼성전자 71,900 +1,500 +2.13%");
-    expect(formatMoverLine(rows[1])).toBe("SK하이닉스 180,000 -9,000 -4.76%");
+  it("종목명 / 현재가 / 등락 / 등락률", () => {
+    expect(formatMoverLine(day2[0])).toBe("삼성전자 71,900 +1,500 +2.13%");
+    expect(formatMoverLine(day2[1])).toBe("SK하이닉스 180,000 -9,000 -4.76%");
   });
 });
 
 describe("buildMoversMessage", () => {
   it("코스피·코스닥 나눠서 요약", () => {
-    const msg = buildMoversMessage("20261127", selectMovers(rows, DEFAULT_MOVERS_PREFS), 2);
-    expect(msg).toContain("[11/27 국장 ±2% 급등락]");
+    const msg = buildMoversMessage("20261127", selectMovers([day1, day2], DEFAULT_MOVERS_PREFS), 2);
+    expect(msg).toContain("[11/27 국장 2일 연속 상승·하락]");
     expect(msg).toContain("■ 코스피 ▲1 ▼1");
-    expect(msg).toContain("■ 코스닥 ▲2 ▼1");
+    expect(msg).toContain("■ 코스닥 ▲0 ▼1");
     expect(msg).toContain("삼성전자 71,900 +1,500 +2.13%");
     expect(msg.length).toBeLessThanOrEqual(200);
   });
 
   it("종목이 많으면 200자 안에서 자르고 '외 N종목' 표시", () => {
-    const many = Array.from({ length: 60 }, (_, i) => row("KOSDAQ", `테스트종목${i}`, 10000, 500, 5 + i / 10));
-    const msg = buildMoversMessage("20261127", selectMovers(many, DEFAULT_MOVERS_PREFS), 2);
+    const a = Array.from({ length: 60 }, (_, i) => row("KOSDAQ", String(100000 + i), `테스트종목${i}`, 10000, 100, 1));
+    const b = Array.from({ length: 60 }, (_, i) => row("KOSDAQ", String(100000 + i), `테스트종목${i}`, 10500, 500, 5 + i / 10));
+    const msg = buildMoversMessage("20261127", selectMovers([a, b], DEFAULT_MOVERS_PREFS), 2);
     expect(msg.length).toBeLessThanOrEqual(200);
     expect(msg).toMatch(/외 \d+종목 · 전체 보기$/);
   });
 
   it("해당 종목이 없으면 안내 문구", () => {
-    const msg = buildMoversMessage("20261127", selectMovers([rows[2]], DEFAULT_MOVERS_PREFS), 2);
+    const msg = buildMoversMessage("20261127", selectMovers([[day1[2]], [day2[2]]], DEFAULT_MOVERS_PREFS), 2);
     expect(msg).toContain("조건에 맞는 종목이 없어요");
   });
 });

@@ -1,17 +1,17 @@
 import { NextRequest, NextResponse } from "next/server";
 import { sendToMe, unlink } from "@/lib/kakao/api";
 import { deleteKakaoUser, getKakaoUser, saveKakaoUser } from "@/lib/kakao/store";
-import { DEFAULT_MOVERS_PREFS, type MoversPrefs } from "@/lib/krx/movers";
+import { DEFAULT_MOVERS_PREFS, MAX_STREAK, MIN_STREAK, type MoversPrefs } from "@/lib/krx/movers";
 
 function sanitizeMovers(raw: unknown): MoversPrefs | null {
   if (!raw || typeof raw !== "object") return null;
   const r = raw as Record<string, unknown>;
-  const t = Number(r.thresholdPct);
+  const n = Math.round(Number(r.streakDays));
   const m = (r.markets ?? {}) as Record<string, unknown>;
-  if (!Number.isFinite(t) || t < 0.5 || t > 30) return null;
+  if (!Number.isFinite(n) || n < MIN_STREAK || n > MAX_STREAK) return null;
   return {
     enabled: r.enabled !== false,
-    thresholdPct: Math.round(t * 2) / 2, // 0.5% 단위
+    streakDays: n,
     markets: { KOSPI: m.KOSPI !== false, KOSDAQ: m.KOSDAQ !== false },
   };
 }
@@ -27,7 +27,14 @@ export async function GET(req: NextRequest) {
     connectedAt: user.connectedAt,
     refreshExpiresAt: user.refreshExpiresAt,
     lastSentAt: user.lastSentAt ?? null,
-    alerts: { movers: { ...DEFAULT_MOVERS_PREFS, ...user.alerts?.movers } },
+    // 이전 스키마(thresholdPct)로 저장된 설정은 streakDays 기본값으로 보정
+    alerts: {
+      movers: {
+        ...DEFAULT_MOVERS_PREFS,
+        ...user.alerts?.movers,
+        streakDays: user.alerts?.movers?.streakDays ?? DEFAULT_MOVERS_PREFS.streakDays,
+      },
+    },
   });
 }
 

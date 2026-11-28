@@ -1,17 +1,52 @@
 import { NextRequest, NextResponse } from "next/server";
-import { krxTradingDay, previousKrxTradingDay } from "@/lib/market/krxCalendar";
+import { krxTradingDay, previousKrxTradingDays } from "@/lib/market/krxCalendar";
 import { kakaoConfigured, sendToMe } from "@/lib/kakao/api";
 import { listKakaoUsers, saveKakaoUser } from "@/lib/kakao/store";
 import { fetchKrxDaily, krxConfigured, KrxApiError } from "@/lib/krx/openapi";
-import { loadSnapshot, saveSnapshot } from "@/lib/krx/snapshot";
-import { buildMoversMessage, DEFAULT_MOVERS_PREFS, selectMovers, type MoversPrefs } from "@/lib/krx/movers";
+import { loadSnapshot, saveSnapshot, type KrxSnapshot } from "@/lib/krx/snapshot";
+import {
+  buildMoversMessage,
+  DEFAULT_MOVERS_PREFS,
+  MAX_STREAK,
+  selectMovers,
+  type MoversPrefs,
+} from "@/lib/krx/movers";
 
 // 국장 개장일 오전 8시 10분 카카오톡 알림 (GitHub Actions가 호출).
-// KRX OPEN API는 전 영업일 데이터를 당일 08:00에 공개 → 그 직후 발송.
-// 응답 notReady=true면 아직 공개 전 — 워크플로가 몇 분 뒤 재시도한다.
+// 내용: 전 영업일 기준 N일 연속 상승·하락한 개별주 (사용자별 N·시장 설정).
+// KRX OPEN API는 전 영업일 시세를 당일 08:00에 공개 → 응답 notReady=true면 워크플로가 재시도.
 // ?dry=1  : 발송 없이 판정·메시지 미리보기만
 // ?force=1: 휴장일이어도 / 이미 보낸 기준일이어도 발송 (테스트용)
 export const maxDuration = 60;
+
+class NotReady extends Error {}
+
+/** 저장된 스냅샷 우선, 없으면 KRX에서 받아 저장. 휴장일 등으로 비어 있으면 null */
+async function getDay(basDd: string, persist: boolean): Promise<KrxSnapshot | null> {
+  const cached = await loadSnapshot(basDd);
+  if (cached) return cached;
+  const [kospi, kosdaq] = await Promise.all([fetchKrxDaily("KOSPI", basDd), fetchKrxDaily("KOSDAQ", basDd)]);
+  if (kospi.length === 0 && kosdaq.length === 0) return null;
+  const snap = { basDd, rows: [...kospi, ...kosdaq], savedAt: Date.now() };
+  if (persist) await saveSnapshot(snap);
+  return snap;
+}
+
+/** 최근 거래일부터 거슬러 올라가며 데이터가 있는 날 need개 수집 (오래된 → 최근) */
+async function collectDays(need: number, persist: boolean): Promise<KrxSnapshot[]> {
+  const candidates = previousKrxTradingDays(need + 4).map((d) => d.replace(/-/g, "")).reverse();
+  const out: KrxSnapshot[] = [];
+  for (const [i, dd] of candidates.entries()) {
+    const snap = await getDay(dd, persist);
+    if (!snap) {
+      if (i === 0) throw new NotReady(); // 가장 최근 거래일이 비었으면 아직 공개 전
+      continue; // 휴장일 목록에 없던 휴장일 등
+    }
+    out.unshift(snap);
+    if (out.length >= need) break;
+  }
+  return out;
+}
 
 export async function POST(req: NextRequest) {
   const auth = req.headers.get("authorization");
@@ -19,7 +54,10 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: { code: "UNAUTHORIZED" } }, { status: 401 });
   }
   if (!kakaoConfigured() || !krxConfigured()) {
-    return NextResponse.json({ error: { code: "NOT_CONFIGURED", kakao: kakaoConfigured(), krx: krxConfigured() } }, { status: 503 });
+    return NextResponse.json(
+      { error: { code: "NOT_CONFIGURED", kakao: kakaoConfigured(), krx: krxConfigured() } },
+      { status: 503 }
+    );
   }
 
   const dry = req.nextUrl.searchParams.get("dry") === "1";
@@ -27,32 +65,26 @@ export async function POST(req: NextRequest) {
   const today = krxTradingDay();
   if (!today.open && !force) return NextResponse.json({ ok: true, skipped: today.reason, date: today.date });
 
-  // 기준일 = 오늘 이전 마지막 개장일 (?d=YYYYMMDD로 지정 가능 — 테스트용)
-  const basDd = req.nextUrl.searchParams.get("d") ?? previousKrxTradingDay().replace(/-/g, "");
-  if (!/^\d{8}$/.test(basDd)) return NextResponse.json({ error: { code: "BAD_DATE" } }, { status: 400 });
-
-  // 시세: 이미 받아 둔 스냅샷이 있으면 재사용 (재시도·여러 사용자 공용)
-  let snapshot = await loadSnapshot(basDd);
-  if (!snapshot) {
-    try {
-      const [kospi, kosdaq] = await Promise.all([fetchKrxDaily("KOSPI", basDd), fetchKrxDaily("KOSDAQ", basDd)]);
-      if (kospi.length === 0 && kosdaq.length === 0) {
-        return NextResponse.json({ ok: false, notReady: true, basDd }, { status: 202 });
-      }
-      snapshot = { basDd, rows: [...kospi, ...kosdaq], savedAt: Date.now() };
-      if (!dry) await saveSnapshot(snapshot);
-    } catch (e) {
-      const status = e instanceof KrxApiError ? e.status : 502;
-      return NextResponse.json({ error: { code: "KRX_ERROR", status, message: (e as Error).message } }, { status: 502 });
-    }
-  }
-
   const users = await listKakaoUsers();
+  const prefsOf = (u: (typeof users)[number]): MoversPrefs => ({ ...DEFAULT_MOVERS_PREFS, ...u.alerts?.movers });
+  const need = Math.min(MAX_STREAK, Math.max(2, ...users.map((u) => prefsOf(u).streakDays)));
+
+  let days: KrxSnapshot[];
+  try {
+    days = await collectDays(need, !dry);
+  } catch (e) {
+    if (e instanceof NotReady) return NextResponse.json({ ok: false, notReady: true }, { status: 202 });
+    const status = e instanceof KrxApiError ? e.status : 502;
+    return NextResponse.json({ error: { code: "KRX_ERROR", status, message: (e as Error).message } }, { status: 502 });
+  }
+  const basDd = days[days.length - 1].basDd;
+  const dayRows = days.map((d) => d.rows);
+
   const origin = req.nextUrl.origin;
   const results: { nickname: string; status: "sent" | "skipped" | "off" | "failed" | "preview"; preview?: string }[] = [];
 
   for (const user of users) {
-    const prefs: MoversPrefs = { ...DEFAULT_MOVERS_PREFS, ...user.alerts?.movers };
+    const prefs = prefsOf(user);
     if (!prefs.enabled) {
       results.push({ nickname: user.nickname, status: "off" });
       continue;
@@ -61,9 +93,9 @@ export async function POST(req: NextRequest) {
       results.push({ nickname: user.nickname, status: "skipped" });
       continue;
     }
-    const text = buildMoversMessage(basDd, selectMovers(snapshot.rows, prefs), prefs.thresholdPct);
+    const text = buildMoversMessage(basDd, selectMovers(dayRows, prefs), prefs.streakDays);
     const markets = (["KOSPI", "KOSDAQ"] as const).filter((m) => prefs.markets[m]).join(",");
-    const url = `${origin}/movers?d=${basDd}&t=${prefs.thresholdPct}&m=${markets}`;
+    const url = `${origin}/movers?d=${basDd}&n=${prefs.streakDays}&m=${markets}`;
     if (dry) {
       results.push({ nickname: user.nickname, status: "preview", preview: text });
       continue;
@@ -77,5 +109,11 @@ export async function POST(req: NextRequest) {
     }
   }
 
-  return NextResponse.json({ ok: true, basDd, rows: snapshot.rows.length, results, calendarStale: !!today.calendarStale });
+  return NextResponse.json({
+    ok: true,
+    basDd,
+    days: days.map((d) => d.basDd),
+    results,
+    calendarStale: !!today.calendarStale,
+  });
 }

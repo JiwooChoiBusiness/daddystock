@@ -34,6 +34,29 @@ export async function saveSnapshot(snapshot: KrxSnapshot): Promise<void> {
   }
 }
 
+/** endDd(포함) 이하의 최근 스냅샷 n개, 오래된 날 → 최근 날 순서. endDd 없으면 최신 기준 */
+export async function loadRecentSnapshots(n: number, endDd?: string): Promise<KrxSnapshot[]> {
+  if (endDd && !/^\d{8}$/.test(endDd)) return [];
+  try {
+    let dates: string[];
+    if (blobEnabled()) {
+      const { blobs } = await list({ prefix: PREFIX });
+      dates = blobs.map((b) => b.pathname.slice(PREFIX.length, PREFIX.length + 8));
+    } else {
+      const fs = await devFs();
+      dates = (await fs.readdir(DEV_DIR)).map((f) => f.slice(0, 8));
+    }
+    const picked = dates
+      .filter((d) => /^\d{8}$/.test(d) && (!endDd || d <= endDd))
+      .sort()
+      .slice(-n);
+    const snaps = await Promise.all(picked.map((d) => loadSnapshot(d)));
+    return snaps.filter((s): s is KrxSnapshot => !!s);
+  } catch {
+    return [];
+  }
+}
+
 /** basDd 없으면 가장 최근 스냅샷 */
 export async function loadSnapshot(basDd?: string): Promise<KrxSnapshot | null> {
   if (basDd && !/^\d{8}$/.test(basDd)) return null;

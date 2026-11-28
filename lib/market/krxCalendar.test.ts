@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { kstDateString, krxTradingDay, previousKrxTradingDay } from "./krxCalendar";
+import { kstDateString, krxTradingDay, previousKrxTradingDay, previousKrxTradingDays } from "./krxCalendar";
 
 describe("previousKrxTradingDay", () => {
   const at = (date: string) => new Date(`${date}T08:10:00+09:00`);
@@ -11,6 +11,9 @@ describe("previousKrxTradingDay", () => {
   });
   it("설 연휴 다음 날", () => {
     expect(previousKrxTradingDay(at("2027-02-10"))).toBe("2027-02-05");
+  });
+  it("여러 개장일을 오래된 순으로", () => {
+    expect(previousKrxTradingDays(3, at("2027-01-04"))).toEqual(["2026-12-28", "2026-12-29", "2026-12-30"]);
   });
 });
 
