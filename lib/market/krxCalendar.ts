@@ -1,0 +1,52 @@
+// 한국거래소(KRX) 휴장일 — 주말 외에 장이 열리지 않는 평일 목록.
+// 매년 12월에 다음 해 목록을 추가해야 한다 (KRX 공지 또는 우주항공청 월력요항 기준).
+// 2027년부터 제헌절·노동절이 관공서 공휴일로 지정됨 (대체공휴일 포함).
+const KRX_HOLIDAYS = new Set<string>([
+  // 2026 (남은 날)
+  "2026-12-25", // 성탄절
+  "2026-12-31", // 연말 휴장
+  // 2027
+  "2027-01-01", // 신정
+  "2027-02-08", // 설날 연휴
+  "2027-02-09", // 설날 대체공휴일
+  "2027-03-01", // 삼일절
+  "2027-05-03", // 노동절 대체공휴일 (5/1 토)
+  "2027-05-05", // 어린이날
+  "2027-05-13", // 부처님오신날
+  "2027-07-19", // 제헌절 대체공휴일 (7/17 토)
+  "2027-08-16", // 광복절 대체공휴일 (8/15 일)
+  "2027-09-14", // 추석 연휴
+  "2027-09-15", // 추석
+  "2027-09-16", // 추석 연휴
+  "2027-10-04", // 개천절 대체공휴일 (10/3 일)
+  "2027-10-11", // 한글날 대체공휴일 (10/9 토)
+  "2027-12-27", // 성탄절 대체공휴일 (12/25 토)
+  "2027-12-31", // 연말 휴장
+]);
+
+/** 목록에 등록된 마지막 해 — 이보다 뒤의 날짜는 휴장일을 모르는 상태 */
+export const KRX_CALENDAR_LAST_YEAR = 2027;
+
+const KST_OFFSET_MS = 9 * 60 * 60 * 1000;
+
+/** 주어진 시각의 한국 날짜 "YYYY-MM-DD" */
+export function kstDateString(now: Date = new Date()): string {
+  return new Date(now.getTime() + KST_OFFSET_MS).toISOString().slice(0, 10);
+}
+
+export interface TradingDayResult {
+  open: boolean;
+  date: string; // KST "YYYY-MM-DD"
+  reason?: "weekend" | "holiday";
+  /** 휴장일 목록이 이 해를 아직 포함하지 않음 (평일이면 개장으로 간주) */
+  calendarStale?: boolean;
+}
+
+export function krxTradingDay(now: Date = new Date()): TradingDayResult {
+  const date = kstDateString(now);
+  const day = new Date(`${date}T00:00:00Z`).getUTCDay(); // 0=일 ... 6=토
+  if (day === 0 || day === 6) return { open: false, date, reason: "weekend" };
+  if (KRX_HOLIDAYS.has(date)) return { open: false, date, reason: "holiday" };
+  const year = Number(date.slice(0, 4));
+  return { open: true, date, ...(year > KRX_CALENDAR_LAST_YEAR ? { calendarStale: true } : {}) };
+}

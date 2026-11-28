@@ -1,6 +1,7 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useState } from "react";
+import KakaoSection from "@/components/settings/KakaoSection";
 import { useStorageValue } from "@/lib/hooks/useStorage";
 import {
   EMPTY_STORED_SETTINGS,
@@ -229,10 +230,11 @@ export default function SettingsPage() {
     saveSettings({ ...settings, ...patch });
   }
 
-  function showToast(msg: string) {
+  // 안정된 참조 (KakaoSection의 effect 의존성)
+  const showToast = useCallback((msg: string) => {
     setToast(msg);
     setTimeout(() => setToast(null), 2500);
-  }
+  }, []);
 
   async function exportSettings() {
     const payload = {
@@ -311,6 +313,7 @@ export default function SettingsPage() {
       {/* 푸시 알림 */}
       <section className="mt-6">
         <h2 className="text-[13px] font-medium text-secondary">알림</h2>
+        <KakaoSection onToast={showToast} />
         <div className="mt-2 rounded-2xl bg-surface p-4">
           <div className="flex items-center justify-between">
             <div>
