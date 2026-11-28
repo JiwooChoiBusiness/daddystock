@@ -3,7 +3,8 @@
 // 레코드 키는 랜덤 connectId (카카오 회원번호는 추측 가능하므로 키로 쓰지 않음).
 // 프로덕션: Vercel Blob / 로컬 개발: .kakao-store/ 파일 폴백.
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
-import { del, list, put } from "@vercel/blob";
+import { del, list } from "@vercel/blob";
+import { blobEnabled, getPrivateText, putPrivateText } from "@/lib/server/blobText";
 import type { MoversPrefs } from "@/lib/krx/movers";
 
 export interface KakaoUser {
@@ -24,7 +25,6 @@ export interface KakaoUser {
 
 const PREFIX = "kakao-users/";
 const DEV_DIR = ".kakao-store";
-const blobEnabled = () => !!process.env.BLOB_READ_WRITE_TOKEN;
 
 function encKey(): Buffer {
   const secret = process.env.KAKAO_CLIENT_SECRET;
@@ -69,12 +69,7 @@ export function newConnectId(): string {
 export async function saveKakaoUser(user: KakaoUser): Promise<void> {
   const body = encrypt(user);
   if (blobEnabled()) {
-    await put(`${PREFIX}${user.connectId}.json`, body, {
-      access: "public",
-      addRandomSuffix: false,
-      contentType: "application/json",
-      allowOverwrite: true,
-    });
+    await putPrivateText(`${PREFIX}${user.connectId}.json`, body);
   } else {
     const fs = await devFs();
     await fs.writeFile(`${DEV_DIR}/${user.connectId}.json`, body, "utf8");
@@ -98,8 +93,8 @@ export async function listKakaoUsers(): Promise<KakaoUser[]> {
     await Promise.all(
       blobs.map(async (b) => {
         try {
-          const res = await fetch(b.url, { cache: "no-store" });
-          raws.push(await res.text());
+          const text = await getPrivateText(b.pathname);
+          if (text) raws.push(text);
         } catch {
           // 개별 실패 무시
         }

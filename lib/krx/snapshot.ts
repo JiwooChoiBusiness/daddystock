@@ -1,6 +1,7 @@
 // KRX 일별 시세 스냅샷 저장 (서버 전용) — 카톡 [전체 보기] 화면이 읽는다.
 // 공개 시장 데이터라 암호화 불필요. 프로덕션: Vercel Blob / 로컬: .krx-store/ 파일.
-import { list, put } from "@vercel/blob";
+import { list } from "@vercel/blob";
+import { blobEnabled, getPrivateText, putPrivateText } from "@/lib/server/blobText";
 import type { KrxDailyRow } from "./openapi";
 
 export interface KrxSnapshot {
@@ -11,7 +12,6 @@ export interface KrxSnapshot {
 
 const PREFIX = "krx-daily/";
 const DEV_DIR = ".krx-store";
-const blobEnabled = () => !!process.env.BLOB_READ_WRITE_TOKEN;
 
 async function devFs() {
   const fs = await import("node:fs/promises");
@@ -22,12 +22,7 @@ async function devFs() {
 export async function saveSnapshot(snapshot: KrxSnapshot): Promise<void> {
   const body = JSON.stringify(snapshot);
   if (blobEnabled()) {
-    await put(`${PREFIX}${snapshot.basDd}.json`, body, {
-      access: "public",
-      addRandomSuffix: false,
-      contentType: "application/json",
-      allowOverwrite: true,
-    });
+    await putPrivateText(`${PREFIX}${snapshot.basDd}.json`, body);
   } else {
     const fs = await devFs();
     await fs.writeFile(`${DEV_DIR}/${snapshot.basDd}.json`, body, "utf8");
@@ -65,8 +60,8 @@ export async function loadSnapshot(basDd?: string): Promise<KrxSnapshot | null> 
       const { blobs } = await list({ prefix: basDd ? `${PREFIX}${basDd}.json` : PREFIX });
       const target = blobs.sort((a, b) => b.pathname.localeCompare(a.pathname))[0];
       if (!target) return null;
-      const res = await fetch(target.url, { cache: "no-store" });
-      return (await res.json()) as KrxSnapshot;
+      const text = await getPrivateText(target.pathname);
+      return text ? (JSON.parse(text) as KrxSnapshot) : null;
     }
     const fs = await devFs();
     const files = (await fs.readdir(DEV_DIR)).filter((f) => /^\d{8}\.json$/.test(f)).sort().reverse();

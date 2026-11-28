@@ -1,11 +1,11 @@
 // 푸시 기기 레코드 저장소 (서버 전용).
 // 프로덕션: Vercel Blob (BLOB_READ_WRITE_TOKEN 존재 시).
 // 로컬 개발: .push-store/ 파일 폴백 — 파이프라인 전체를 로컬에서 테스트 가능.
-import { del, list, put } from "@vercel/blob";
+import { del, list } from "@vercel/blob";
+import { blobEnabled, getPrivateText, putPrivateText } from "@/lib/server/blobText";
 import type { PushDeviceRecord } from "./types";
 
 const PREFIX = "push-devices/";
-const blobEnabled = () => !!process.env.BLOB_READ_WRITE_TOKEN;
 
 // --- 로컬 파일 폴백 (dev 전용) ---
 const DEV_DIR = ".push-store";
@@ -19,12 +19,7 @@ async function devFs() {
 export async function saveDevice(record: PushDeviceRecord): Promise<void> {
   const body = JSON.stringify(record);
   if (blobEnabled()) {
-    await put(`${PREFIX}${record.id}.json`, body, {
-      access: "public", // 경로에 랜덤 id 포함 + 스토어 도메인 비공개라 실질 비공개
-      addRandomSuffix: false,
-      contentType: "application/json",
-      allowOverwrite: true,
-    });
+    await putPrivateText(`${PREFIX}${record.id}.json`, body);
   } else {
     const fs = await devFs();
     await fs.writeFile(`${DEV_DIR}/${record.id}.json`, body, "utf8");
@@ -47,8 +42,8 @@ export async function getAllDevices(): Promise<PushDeviceRecord[]> {
     const records = await Promise.all(
       blobs.map(async (b) => {
         try {
-          const res = await fetch(b.url, { cache: "no-store" });
-          return (await res.json()) as PushDeviceRecord;
+          const text = await getPrivateText(b.pathname);
+          return text ? (JSON.parse(text) as PushDeviceRecord) : null;
         } catch {
           return null;
         }
