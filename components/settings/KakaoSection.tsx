@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { useStorageValue } from "@/lib/hooks/useStorage";
 import { storageSet } from "@/lib/storage/store";
+import type { MoversPrefs } from "@/lib/krx/movers";
 
 interface KakaoLocal {
   connectId: string;
@@ -16,6 +17,98 @@ interface KakaoStatus {
   refreshExpiresAt?: number;
   /** 갱신 토큰 만료 7일 이내 (조회 시점에 계산) */
   expiringSoon?: boolean;
+  alerts?: { movers: MoversPrefs };
+}
+
+/** 받을 알림: 전날 급등락 종목 — 변경 즉시 서버에 저장 */
+function MoversAlertSettings({
+  connectId,
+  prefs,
+  onChange,
+  onToast,
+}: {
+  connectId: string;
+  prefs: MoversPrefs;
+  onChange: (p: MoversPrefs) => void;
+  onToast: (msg: string) => void;
+}) {
+  async function save(next: MoversPrefs) {
+    if (!next.markets.KOSPI && !next.markets.KOSDAQ) {
+      onToast("코스피·코스닥 중 하나는 선택해야 해요");
+      return;
+    }
+    const prev = prefs;
+    onChange(next); // 낙관적 반영
+    const res = await fetch(`/api/kakao/me?cid=${encodeURIComponent(connectId)}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ movers: next }),
+    }).catch(() => null);
+    if (!res?.ok) {
+      onChange(prev);
+      onToast("저장하지 못했어요. 잠시 후 다시 시도해 주세요");
+    }
+  }
+
+  const stepThreshold = (delta: number) =>
+    save({ ...prefs, thresholdPct: Math.min(30, Math.max(0.5, Math.round((prefs.thresholdPct + delta) * 2) / 2)) });
+
+  return (
+    <div className="mt-3 border-t border-subtle pt-3">
+      <div className="text-[13px] font-medium text-secondary">받을 알림</div>
+      <div className="mt-2 rounded-xl bg-base p-3">
+        <div className="flex items-center justify-between gap-3">
+          <div className="min-w-0">
+            <div className="text-[14px] font-semibold">전날 급등락 종목</div>
+            <p className="mt-0.5 text-[12px] text-tertiary">
+              국장 개별주 · 정규장 종가 기준 · 개장일 오전 8시 10분
+            </p>
+          </div>
+          <button
+            onClick={() => save({ ...prefs, enabled: !prefs.enabled })}
+            role="switch"
+            aria-checked={prefs.enabled}
+            aria-label="전날 급등락 종목 알림"
+            className={`relative h-7 w-12 shrink-0 rounded-full transition-colors ${prefs.enabled ? "bg-accent" : "bg-fill"}`}
+          >
+            <span
+              className={`absolute top-1 h-5 w-5 rounded-full bg-white transition-all ${prefs.enabled ? "left-6" : "left-1"}`}
+            />
+          </button>
+        </div>
+
+        {prefs.enabled && (
+          <>
+            <div className="mt-3 flex items-center justify-between">
+              <span className="text-[13px] text-secondary">기준 (이만큼 이상 오르거나 내림)</span>
+              <div className="flex items-center gap-2">
+                <button onClick={() => stepThreshold(-0.5)} className="h-9 w-9 rounded-xl bg-surface text-[16px]" aria-label="기준 낮추기">
+                  −
+                </button>
+                <span className="tabular w-14 text-center text-[15px] font-bold">±{prefs.thresholdPct}%</span>
+                <button onClick={() => stepThreshold(0.5)} className="h-9 w-9 rounded-xl bg-surface text-[16px]" aria-label="기준 높이기">
+                  +
+                </button>
+              </div>
+            </div>
+            <div className="mt-3 flex gap-1.5">
+              {(["KOSPI", "KOSDAQ"] as const).map((m) => (
+                <button
+                  key={m}
+                  onClick={() => save({ ...prefs, markets: { ...prefs.markets, [m]: !prefs.markets[m] } })}
+                  className={`h-9 flex-1 rounded-xl text-[13px] font-semibold ${
+                    prefs.markets[m] ? "bg-accent-bg text-accent" : "bg-surface text-tertiary"
+                  }`}
+                >
+                  {m === "KOSPI" ? "코스피" : "코스닥"}
+                </button>
+              ))}
+            </div>
+          </>
+        )}
+      </div>
+    </div>
+  );
 }
 
 const CALLBACK_MESSAGES: Record<string, string> = {
@@ -93,8 +186,8 @@ export default function KakaoSection({ onToast }: { onToast: (msg: string) => vo
           <div className="text-[15px]">카카오톡 아침 알림</div>
           <p className="mt-0.5 text-[12px] text-tertiary">
             {connected
-              ? `${status?.nickname}님 계정으로 연결됨 · 국장 여는 날 오전 7시`
-              : "국장이 열리는 날 오전 7시에 카카오톡 나와의 채팅으로 보내드려요"}
+              ? `${status?.nickname}님 계정으로 연결됨`
+              : "국장이 열리는 날 아침, 고른 알림을 카카오톡 나와의 채팅으로 보내드려요"}
           </p>
         </div>
         {connected ? (
@@ -120,6 +213,15 @@ export default function KakaoSection({ onToast }: { onToast: (msg: string) => vo
         <p className="mt-3 border-t border-subtle pt-3 text-[12px] text-down">
           연결이 곧 만료돼요. &lsquo;연결 해제&rsquo; 후 다시 연결해 주세요.
         </p>
+      )}
+
+      {connected && status?.alerts && (
+        <MoversAlertSettings
+          connectId={local.connectId}
+          prefs={status.alerts.movers}
+          onChange={(movers) => setStatus((s) => (s ? { ...s, alerts: { movers } } : s))}
+          onToast={onToast}
+        />
       )}
 
       {connected && (

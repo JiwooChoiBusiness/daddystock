@@ -42,6 +42,22 @@ export interface TradingDayResult {
   calendarStale?: boolean;
 }
 
+function isOpenDate(date: string): boolean {
+  const day = new Date(`${date}T00:00:00Z`).getUTCDay();
+  return day !== 0 && day !== 6 && !KRX_HOLIDAYS.has(date);
+}
+
+/** 오늘(KST) 이전의 가장 최근 개장일 "YYYY-MM-DD" — 휴장일 목록 기준 */
+export function previousKrxTradingDay(now: Date = new Date()): string {
+  const d = new Date(`${kstDateString(now)}T00:00:00Z`);
+  for (let i = 0; i < 14; i++) {
+    d.setUTCDate(d.getUTCDate() - 1);
+    const s = d.toISOString().slice(0, 10);
+    if (isOpenDate(s)) return s;
+  }
+  return d.toISOString().slice(0, 10);
+}
+
 export function krxTradingDay(now: Date = new Date()): TradingDayResult {
   const date = kstDateString(now);
   const day = new Date(`${date}T00:00:00Z`).getUTCDay(); // 0=일 ... 6=토

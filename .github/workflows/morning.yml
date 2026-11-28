@@ -1,27 +1,35 @@
-# 국장 개장일 아침 7시 카카오톡 알림 — daddystock.vercel.app의 /api/cron/morning 호출
+# 국장 개장일 오전 8시 10분 카카오톡 알림 — daddystock.vercel.app의 /api/cron/morning 호출
+# KRX OPEN API가 전 영업일 시세를 08:00에 공개하므로 그 직후 실행.
 # 휴장일(주말·공휴일·연말) 판정은 서버가 lib/market/krxCalendar.ts로 처리.
+# 서버가 notReady(아직 공개 전)를 주면 5분 간격으로 최대 6번 재시도.
 # 필요 시크릿: CRON_SECRET
-# 참고: GitHub 스케줄은 수 분~십수 분 늦어질 수 있음 (정각 보장이 필요하면 외부 스케줄러 사용)
 name: morning
 
 on:
   schedule:
-    - cron: "0 22 * * 0-4" # 22:00 UTC 일~목 = 07:00 KST 월~금
+    - cron: "10 23 * * 0-4" # 23:10 UTC 일~목 = 08:10 KST 월~금
   workflow_dispatch:
     inputs:
       force:
-        description: "휴장일이어도 발송 (테스트용)"
+        description: "휴장일이어도 / 이미 보냈어도 발송 (테스트용)"
         type: boolean
         default: false
 
 jobs:
   send:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 40
     steps:
-      - name: Send morning Kakao message
+      - name: Send morning Kakao alerts
         run: |
-          FORCE=""
-          if [ "${{ inputs.force }}" = "true" ]; then FORCE="?force=1"; fi
-          curl -sf -X POST "https://daddystock.vercel.app/api/cron/morning${FORCE}" \
-            -H "Authorization: Bearer ${{ secrets.CRON_SECRET }}"
+          QS=""
+          if [ "${{ inputs.force }}" = "true" ]; then QS="?force=1"; fi
+          for i in 1 2 3 4 5 6; do
+            BODY=$(curl -s -X POST "https://daddystock.vercel.app/api/cron/morning${QS}" \
+              -H "Authorization: Bearer ${{ secrets.CRON_SECRET }}")
+            echo "attempt $i: $BODY"
+            if echo "$BODY" | grep -q '"notReady":true'; then sleep 300; continue; fi
+            if echo "$BODY" | grep -q '"ok":true'; then exit 0; fi
+            exit 1
+          done
+          echo "KRX data still not published"; exit 1

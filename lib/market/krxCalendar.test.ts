@@ -1,5 +1,18 @@
 import { describe, expect, it } from "vitest";
-import { kstDateString, krxTradingDay } from "./krxCalendar";
+import { kstDateString, krxTradingDay, previousKrxTradingDay } from "./krxCalendar";
+
+describe("previousKrxTradingDay", () => {
+  const at = (date: string) => new Date(`${date}T08:10:00+09:00`);
+  it("월요일 아침 → 직전 금요일", () => {
+    expect(previousKrxTradingDay(at("2026-11-30"))).toBe("2026-11-27");
+  });
+  it("휴장일을 건너뜀 (12/31·1/1 휴장 → 2027-01-04 아침엔 12/30)", () => {
+    expect(previousKrxTradingDay(at("2027-01-04"))).toBe("2026-12-30");
+  });
+  it("설 연휴 다음 날", () => {
+    expect(previousKrxTradingDay(at("2027-02-10"))).toBe("2027-02-05");
+  });
+});
 
 // KST 07:00 = 전날 22:00 UTC
 const kst7am = (date: string) => new Date(new Date(`${date}T07:00:00+09:00`).getTime());

@@ -46,7 +46,7 @@ export async function GET(req: NextRequest) {
 
     // 연결 확인 메시지 (실패해도 연결은 유지)
     await sendToMe(user, {
-      text: `${me.nickname}님, 추세 대시보드와 카카오톡이 연결됐어요.\n국장이 열리는 날 아침 7시에 이 채팅방으로 알림을 보내드릴게요.`,
+      text: `${me.nickname}님, 추세 대시보드와 카카오톡이 연결됐어요.\n국장이 열리는 날 오전 8시 10분에 전날 급등락 종목을 이 채팅방으로 보내드릴게요. (설정 > 알림에서 조정)`,
       url: origin,
     }).catch(() => {});
 

@@ -43,3 +43,4 @@ next-env.d.ts
 # 로컬 푸시 테스트 저장소
 /.push-store/
 /.kakao-store/
+/.krx-store/

@@ -4,6 +4,7 @@
 // 프로덕션: Vercel Blob / 로컬 개발: .kakao-store/ 파일 폴백.
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
 import { del, list, put } from "@vercel/blob";
+import type { MoversPrefs } from "@/lib/krx/movers";
 
 export interface KakaoUser {
   connectId: string; // 클라이언트가 보관하는 랜덤 id
@@ -15,6 +16,10 @@ export interface KakaoUser {
   refreshExpiresAt: number; // epoch ms
   connectedAt: number;
   lastSentAt?: number;
+  /** 받을 알림 설정 (사람마다 따로) */
+  alerts?: { movers?: MoversPrefs };
+  /** 급등락 알림을 마지막으로 보낸 기준일 — 재시도 시 중복 발송 방지 */
+  lastMoversDd?: string;
 }
 
 const PREFIX = "kakao-users/";
