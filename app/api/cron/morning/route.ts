@@ -61,7 +61,9 @@ export async function POST(req: NextRequest) {
   }
 
   const dry = req.nextUrl.searchParams.get("dry") === "1";
-  const force = req.nextUrl.searchParams.get("force") === "1";
+  // test=1: 실제 발송하되 '보낸 기준일' 기록을 남기지 않음 → 같은 기준일의 정식 알림이 건너뛰어지지 않음
+  const test = req.nextUrl.searchParams.get("test") === "1";
+  const force = req.nextUrl.searchParams.get("force") === "1" || test;
   const today = krxTradingDay();
   if (!today.open && !force) return NextResponse.json({ ok: true, skipped: today.reason, date: today.date });
 
@@ -103,7 +105,7 @@ export async function POST(req: NextRequest) {
     }
     try {
       const fresh = await sendToMe(user, { text, url, buttonTitle: "전체 보기" });
-      await saveKakaoUser({ ...fresh, lastSentAt: Date.now(), lastMoversDd: basDd });
+      await saveKakaoUser({ ...fresh, lastSentAt: Date.now(), ...(test ? {} : { lastMoversDd: basDd }) });
       results.push({ nickname: user.nickname, status: "sent" });
     } catch {
       results.push({ nickname: user.nickname, status: "failed" }); // 토큰 만료 등 — 재연결 필요
