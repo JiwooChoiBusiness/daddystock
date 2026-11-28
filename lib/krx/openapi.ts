@@ -13,6 +13,7 @@ export interface KrxDailyRow {
   change: number; // CMPPREVDD_PRC 대비
   changePct: number; // FLUC_RT 등락률(%)
   sector: string; // SECT_TP_NM (코스닥 소속부 등)
+  tradeValue?: number; // ACC_TRDVAL 거래대금(원) — 이전 스냅샷엔 없을 수 있음
 }
 
 const BASE = "https://data-dbg.krx.co.kr/svc/apis/sto";
@@ -58,6 +59,7 @@ export async function fetchKrxDaily(market: KrxMarket, basDd: string): Promise<K
       change: num(r.CMPPREVDD_PRC),
       changePct: num(r.FLUC_RT),
       sector: String(r.SECT_TP_NM ?? "").trim(),
+      tradeValue: num(r.ACC_TRDVAL),
     }))
     .filter((r) => /^[0-9A-Z]{6}$/.test(r.code) && r.name && Number.isFinite(r.close) && Number.isFinite(r.changePct));
 }

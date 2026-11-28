@@ -67,7 +67,8 @@ export async function POST(req: NextRequest) {
 
   const users = await listKakaoUsers();
   const prefsOf = (u: (typeof users)[number]): MoversPrefs => ({ ...DEFAULT_MOVERS_PREFS, ...u.alerts?.movers });
-  const need = Math.min(MAX_STREAK, Math.max(2, ...users.map((u) => prefsOf(u).streakDays)));
+  // 대시보드가 2~5일을 자유롭게 볼 수 있도록 항상 최대 일수만큼 확보 (저장된 날은 재사용 — 매일 새로 받는 건 하루치)
+  const need = MAX_STREAK;
 
   let days: KrxSnapshot[];
   try {

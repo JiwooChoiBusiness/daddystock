@@ -15,6 +15,16 @@ const TABS = [
     ),
   },
   {
+    href: "/movers",
+    label: "연속",
+    icon: (
+      <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M3 17l5-5 4 4 8-8" />
+        <path d="M15 8h5v5" />
+      </svg>
+    ),
+  },
+  {
     href: "/search",
     label: "검색",
     icon: (

@@ -26,6 +26,19 @@ export function isIndividualStock(row: KrxDailyRow): boolean {
 /** 마지막 날 시세 + 연속 기간 누적 등락률 */
 export interface StreakRow extends KrxDailyRow {
   streakPct: number;
+  /** 실제로 같은 방향이 이어진 일수 (가진 데이터 범위 안에서, 최소 streakDays) */
+  streakLength: number;
+}
+
+/** 최근 날부터 거슬러 같은 부호가 몇 일 이어졌는지 */
+function countStreak(pcts: (number | undefined)[], sign: 1 | -1): number {
+  let n = 0;
+  for (let i = pcts.length - 1; i >= 0; i--) {
+    const p = pcts[i];
+    if (p === undefined || Math.sign(p) !== sign) break;
+    n++;
+  }
+  return n;
 }
 
 export interface MarketMovers {
@@ -45,6 +58,7 @@ export function selectMovers(days: KrxDailyRow[][], prefs: MoversPrefs): MarketM
   if (window.length < n) return [];
 
   const maps = window.map((rows) => new Map(rows.map((r) => [`${r.market}:${r.code}`, r])));
+  const allMaps = days.map((rows) => new Map(rows.map((r) => [`${r.market}:${r.code}`, r])));
   const latest = window[window.length - 1];
 
   const out: MarketMovers[] = [];
@@ -58,8 +72,9 @@ export function selectMovers(days: KrxDailyRow[][], prefs: MoversPrefs): MarketM
       if (series.some((s) => !s)) continue;
       const pcts = series.map((s) => s!.changePct);
       const streakPct = (pcts.reduce((acc, p) => acc * (1 + p / 100), 1) - 1) * 100;
-      if (pcts.every((p) => p > 0)) up.push({ ...r, streakPct });
-      else if (pcts.every((p) => p < 0)) down.push({ ...r, streakPct });
+      const history = allMaps.map((m) => m.get(`${market}:${r.code}`)?.changePct);
+      if (pcts.every((p) => p > 0)) up.push({ ...r, streakPct, streakLength: countStreak(history, 1) });
+      else if (pcts.every((p) => p < 0)) down.push({ ...r, streakPct, streakLength: countStreak(history, -1) });
     }
     up.sort((a, b) => b.streakPct - a.streakPct);
     down.sort((a, b) => a.streakPct - b.streakPct);
