@@ -90,6 +90,17 @@ describe("buildMoversMessage", () => {
     expect(msg).toMatch(/외 \d+종목 · 전체 보기$/);
   });
 
+  it("한 시장이 많아도 두 시장 모두 종목이 들어간다", () => {
+    const mk = (market: "KOSPI" | "KOSDAQ", base: number, n: number, pct: number) =>
+      Array.from({ length: n }, (_, i) => row(market, String(base + i), `${market}종목${i}`, 10000, 300, pct + i / 10));
+    const a = [...mk("KOSPI", 100000, 40, 1), ...mk("KOSDAQ", 300000, 40, 1)];
+    const b = [...mk("KOSPI", 100000, 40, 3), ...mk("KOSDAQ", 300000, 40, 3)];
+    const msg = buildMoversMessage("20261127", selectMovers([a, b], DEFAULT_MOVERS_PREFS), 2);
+    expect(msg.length).toBeLessThanOrEqual(200);
+    expect(msg).toMatch(/KOSPI종목/);
+    expect(msg).toMatch(/KOSDAQ종목/);
+  });
+
   it("해당 종목이 없으면 안내 문구", () => {
     const msg = buildMoversMessage("20261127", selectMovers([[day1[2]], [day2[2]]], DEFAULT_MOVERS_PREFS), 2);
     expect(msg).toContain("조건에 맞는 종목이 없어요");

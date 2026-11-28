@@ -92,28 +92,46 @@ export function buildMoversMessage(basDd: string, movers: MarketMovers[], streak
   const total = movers.reduce((n, m) => n + m.up.length + m.down.length, 0);
   if (total === 0) return `${header}\n조건에 맞는 종목이 없어요.`;
 
-  const lines: string[] = [header];
-  let shown = 0;
-  const length = (extra: string[]) => [...lines, ...extra].join("\n").length;
-  const footerFor = (remaining: number) => (remaining > 0 ? `외 ${remaining}종목 · 전체 보기` : "");
-
-  for (const m of movers) {
-    const marketHeader = `■ ${MARKET_LABEL[m.market]} ▲${m.up.length} ▼${m.down.length}`;
-    if (length([marketHeader, footerFor(total - shown)]) > limit) break;
-    lines.push(marketHeader);
-    const queue: KrxDailyRow[] = [];
+  // 시장별 후보 큐: 상승·하락을 번갈아 (큰 것부터) — 한쪽 방향만 채워지는 것 방지
+  const queues = movers.map((m) => {
+    const q: KrxDailyRow[] = [];
     for (let i = 0; i < Math.max(m.up.length, m.down.length); i++) {
-      if (m.up[i]) queue.push(m.up[i]);
-      if (m.down[i]) queue.push(m.down[i]);
+      if (m.up[i]) q.push(m.up[i]);
+      if (m.down[i]) q.push(m.down[i]);
     }
-    for (const r of queue) {
-      const line = formatMoverLine(r);
-      if (length([line, footerFor(total - shown - 1)]) > limit) break;
-      lines.push(line);
-      shown++;
+    return q;
+  });
+  const picked: KrxDailyRow[][] = movers.map(() => []);
+  const footerFor = (remaining: number) => (remaining > 0 ? `외 ${remaining}종목 · 전체 보기` : "");
+  const render = (sel: KrxDailyRow[][]) => {
+    const shown = sel.reduce((n, s) => n + s.length, 0);
+    const lines = [header];
+    movers.forEach((m, i) => {
+      lines.push(`■ ${MARKET_LABEL[m.market]} ▲${m.up.length} ▼${m.down.length}`);
+      for (const r of sel[i]) lines.push(formatMoverLine(r));
+    });
+    const footer = footerFor(total - shown);
+    if (footer) lines.push(footer);
+    return lines.join("\n");
+  };
+
+  // 시장끼리 한 줄씩 번갈아 추가 — 글자 수가 넘치기 직전까지 (코스피가 다 차지하는 것 방지)
+  const cursor = movers.map(() => 0);
+  let progressed = true;
+  while (progressed) {
+    progressed = false;
+    for (let i = 0; i < movers.length; i++) {
+      const next = queues[i][cursor[i]];
+      if (!next) continue;
+      const trial = picked.map((p, j) => (j === i ? [...p, next] : p));
+      if (render(trial).length > limit) {
+        cursor[i] = queues[i].length; // 이 시장은 더 못 넣음
+        continue;
+      }
+      picked[i].push(next);
+      cursor[i]++;
+      progressed = true;
     }
   }
-  const footer = footerFor(total - shown);
-  if (footer) lines.push(footer);
-  return lines.join("\n");
+  return render(picked);
 }
