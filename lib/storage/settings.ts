@@ -18,7 +18,11 @@ export interface DashSettings {
   disparityBase: number;
   signal: SignalFilter;
   theme: Theme;
+  /** 차트를 처음 열 때 보이는 봉 개수 (이후 팬/줌으로 탐색) */
+  chartBars: number;
 }
+
+export const CHART_BARS_OPTIONS = [20, 40, 60, 120] as const;
 
 export const DEFAULT_SETTINGS: DashSettings = {
   maLines: MA_PRESETS[0].lines,
@@ -26,6 +30,7 @@ export const DEFAULT_SETTINGS: DashSettings = {
   disparityBase: 20,
   signal: { confirmBars: 1, minGapPct: 0.1 },
   theme: "dark",
+  chartBars: 20,
 };
 
 export const SETTINGS_KEY = "settings";

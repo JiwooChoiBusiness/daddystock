@@ -292,7 +292,7 @@ export async function exportPdf(results: StreakResult[], meta: { basDd: string }
       }
       let py = sectionTitle(section++, `${n}일 연속 ${dir === "up" ? "상승" : "하락"} 종목`, cursor);
       font("normal", 7.5, MUTED);
-      doc.text(`${n}거래일 이상 연속 ${dir === "up" ? "상승" : "하락"} · 누적등락률 순`, M, py);
+      doc.text(`${n}거래일 이상 연속 ${dir === "up" ? "상승" : "하락"} · 전일 등락률 순`, M, py);
       py += 3.5;
       const color = dir === "up" ? UP : DOWN;
 
@@ -331,9 +331,9 @@ export async function exportPdf(results: StreakResult[], meta: { basDd: string }
           1: { textColor: MUTED },
           2: { halign: "right" },
           3: { halign: "right", textColor: color },
-          4: { halign: "right", textColor: color },
+          4: { halign: "right", textColor: color, fontStyle: "bold" },
           5: { halign: "center" },
-          6: { halign: "right", textColor: color, fontStyle: "bold" },
+          6: { halign: "right", textColor: color },
           7: { halign: "right" },
         },
       });

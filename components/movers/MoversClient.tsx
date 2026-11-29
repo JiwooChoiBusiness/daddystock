@@ -16,11 +16,11 @@ interface Props {
 }
 
 type Direction = "up" | "down";
-type SortKey = "streak" | "today" | "value";
+type SortKey = "today" | "streak" | "value";
 
 const LABEL: Record<KrxMarket, string> = { KOSPI: "코스피", KOSDAQ: "코스닥" };
 const SUFFIX: Record<KrxMarket, string> = { KOSPI: ".KS", KOSDAQ: ".KQ" };
-const SORT_LABEL: Record<SortKey, string> = { streak: "누적 등락률", today: "전일 등락률", value: "거래대금" };
+const SORT_LABEL: Record<SortKey, string> = { today: "전일 등락률", streak: "누적 등락률", value: "거래대금" };
 const PAGE = 50;
 
 const signed = (v: number, digits = 2) => `${v > 0 ? "+" : ""}${v.toFixed(digits)}%`;
@@ -70,7 +70,7 @@ export default function MoversClient({ basDd, streakDays: initialDays, markets }
   const initialMarket: KrxMarket = markets.KOSPI ? "KOSPI" : "KOSDAQ";
   const [market, setMarket] = useState<KrxMarket>(initialMarket);
   const [direction, setDirection] = useState<Direction>("up");
-  const [sort, setSort] = useState<SortKey>("streak");
+  const [sort, setSort] = useState<SortKey>("today");
   const [query, setQuery] = useState("");
   const [limit, setLimit] = useState(PAGE);
   const [exportOpen, setExportOpen] = useState(false);
@@ -101,9 +101,9 @@ export default function MoversClient({ basDd, streakDays: initialDays, markets }
     const q = query.trim().replace(/\s+/g, "").toUpperCase();
     const filtered = q ? base.filter((r) => r.name.replace(/\s+/g, "").toUpperCase().includes(q)) : base;
     const sorted = [...filtered];
-    if (sort === "today") sorted.sort((a, b) => (direction === "up" ? b.changePct - a.changePct : a.changePct - b.changePct));
+    if (sort === "streak") sorted.sort((a, b) => (direction === "up" ? b.streakPct - a.streakPct : a.streakPct - b.streakPct));
     else if (sort === "value") sorted.sort((a, b) => (b.tradeValue ?? 0) - (a.tradeValue ?? 0));
-    return sorted; // "streak"은 selectMovers 기본 정렬
+    return sorted; // "today"는 selectMovers 기본 정렬
   }, [current, direction, query, sort]);
 
   const dd = days?.[days.length - 1]?.basDd;

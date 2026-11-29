@@ -4,6 +4,7 @@ import { useCallback, useState } from "react";
 import KakaoSection from "@/components/settings/KakaoSection";
 import { useStorageValue } from "@/lib/hooks/useStorage";
 import {
+  CHART_BARS_OPTIONS,
   EMPTY_STORED_SETTINGS,
   SETTINGS_KEY,
   mergeSettings,
@@ -134,6 +135,9 @@ function sanitizeImport(payload: unknown): {
       }
     }
     if (s.theme === "dark" || s.theme === "light") st.theme = s.theme;
+    if (typeof s.chartBars === "number" && (CHART_BARS_OPTIONS as readonly number[]).includes(s.chartBars)) {
+      st.chartBars = s.chartBars;
+    }
     out.settings = st;
   }
 
@@ -304,6 +308,28 @@ export default function SettingsPage() {
                 }`}
               >
                 {label}
+              </button>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      {/* 차트 */}
+      <section className="mt-6">
+        <h2 className="text-[13px] font-medium text-secondary">차트</h2>
+        <div className="mt-2 rounded-2xl bg-surface p-4">
+          <div className="text-[15px]">처음 보이는 봉 개수</div>
+          <p className="mt-0.5 text-[12px] text-tertiary">종목 차트를 열면 최근 봉이 이만큼 확대돼 보여요 · 손가락으로 밀거나 오므려 더 볼 수 있어요</p>
+          <div className="mt-3 flex gap-1 rounded-xl bg-base p-1">
+            {CHART_BARS_OPTIONS.map((n) => (
+              <button
+                key={n}
+                onClick={() => update({ chartBars: n })}
+                className={`h-9 flex-1 rounded-lg text-[14px] font-semibold ${
+                  settings.chartBars === n ? "bg-fill text-primary" : "text-tertiary"
+                }`}
+              >
+                {n}개
               </button>
             ))}
           </div>

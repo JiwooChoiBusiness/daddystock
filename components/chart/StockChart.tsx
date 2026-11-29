@@ -75,6 +75,8 @@ interface StockChartProps {
   rangeMemoryRef?: React.RefObject<RangeMemory | null>;
   /** 캔들 pane 높이 px (거래량/지표 pane은 내부 고정값) */
   candleHeight: number;
+  /** 처음 보이는 봉 개수 (설정 > 차트) */
+  initialBars: number;
 }
 
 export const VOLUME_PANE_HEIGHT = 80;
@@ -113,6 +115,7 @@ export default function StockChart({
   datasetId,
   rangeMemoryRef,
   candleHeight,
+  initialBars,
 }: StockChartProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<IChartApi | null>(null);
@@ -128,6 +131,10 @@ export default function StockChart({
   const markersRef = useRef<ISeriesMarkersPluginApi<UTCTimestamp> | null>(null);
   const levelLinesRef = useRef<IPriceLine[]>([]);
   const paneHeightsRef = useRef<number[]>([]);
+  // autoSize는 첫 측정이 비동기라, 폭이 정해지기 전에 잡은 초기 구간은 측정 직후 다시 적용한다
+  const pendingRangeRef = useRef<{ from: number; to: number } | null>(null);
+  // 초기 구간을 잡기 전(setData 직후 LWC 기본 배율)의 구간은 위치 메모에 남기지 않는다
+  const rangeReadyRef = useRef(false);
   const datasetKeyRef = useRef("");
   const datasetIdRef = useRef(datasetId);
   useEffect(() => {
@@ -250,8 +257,14 @@ export default function StockChart({
     const MAX_RIGHT_PAD = 6;
     let clampScheduled = false;
     let disposed = false;
+    chart.timeScale().subscribeSizeChange((width) => {
+      const pending = pendingRangeRef.current;
+      if (!pending || width <= 0) return;
+      pendingRangeRef.current = null;
+      setTimeout(() => !disposed && chart.timeScale().setVisibleLogicalRange(pending), 0);
+    });
     chart.timeScale().subscribeVisibleLogicalRangeChange((range) => {
-      if (!range) return;
+      if (!range || !rangeReadyRef.current || pendingRangeRef.current) return; // 초기 구간 확정 전에는 기억하지 않음
       if (rangeMemoryRef) {
         rangeMemoryRef.current = { datasetId: datasetIdRef.current, from: range.from, to: range.to };
       }
@@ -279,6 +292,10 @@ export default function StockChart({
       disposed = true;
       chart.remove();
       chartRef.current = null;
+      // 새 차트 인스턴스는 초기 구간을 다시 잡아야 한다 (StrictMode 재실행·옵션 변경 재생성)
+      datasetKeyRef.current = "";
+      rangeReadyRef.current = false;
+      pendingRangeRef.current = null;
       candleSeriesRef.current = null;
       volumeSeriesRef.current = null;
       maRefs.current = [];
@@ -375,6 +392,8 @@ export default function StockChart({
             priceLineVisible: false,
             lastValueVisible: false,
             crosshairMarkerVisible: false,
+            // 세로 축은 캔들 기준 — 멀리 떨어진 장기 이평선 때문에 캔들이 눌리지 않게
+            autoscaleInfoProvider: () => null,
           },
           0
         );
@@ -446,16 +465,24 @@ export default function StockChart({
     if (datasetKeyRef.current !== datasetId) {
       datasetKeyRef.current = datasetId;
       const saved = rangeMemoryRef?.current;
-      if (saved && saved.datasetId === datasetId) {
-        chart.timeScale().setVisibleLogicalRange({ from: saved.from, to: saved.to });
-      } else {
-        chart.timeScale().setVisibleLogicalRange({
-          from: Math.max(0, candles.length - spec.initialBars),
-          to: candles.length + 2,
-        });
-      }
+      // 저장된 위치가 없으면 최근 initialBars개가 화면을 꽉 채우도록 (왼쪽 첫 봉은 온전히, 오른쪽은 빈칸 두 개)
+      const range =
+        saved && saved.datasetId === datasetId
+          ? { from: saved.from, to: saved.to }
+          : (() => {
+              // 시각이 겹치는 봉은 시리즈에서 합쳐지므로 실제 시리즈 길이 기준
+              const n = candleSeries.data().length;
+              return { from: Math.max(-0.5, n - initialBars - 0.5), to: n + 1.5 };
+            })();
+      // 같은 틱의 setData 반영이 구간을 LWC 기본 배율로 되돌리므로 다음 틱에 적용한다
+      setTimeout(() => {
+        if (chartRef.current !== chart) return; // 그새 언마운트
+        pendingRangeRef.current = chart.timeScale().width() > 0 ? null : range;
+        rangeReadyRef.current = true;
+        chart.timeScale().setVisibleLogicalRange(range);
+      }, 0);
     }
-  }, [candles, gmtoffset, currency, interval, maSeries, indicators, signals, selectedSignal, levels, datasetId, rangeMemoryRef]);
+  }, [candles, gmtoffset, currency, interval, maSeries, indicators, signals, selectedSignal, levels, datasetId, rangeMemoryRef, initialBars]);
 
   const totalHeight =
     candleHeight +
@@ -464,5 +491,6 @@ export default function StockChart({
     (hasMacd ? INDICATOR_PANE_HEIGHT : 0) +
     (hasDisparity ? INDICATOR_PANE_HEIGHT : 0);
 
-  return <div ref={containerRef} className="chart-touch w-full" style={{ height: totalHeight }} />;
+  // 왼쪽 여백: 캔들·선이 화면 끝에 붙어 잘려 보이지 않도록 살짝 띄운다
+  return <div ref={containerRef} className="chart-touch ml-3" style={{ height: totalHeight }} />;
 }

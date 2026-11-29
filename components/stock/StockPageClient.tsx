@@ -427,6 +427,7 @@ function StockPageInner({ symbol }: { symbol: string }) {
               datasetId={`${symbol}|${interval}`}
               rangeMemoryRef={rangeMemoryRef}
               candleHeight={300}
+              initialBars={settings.chartBars}
             />
             {chartState.loading && (
               <div className="absolute inset-x-0 top-0 h-0.5 animate-pulse bg-accent" />

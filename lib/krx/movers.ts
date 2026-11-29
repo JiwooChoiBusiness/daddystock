@@ -76,8 +76,9 @@ export function selectMovers(days: KrxDailyRow[][], prefs: MoversPrefs): MarketM
       if (pcts.every((p) => p > 0)) up.push({ ...r, streakPct, streakLength: countStreak(history, 1) });
       else if (pcts.every((p) => p < 0)) down.push({ ...r, streakPct, streakLength: countStreak(history, -1) });
     }
-    up.sort((a, b) => b.streakPct - a.streakPct);
-    down.sort((a, b) => a.streakPct - b.streakPct);
+    // 기본 정렬: 전일(마지막 거래일) 등락률 순 — 같으면 누적 등락률 순
+    up.sort((a, b) => b.changePct - a.changePct || b.streakPct - a.streakPct);
+    down.sort((a, b) => a.changePct - b.changePct || a.streakPct - b.streakPct);
     out.push({ market, up, down });
   }
   return out;

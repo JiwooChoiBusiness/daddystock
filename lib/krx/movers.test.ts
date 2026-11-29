@@ -66,6 +66,13 @@ describe("selectMovers (연속 상승·하락)", () => {
     expect(kospi.down).toEqual([]); // 하이닉스는 3일 전 상승
   });
 
+  it("기본 정렬은 전일 등락률 순 (누적이 더 커도 전일 기준)", () => {
+    const a1 = [row("KOSPI", "1", "A", 100, 10, 10), row("KOSPI", "2", "B", 100, 1, 1)];
+    const a2 = [row("KOSPI", "1", "A", 101, 1, 1), row("KOSPI", "2", "B", 105, 5, 5)];
+    const [kospi] = selectMovers([a1, a2], DEFAULT_MOVERS_PREFS);
+    expect(kospi.up.map((r) => r.name)).toEqual(["B", "A"]); // A 누적 11.1% > B 6.05%지만 전일은 B가 큼
+  });
+
   it("끈 시장은 제외", () => {
     const out = selectMovers([day1, day2], { ...DEFAULT_MOVERS_PREFS, markets: { KOSPI: false, KOSDAQ: true } });
     expect(out.map((m) => m.market)).toEqual(["KOSDAQ"]);
