@@ -44,3 +44,4 @@ next-env.d.ts
 /.push-store/
 /.kakao-store/
 /.krx-store/
+/.krx-flows-store/

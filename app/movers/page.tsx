@@ -1,6 +1,6 @@
 import MoversClient from "@/components/movers/MoversClient";
 
-// 카톡 [전체 보기] 대상: /movers?d=YYYYMMDD&n=2&m=KOSPI,KOSDAQ
+// 카톡 [전체 보기] 대상: /movers?d=YYYYMMDD&n=2&m=KOSPI,KOSDAQ  (v=flow → 수급 화면)
 export default async function MoversPage({ searchParams }: PageProps<"/movers">) {
   const sp = await searchParams;
   const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v);
@@ -11,6 +11,7 @@ export default async function MoversPage({ searchParams }: PageProps<"/movers">)
       basDd={one(sp.d)}
       streakDays={Number.isFinite(n) && n >= 2 && n <= 5 ? n : 2}
       markets={{ KOSPI: m.includes("KOSPI"), KOSDAQ: m.includes("KOSDAQ") }}
+      view={one(sp.v) === "flow" ? "flow" : "price"}
     />
   );
 }

@@ -4,6 +4,8 @@ import { kakaoConfigured, sendToMe } from "@/lib/kakao/api";
 import { listKakaoUsers, saveKakaoUser } from "@/lib/kakao/store";
 import { fetchKrxDaily, krxConfigured, KrxApiError } from "@/lib/krx/openapi";
 import { loadSnapshot, saveSnapshot, type KrxSnapshot } from "@/lib/krx/snapshot";
+import { collectFlows } from "@/lib/krx/collectFlows";
+import { portalConfigured } from "@/lib/krx/dataPortal";
 import {
   buildMoversMessage,
   DEFAULT_MOVERS_PREFS,
@@ -17,6 +19,7 @@ import {
 // KRX OPEN API는 전 영업일 시세를 당일 08:00에 공개 → 응답 notReady=true면 워크플로가 재시도.
 // ?dry=1  : 발송 없이 판정·메시지 미리보기만
 // ?force=1: 휴장일이어도 / 이미 보낸 기준일이어도 발송 (테스트용)
+// 발송 후 같은 날짜들의 투자자별 순매수(개인·외국인·기관)도 수집한다 (수급 대시보드).
 export const maxDuration = 60;
 
 class NotReady extends Error {}
@@ -112,11 +115,22 @@ export async function POST(req: NextRequest) {
     }
   }
 
+  // 투자자별 순매수(수급 대시보드) — 알림 발송 뒤에 수집하고, 실패해도 알림 결과에는 영향 없음
+  let flows: Record<string, unknown> = { skipped: "NOT_CONFIGURED" };
+  if (portalConfigured()) {
+    try {
+      flows = { ...(await collectFlows(days.map((d) => d.basDd), !dry)) };
+    } catch (e) {
+      flows = { error: (e as Error).message };
+    }
+  }
+
   return NextResponse.json({
     ok: true,
     basDd,
     days: days.map((d) => d.basDd),
     results,
+    flows,
     calendarStale: !!today.calendarStale,
   });
 }
