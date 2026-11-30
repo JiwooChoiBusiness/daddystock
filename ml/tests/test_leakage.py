@@ -15,7 +15,7 @@ import pandas as pd
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from features import flow_features, labels, price_features  # noqa: E402
+from features import anomaly_features, flow_features, labels, price_features  # noqa: E402
 
 
 def synthetic(n_codes=6, n_days=140, seed=0):
@@ -87,3 +87,31 @@ def test_truncation_test_catches_a_leaky_feature():
     t = CUTS[0]
     with pytest.raises(AssertionError):
         pd.testing.assert_frame_equal(_at(leaky(P), t), _at(leaky(P[P["date"] <= t]), t))
+
+
+@pytest.mark.parametrize("t", CUTS)
+def test_anomaly_features_point_in_time(t):
+    full = _at(anomaly_features(P, F), t)
+    cut = _at(anomaly_features(P[P["date"] <= t], F[F["date"] <= t]), t)
+    pd.testing.assert_frame_equal(full, cut, check_exact=False, rtol=1e-12)
+
+
+def test_walk_forward_purges_label_overlap():
+    from cv import walk_forward
+    dates = pd.bdate_range("2023-01-02", "2025-12-31")
+    folds = list(walk_forward(dates, horizon=5))
+    assert len(folds) >= 4
+    for train, val in folds:
+        pos = {d: i for i, d in enumerate(dates)}
+        assert max(train) < min(val)
+        # 학습 마지막 날 라벨이 끝나는 날(t+5) < 검증 첫날
+        assert pos[max(train)] + 5 < pos[min(val)]
+
+
+def test_feature_columns_exclude_labels():
+    """라벨 열이 입력 지표에 섞이면 실패 (실제로 한 번 발생한 실수 — 회귀 방지)"""
+    from dataset import feature_columns
+    df = price_features(P).merge(labels(P), on=["date", "code"])
+    df["y"] = (df["xs_5"] > 0).astype(int)
+    cols = feature_columns(df)
+    assert not any(c == "y" or c.startswith(("fwd_", "xs_")) for c in cols)

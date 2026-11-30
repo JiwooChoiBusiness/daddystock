@@ -97,3 +97,28 @@ def labels(p: pd.DataFrame, horizons=(1, 5, 20)) -> pd.DataFrame:
         out[f"fwd_{h}"] = r
         out[f"xs_{h}"] = r - r.groupby(out["date"]).transform("mean")
     return out
+
+
+def _robust_z(x: pd.Series, code: pd.Series, n: int = 20) -> pd.Series:
+    """오늘 값이 '직전 n일'(오늘 제외)의 중앙값에서 MAD 몇 배만큼 벗어났는지 — 이상치에 강한 z"""
+    g = x.groupby(code, sort=False)
+    med = g.transform(lambda s: s.shift(1).rolling(n, min_periods=10).median())
+    mad = g.transform(lambda s: (s.shift(1) - s.shift(1).rolling(n, min_periods=10).median()).abs().rolling(n, min_periods=10).median())
+    return (x - med) / (1.4826 * mad.replace(0, np.nan))
+
+
+def anomaly_features(p: pd.DataFrame, f: pd.DataFrame | None = None) -> pd.DataFrame:
+    """평소(직전 20거래일) 대비 이상 강도. f(수급)가 있으면 투자자별 순매수 강도 이상치도 포함"""
+    p = p.sort_values(["code", "date"]).reset_index(drop=True)
+    out = p[["date", "code"]].copy()
+    code = p["code"]
+    out["z_value"] = _robust_z(np.log1p(p["value"]), code)
+    out["z_range"] = _robust_z((p["adj_high"] - p["adj_low"]) / p["adj_close"], code)
+    out["z_absret"] = _robust_z(p["ret"].abs(), code)
+    if f is not None and len(f):
+        m = p[["date", "code", "value"]].merge(f, on=["date", "code"], how="left")
+        for inv in ("ind", "frg", "inst"):
+            out[f"z_{inv}"] = _robust_z(m[f"{inv}_val"].fillna(0) / m["value"].replace(0, np.nan), code)
+    zc = [c for c in out.columns if c.startswith("z_")]
+    out["anomaly_stat"] = out[zc].abs().max(axis=1, skipna=True)
+    return out
