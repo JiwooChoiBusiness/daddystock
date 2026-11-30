@@ -30,3 +30,23 @@ def weekdays(start: dt.date, end: dt.date) -> list[str]:
             out.append(d.strftime("%Y%m%d"))
         d += dt.timedelta(days=1)
     return out
+
+
+# 봉인 구간(lockbox): 마지막 6개월은 모든 실험·튜닝이 끝날 때까지 보지 않는다.
+import os
+
+LOCKBOX_MONTHS = int(os.environ.get("ML_LOCKBOX_MONTHS", "6"))  # 시험 실행용 변경만 허용 — 본 실험은 6
+COST = 0.0025  # 왕복 거래비용 가정 (수수료 + 매도세)
+
+
+def lockbox_start(max_date):
+    import pandas as pd
+    return (pd.Timestamp(max_date) - pd.DateOffset(months=LOCKBOX_MONTHS)).normalize()
+
+
+def research_universe(p):
+    """연구 대상: 스팩·우선주 제외, 그날 거래정지 제외, 거래대금 1억 미만 제외 (현실적으로 못 사는 종목)"""
+    name = p["name"].astype(str)
+    is_spac = name.str.contains("스팩|SPAC", case=False, regex=True)
+    is_pref = name.str.contains(r"\d?우[A-Z]?$|우\(전환\)$", regex=True)
+    return (~is_spac) & (~is_pref) & (~p["suspended"].astype(bool)) & (p["value"] >= 1e8)
