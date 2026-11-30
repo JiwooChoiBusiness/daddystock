@@ -2,7 +2,7 @@
 // 공식 OPEN API에 투자자별 거래실적이 없어 회원 로그인 세션으로 화면 데이터를 받는다.
 // 계정: KRX_LOGIN_ID / KRX_LOGIN_PW (아이디·비밀번호 회원). 값은 로그에 남기지 않는다.
 // 주의: 비공식 경로라 KRX가 화면·로그인 방식을 바꾸면 실패할 수 있다 → 호출부는 실패를 격리할 것.
-import type { KrxMarket } from "./openapi";
+import type { KrxDailyRow, KrxMarket } from "./openapi";
 import { INVESTOR_CODE, INVESTORS, type FlowRow, type Investor, type NetFlow } from "./flows";
 
 const BASE = "https://data.krx.co.kr";
@@ -97,6 +97,48 @@ export class KrxPortalSession {
       name: String(r.ISU_NM ?? "").trim(),
       flow: [num(r.NETBID_TRDVAL), num(r.NETBID_TRDVOL)] as NetFlow,
     }));
+  }
+
+  /** 하루치 전 종목 시세 (공식 API와 같은 필드). 장 마감 후 당일 데이터를 바로 받을 수 있다 */
+  async dailyPrices(basDd: string): Promise<KrxDailyRow[]> {
+    const markets = ["KOSPI", "KOSDAQ"] as const;
+    const results = await Promise.all(
+      markets.map(async (market) => {
+        const res = await this.req(`${BASE}/comm/bldAttendant/getJsonData.cmd`, {
+          referer: `${BASE}/contents/MDC/MDI/mdiLoader/index.cmd?menuId=MDC0201020101`,
+          form: {
+            bld: "dbms/MDC/STAT/standard/MDCSTAT01501",
+            locale: "ko_KR",
+            mktId: MKT_ID[market],
+            trdDd: basDd,
+            share: "1",
+            money: "1",
+            csvxls_isNo: "false",
+          },
+        });
+        const text = await res.text();
+        if (!res.ok || text.trim() === "LOGOUT") throw new KrxPortalError(`KRX 시세 조회 실패 (${res.status} ${text.slice(0, 20)})`);
+        const body = JSON.parse(text) as { OutBlock_1?: Record<string, unknown>[] };
+        return (body.OutBlock_1 ?? []).map(
+          (r): KrxDailyRow => ({
+            market,
+            code: String(r.ISU_SRT_CD ?? "").trim(),
+            name: String(r.ISU_ABBRV ?? "").trim(),
+            close: num(r.TDD_CLSPRC),
+            change: num(r.CMPPREVDD_PRC),
+            changePct: num(r.FLUC_RT),
+            sector: String(r.SECT_TP_NM ?? "").trim(),
+            tradeValue: num(r.ACC_TRDVAL),
+            open: num(r.TDD_OPNPRC),
+            high: num(r.TDD_HGPRC),
+            low: num(r.TDD_LWPRC),
+          })
+        );
+      })
+    );
+    const rows = results.flat().filter((r) => /^[0-9A-Z]{6}$/.test(r.code) && r.name && r.close > 0);
+    // 휴장일·공개 전이면 거래대금이 전부 0
+    return rows.some((r) => (r.tradeValue ?? 0) > 0) ? rows : [];
   }
 
   /** 하루치 개인·외국인·기관 × 코스피·코스닥을 종목별로 합친다. 휴장일이면 빈 배열 */

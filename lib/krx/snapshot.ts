@@ -9,6 +9,8 @@ export interface KrxSnapshot {
   basDd: string; // "YYYYMMDD"
   rows: KrxDailyRow[];
   savedAt: number;
+  /** openapi: 공식 API(다음 날 08:00) / portal: 정보데이터시스템 당일 마감 직후 — 다음 날 아침 공식 데이터로 교체 */
+  source?: "openapi" | "portal";
 }
 
 /** 날짜별 JSON 저장소 (prefix/YYYYMMDD.json) */

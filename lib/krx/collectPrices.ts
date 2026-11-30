@@ -11,10 +11,10 @@ const isLegacy = (s: KrxSnapshot) => s.rows.length > 0 && s.rows.every((r) => r.
 /** 저장된 스냅샷 우선 (예전 형식이거나 refresh면 다시 받음), 없으면 KRX에서 받아 저장. 휴장일 등으로 비어 있으면 null */
 async function getDay(basDd: string, persist: boolean, refresh: boolean): Promise<KrxSnapshot | null> {
   const cached = await loadSnapshot(basDd);
-  if (cached && !refresh && !isLegacy(cached)) return cached;
+  if (cached && !refresh && !isLegacy(cached) && cached.source !== "portal") return cached;
   const [kospi, kosdaq] = await Promise.all([fetchKrxDaily("KOSPI", basDd), fetchKrxDaily("KOSDAQ", basDd)]);
   if (kospi.length === 0 && kosdaq.length === 0) return cached ?? null;
-  const snap = { basDd, rows: [...kospi, ...kosdaq], savedAt: Date.now() };
+  const snap: KrxSnapshot = { basDd, rows: [...kospi, ...kosdaq], savedAt: Date.now(), source: "openapi" };
   if (persist) await saveSnapshot(snap);
   return snap;
 }
