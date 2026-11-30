@@ -21,9 +21,21 @@ interface ExportSheetProps {
   onRun: (format: ExportFormat, scope: ExportScope) => Promise<void>;
   /** 범위 위에 추가 선택 (예: 투자자) */
   children?: ReactNode;
+  /** 범위(2~5일·전체) 선택 표시 여부 — 패턴처럼 일수 개념이 없으면 false */
+  showScope?: boolean;
 }
 
-export default function ExportSheet({ open, onClose, maxAvailable, defaultScope, note, describe, onRun, children }: ExportSheetProps) {
+export default function ExportSheet({
+  open,
+  onClose,
+  maxAvailable,
+  defaultScope,
+  note,
+  describe,
+  onRun,
+  children,
+  showScope = true,
+}: ExportSheetProps) {
   const [scope, setScope] = useState<ExportScope>(defaultScope);
   const [busy, setBusy] = useState<ExportFormat | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -48,8 +60,8 @@ export default function ExportSheet({ open, onClose, maxAvailable, defaultScope,
         <p className="text-[12px] text-tertiary">{note}</p>
         {children}
 
-        <div className="mt-3 text-[13px] font-medium text-secondary">범위</div>
-        <div className="mt-2 grid grid-cols-5 gap-1.5">
+        {showScope && <div className="mt-3 text-[13px] font-medium text-secondary">범위</div>}
+        <div className={`mt-2 grid grid-cols-5 gap-1.5 ${showScope ? "" : "hidden"}`}>
           {options.map((o) => (
             <button
               key={String(o)}

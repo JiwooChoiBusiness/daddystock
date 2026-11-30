@@ -1,9 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
-import { krxTradingDay, previousKrxTradingDays } from "@/lib/market/krxCalendar";
+import { krxTradingDay } from "@/lib/market/krxCalendar";
 import { kakaoConfigured, sendToMe } from "@/lib/kakao/api";
 import { listKakaoUsers, saveKakaoUser } from "@/lib/kakao/store";
-import { fetchKrxDaily, krxConfigured, KrxApiError } from "@/lib/krx/openapi";
-import { loadSnapshot, saveSnapshot, type KrxSnapshot } from "@/lib/krx/snapshot";
+import { krxConfigured, KrxApiError } from "@/lib/krx/openapi";
+import type { KrxSnapshot } from "@/lib/krx/snapshot";
+import { collectDays, NotReady } from "@/lib/krx/collectPrices";
 import { collectFlows } from "@/lib/krx/collectFlows";
 import { portalConfigured } from "@/lib/krx/dataPortal";
 import {
@@ -21,35 +22,6 @@ import {
 // ?force=1: 휴장일이어도 / 이미 보낸 기준일이어도 발송 (테스트용)
 // 발송 후 같은 날짜들의 투자자별 순매수(개인·외국인·기관)도 수집한다 (수급 대시보드).
 export const maxDuration = 60;
-
-class NotReady extends Error {}
-
-/** 저장된 스냅샷 우선, 없으면 KRX에서 받아 저장. 휴장일 등으로 비어 있으면 null */
-async function getDay(basDd: string, persist: boolean): Promise<KrxSnapshot | null> {
-  const cached = await loadSnapshot(basDd);
-  if (cached) return cached;
-  const [kospi, kosdaq] = await Promise.all([fetchKrxDaily("KOSPI", basDd), fetchKrxDaily("KOSDAQ", basDd)]);
-  if (kospi.length === 0 && kosdaq.length === 0) return null;
-  const snap = { basDd, rows: [...kospi, ...kosdaq], savedAt: Date.now() };
-  if (persist) await saveSnapshot(snap);
-  return snap;
-}
-
-/** 최근 거래일부터 거슬러 올라가며 데이터가 있는 날 need개 수집 (오래된 → 최근) */
-async function collectDays(need: number, persist: boolean): Promise<KrxSnapshot[]> {
-  const candidates = previousKrxTradingDays(need + 4).map((d) => d.replace(/-/g, "")).reverse();
-  const out: KrxSnapshot[] = [];
-  for (const [i, dd] of candidates.entries()) {
-    const snap = await getDay(dd, persist);
-    if (!snap) {
-      if (i === 0) throw new NotReady(); // 가장 최근 거래일이 비었으면 아직 공개 전
-      continue; // 휴장일 목록에 없던 휴장일 등
-    }
-    out.unshift(snap);
-    if (out.length >= need) break;
-  }
-  return out;
-}
 
 export async function POST(req: NextRequest) {
   const auth = req.headers.get("authorization");

@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 
 // 연속 화면 공용 머리: 제목·기준 + 오른쪽 [내보내기] + 가격/수급 전환
 
-export type MoversView = "price" | "flow";
+export type MoversView = "price" | "flow" | "pattern";
 
 export const fmtBasDd = (dd: string) => `${dd.slice(2, 4)}년 ${Number(dd.slice(4, 6))}월 ${Number(dd.slice(6))}일`;
 
@@ -13,8 +13,9 @@ export function ViewToggle({ view, onChange }: { view: MoversView; onChange: (v:
     <div className="mt-4 flex gap-1 rounded-xl bg-surface p-1">
       {(
         [
-          ["price", "가격 (상승·하락)"],
-          ["flow", "수급 (순매수·순매도)"],
+          ["price", "연속 상승·하락"],
+          ["flow", "수급"],
+          ["pattern", "반등 패턴"],
         ] as [MoversView, string][]
       ).map(([v, label]) => (
         <button

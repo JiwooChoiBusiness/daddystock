@@ -2,11 +2,12 @@
 
 import { useState } from "react";
 import FlowsView from "./FlowsView";
+import PatternView from "./PatternView";
 import { ViewToggle, type MoversView } from "./MoversHeader";
 import PriceView from "./PriceView";
 
 // 연속 대시보드 — 카톡 [전체 보기]와 하단 "연속" 탭에서 열림.
-// 가격(연속 상승·하락) / 수급(개인·외국인·기관 연속 순매수·순매도) 전환. 각 화면은 자기 상태를 따로 가진다.
+// 가격(연속 상승·하락) / 수급(개인·외국인·기관 연속 순매수·순매도) / 반등 패턴(3봉) 전환. 각 화면은 자기 상태를 따로 가진다.
 
 interface Props {
   basDd?: string;
@@ -18,9 +19,7 @@ interface Props {
 export default function MoversClient({ basDd, streakDays, markets, view: initialView }: Props) {
   const [view, setView] = useState<MoversView>(initialView);
   const toggle = <ViewToggle view={view} onChange={setView} />;
-  return view === "price" ? (
-    <PriceView basDd={basDd} streakDays={streakDays} markets={markets} toggle={toggle} />
-  ) : (
-    <FlowsView basDd={basDd} initialDays={streakDays} toggle={toggle} />
-  );
+  if (view === "flow") return <FlowsView basDd={basDd} initialDays={streakDays} toggle={toggle} />;
+  if (view === "pattern") return <PatternView basDd={basDd} toggle={toggle} />;
+  return <PriceView basDd={basDd} streakDays={streakDays} markets={markets} toggle={toggle} />;
 }
