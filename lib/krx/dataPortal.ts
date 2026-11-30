@@ -132,6 +132,7 @@ export class KrxPortalSession {
             open: num(r.TDD_OPNPRC),
             high: num(r.TDD_HGPRC),
             low: num(r.TDD_LWPRC),
+            volume: num(r.ACC_TRDVOL),
           })
         );
       })

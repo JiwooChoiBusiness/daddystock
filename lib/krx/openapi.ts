@@ -18,6 +18,7 @@ export interface KrxDailyRow {
   open?: number; // TDD_OPNPRC 시가
   high?: number; // TDD_HGPRC 고가
   low?: number; // TDD_LWPRC 저가
+  volume?: number; // ACC_TRDVOL 거래량 (2026-12-01부터 저장)
 }
 
 const BASE = "https://data-dbg.krx.co.kr/svc/apis/sto";
@@ -67,6 +68,7 @@ export async function fetchKrxDaily(market: KrxMarket, basDd: string): Promise<K
       open: num(r.TDD_OPNPRC),
       high: num(r.TDD_HGPRC),
       low: num(r.TDD_LWPRC),
+      volume: num(r.ACC_TRDVOL),
     }))
     .filter((r) => /^[0-9A-Z]{6}$/.test(r.code) && r.name && Number.isFinite(r.close) && Number.isFinite(r.changePct));
 }

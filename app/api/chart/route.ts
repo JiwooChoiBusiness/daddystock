@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { fetchChart } from "@/lib/yahoo/chart";
 import { YahooError } from "@/lib/yahoo/client";
 import { INTERVAL_SPECS, isInterval } from "@/lib/yahoo/limits";
+import { overlayKrxDaily } from "@/lib/krx/chartOverlay";
 
 export async function GET(req: NextRequest) {
   const symbol = req.nextUrl.searchParams.get("symbol");
@@ -15,7 +16,9 @@ export async function GET(req: NextRequest) {
   }
 
   try {
-    const data = await fetchChart(symbol, interval);
+    const raw = await fetchChart(symbol, interval);
+    // 일봉: 야후 국내 시세가 늦을 때 KRX 마감 데이터로 최신 봉·현재가 보정
+    const data = interval === "1d" ? await overlayKrxDaily(raw, symbol) : raw;
     const ttl = INTERVAL_SPECS[interval].ttlSeconds;
     return NextResponse.json(data, {
       headers: {
