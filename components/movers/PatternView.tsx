@@ -8,18 +8,18 @@ import { BIG_BODY_OPTIONS, DEFAULT_BIG_BODY_PCT, selectReversals, type Candle, t
 import ExportSheet from "./ExportSheet";
 import MoversHeader, { fmtBasDd } from "./MoversHeader";
 
-// 반등 패턴: 큰 음봉 → 더 작은 음봉 → 첫 음봉 시가 위에서 끝난 양봉 (최근 3거래일)
+// 반등 패턴: 큰 하락 → 더 작은 하락 → 1일째 시가 위에서 끝난 상승 (최근 3거래일, 전일 대비 등락률 기준)
 
 type SortKey = "today" | "recover" | "drop" | "value";
 
 const LABEL: Record<KrxMarket, string> = { KOSPI: "코스피", KOSDAQ: "코스닥" };
 const SUFFIX: Record<KrxMarket, string> = { KOSPI: ".KS", KOSDAQ: ".KQ" };
-const SORT_LABEL: Record<SortKey, string> = { today: "전일 등락률", recover: "첫날 시가 대비", drop: "첫 음봉 크기", value: "거래대금" };
+const SORT_LABEL: Record<SortKey, string> = { today: "전일 등락률", recover: "첫날 시가 대비", drop: "첫날 하락폭", value: "거래대금" };
 const PAGE = 50;
 
 const pct = (v: number, digits = 1) => `${v > 0 ? "+" : ""}${v.toFixed(digits)}%`;
 
-/** 3봉 미니 차트 (고가·저가 꼬리 포함) */
+/** 3봉 미니 차트 (고가·저가 꼬리 포함). 색은 패턴 판정과 같게 전일 대비 상승=빨강 / 하락=파랑 */
 function MiniCandles({ candles }: { candles: Candle[] }) {
   const hi = Math.max(...candles.map((c) => c.high));
   const lo = Math.min(...candles.map((c) => c.low));
@@ -29,7 +29,7 @@ function MiniCandles({ candles }: { candles: Candle[] }) {
     <svg width="38" height={H} viewBox={`0 0 38 ${H}`} aria-hidden className="shrink-0">
       {candles.map((c, i) => {
         const x = 6 + i * 13;
-        const up = c.close >= c.open;
+        const up = c.changePct > 0;
         const color = up ? "var(--up)" : "var(--down)";
         const top = y(Math.max(c.open, c.close));
         const bottom = y(Math.min(c.open, c.close));
@@ -54,8 +54,8 @@ function Row({ r }: { r: PatternRow }) {
           <span className="min-w-0">
             <span className="block truncate text-[15px] font-semibold">{r.name}</span>
             <span className="tabular mt-0.5 block text-[12px] text-tertiary">
-              <span className="text-down">{pct(c1.bodyPct)}</span> · <span className="text-down">{pct(c2.bodyPct)}</span> ·{" "}
-              <span className="text-up">{pct(c3.bodyPct)}</span>
+              <span className="text-down">{pct(c1.changePct)}</span> · <span className="text-down">{pct(c2.changePct)}</span> ·{" "}
+              <span className="text-up">{pct(c3.changePct)}</span>
               <span className="ml-1">(첫날 시가 {pct(r.recoverPct)})</span>
             </span>
           </span>
@@ -102,7 +102,7 @@ export default function PatternView({ basDd, toggle }: { basDd?: string; toggle:
     const filtered = q ? base.filter((r) => r.name.replace(/\s+/g, "").toUpperCase().includes(q)) : base;
     const sorted = [...filtered];
     if (sort === "recover") sorted.sort((a, b) => b.recoverPct - a.recoverPct);
-    else if (sort === "drop") sorted.sort((a, b) => a.candles[0].bodyPct - b.candles[0].bodyPct);
+    else if (sort === "drop") sorted.sort((a, b) => a.candles[0].changePct - b.candles[0].changePct);
     else if (sort === "value") sorted.sort((a, b) => (b.tradeValue ?? 0) - (a.tradeValue ?? 0));
     return sorted; // "today"는 selectReversals 기본 정렬
   }, [current, query, sort]);
@@ -126,12 +126,12 @@ export default function PatternView({ basDd, toggle }: { basDd?: string; toggle:
           maxAvailable={0}
           defaultScope={0}
           showScope={false}
-          note={`코스피·코스닥 모두 담겨요 · 첫 음봉 -${bigBody}% 이상 기준 (화면 설정과 같음)`}
+          note={`코스피·코스닥 모두 담겨요 · 첫날 -${bigBody}% 이상 하락 기준 (화면 설정과 같음)`}
           describe={() => "엑셀은 3일 봉 데이터가 담긴 데이터 한 장, PDF는 보고서"}
           onRun={async (format) => {
             const mod = await import("@/lib/export/patterns");
             const base = days[days.length - 1].basDd;
-            const filename = `반등패턴_첫음봉${bigBody}%_${base}.${format === "excel" ? "xlsx" : "pdf"}`;
+            const filename = `반등패턴_첫날하락${bigBody}%_${base}.${format === "excel" ? "xlsx" : "pdf"}`;
             if (format === "excel") await mod.exportPatternsExcel(patterns, { basDd: base, bigBody }, filename);
             else await mod.exportPatternsPdf(patterns, { basDd: base, bigBody }, filename);
           }}
@@ -140,13 +140,14 @@ export default function PatternView({ basDd, toggle }: { basDd?: string; toggle:
 
       {/* 조건 설명 */}
       <div className="mt-3 rounded-2xl bg-surface p-3.5 text-[13px] leading-relaxed text-secondary">
-        <span className="font-semibold text-down">① 큰 음봉</span> → <span className="font-semibold text-down">② 더 작은 음봉</span> →{" "}
-        <span className="font-semibold text-up">③ 양봉</span>이 ①의 시가보다 위에서 마감
+        <span className="font-semibold text-down">① 큰 하락</span> → <span className="font-semibold text-down">② 더 작은 하락</span> →{" "}
+        <span className="font-semibold text-up">③ 상승</span>이 ①의 시가보다 위에서 마감
+        <span className="mt-1 block text-[12px] text-tertiary">상승·하락은 전일 대비 등락률 기준이에요 (갭 하락 후 장중 반등한 날도 하락일)</span>
       </div>
 
       {/* 큰 음봉 기준 */}
       <div className="mt-3 flex items-center gap-2">
-        <span className="shrink-0 text-[13px] text-secondary">첫 음봉</span>
+        <span className="shrink-0 text-[13px] text-secondary">첫날 하락</span>
         <div className="flex flex-1 gap-1 rounded-xl bg-surface p-1">
           {BIG_BODY_OPTIONS.map((n) => (
             <button

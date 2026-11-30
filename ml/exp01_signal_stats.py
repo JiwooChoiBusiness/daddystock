@@ -37,7 +37,7 @@ def signals(f: pd.DataFrame) -> dict[str, pd.Series]:
     ma5 = f["ma_gap_5"]; ma20 = f["ma_gap_20"]
     s: dict[str, pd.Series] = {}
     # 반등 패턴 (기본 -5%) + 기준 변형
-    s["반등 패턴 (첫 음봉 -5%)"] = f["reversal"] == 1
+    s["반등 패턴 (첫날 -5% 하락)"] = f["reversal"] == 1
     for n in (2, 3, 4, 5):
         s[f"{n}일 연속 상승"] = f["streak"] == n  # 정확히 n일째 (중복 집계 방지)
         s[f"{n}일 연속 하락"] = f["streak"] == -n

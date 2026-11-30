@@ -1,8 +1,8 @@
 import type { KrxDailyRow, KrxMarket } from "./openapi";
 import { isIndividualStock } from "./movers";
 
-// 3봉 반등 패턴 (순수 함수 — 테스트 대상)
-// 1일째 큰 음봉(몸통 -N% 이상) → 2일째 더 작은 음봉 → 3일째 양봉이 1일째 시가 위에서 마감
+// 3일 반등 패턴 (순수 함수 — 테스트 대상). 음·양은 전일 대비 등락률 기준 (갭 하락 후 장중 반등도 '하락일')
+// 1일째 전일 대비 -N% 이상 하락 → 2일째 하락폭이 더 작은 하락 → 3일째 상승하며 1일째 시가 위에서 마감
 
 export const DEFAULT_BIG_BODY_PCT = 5;
 export const BIG_BODY_OPTIONS = [3, 5, 7] as const;
@@ -13,8 +13,10 @@ export interface Candle {
   high: number;
   low: number;
   close: number;
-  /** 몸통 등락률 (시가 대비 종가, %) — 음봉이면 음수 */
+  /** 몸통 등락률 (시가 대비 종가, %) — 참고용 */
   bodyPct: number;
+  /** 전일 대비 등락률 (%) — 패턴 판정 기준 */
+  changePct: number;
 }
 
 export interface PatternRow extends KrxDailyRow {
@@ -37,6 +39,7 @@ function candleOf(basDd: string, r: KrxDailyRow | undefined): Candle | null {
     low: r.low && r.low > 0 ? r.low : Math.min(r.open, r.close),
     close: r.close,
     bodyPct: ((r.close - r.open) / r.open) * 100,
+    changePct: r.changePct,
   };
 }
 
@@ -56,11 +59,9 @@ export function selectReversals(days: { basDd: string; rows: KrxDailyRow[] }[], 
       const c2 = candleOf(d2.basDd, m2.get(key));
       const c3 = candleOf(d3.basDd, r);
       if (!c1 || !c2 || !c3) continue;
-      const body1 = c1.open - c1.close;
-      const body2 = c2.open - c2.close;
-      if (!(c1.bodyPct <= -bigBodyPct)) continue; // 1일째 큰 음봉
-      if (!(body2 > 0 && body2 < body1)) continue; // 2일째 더 작은 음봉
-      if (!(c3.close > c3.open && c3.close > c1.open)) continue; // 3일째 양봉, 1일째 시가 위 마감
+      if (!(c1.changePct <= -bigBodyPct)) continue; // 1일째 큰 하락
+      if (!(c2.changePct < 0 && -c2.changePct < -c1.changePct)) continue; // 2일째 더 작은 하락
+      if (!(c3.changePct > 0 && c3.close > c1.open)) continue; // 3일째 상승, 1일째 시가 위 마감
       rows.push({ ...r, candles: [c1, c2, c3], recoverPct: ((c3.close - c1.open) / c1.open) * 100 });
     }
     // 기본 정렬: 전일(3일째) 등락률 순

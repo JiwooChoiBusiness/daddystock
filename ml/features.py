@@ -50,12 +50,10 @@ def price_features(p: pd.DataFrame) -> pd.DataFrame:
     out["value_ratio"] = np.log1p(p["value"]) - np.log1p(base)
     out["log_mktcap"] = np.log(p["mktcap"].clip(lower=1))
     out["streak"] = g["ret"].transform(lambda s: _streak(np.sign(s).astype(int)))
-    # 반등 패턴: t-2 큰 음봉, t-1 더 작은 음봉, t 양봉이 t-2 시가 위 마감 (수정가 기준)
-    o2, c2 = g["adj_open"].shift(2), g["adj_close"].shift(2)
-    o1, c1 = g["adj_open"].shift(1), g["adj_close"].shift(1)
-    out["reversal"] = (
-        ((c2 - o2) / o2 <= -BIG_BODY) & ((o1 - c1) > 0) & ((o1 - c1) < (o2 - c2)) & (p["adj_close"] > p["adj_open"]) & (p["adj_close"] > o2)
-    ).astype(int)
+    # 반등 패턴 (화면과 같은 정의, 전일 대비 등락률 기준): t-2 큰 하락, t-1 더 작은 하락, t 상승하며 t-2 시가 위 마감
+    r2, r1 = g["ret"].shift(2), g["ret"].shift(1)
+    o2 = g["adj_open"].shift(2)
+    out["reversal"] = ((r2 <= -BIG_BODY) & (r1 < 0) & (-r1 < -r2) & (p["ret"] > 0) & (p["adj_close"] > o2)).astype(int)
     out["suspended"] = p["suspended"].astype(int)
     return out
 

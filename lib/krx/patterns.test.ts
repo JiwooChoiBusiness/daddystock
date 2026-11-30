@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import type { KrxDailyRow } from "./openapi";
 import { selectReversals } from "./patterns";
 
-const row = (code: string, name: string, open: number, close: number, market: "KOSPI" | "KOSDAQ" = "KOSPI"): KrxDailyRow => ({
+// 판정은 전일 대비 등락률 기준, 3일째 종가는 1일째 시가와 비교
+const row = (code: string, name: string, open: number, close: number, changePct: number, market: "KOSPI" | "KOSDAQ" = "KOSPI"): KrxDailyRow => ({
   market,
   code,
   name,
@@ -11,60 +12,59 @@ const row = (code: string, name: string, open: number, close: number, market: "K
   low: Math.min(open, close),
   close,
   change: 0,
-  changePct: 0,
+  changePct,
   sector: "",
 });
 const day = (basDd: string, rows: KrxDailyRow[]) => ({ basDd, rows });
 
-describe("selectReversals (큰 음봉 → 작은 음봉 → 첫 음봉 시가 위 양봉)", () => {
+describe("selectReversals (큰 하락 → 작은 하락 → 1일째 시가 위 상승 마감)", () => {
   const d1 = day("20261125", [
-    row("A00001", "정상", 10000, 9400), // -6%
-    row("A00002", "첫날작음", 10000, 9700), // -3% (5% 기준 미달)
-    row("A00003", "둘째큼", 10000, 9400),
-    row("A00004", "시가미달", 10000, 9400),
-    row("A00005", "둘째양봉", 10000, 9400),
-    row("A00006", "가나스팩1호", 10000, 9400),
-    row("A00007", "거래정지", 10000, 9400),
-    row("A00008", "코닥정상", 5000, 4700, "KOSDAQ"), // -6%
+    row("A00001", "정상", 9950, 9100, -9), // 전일 10,000 → -9%
+    row("A00002", "갭하락반등", 9950, 9100, -9),
+    row("A00003", "첫날작음", 10000, 9700, -3),
+    row("A00004", "둘째큼", 9950, 9100, -9),
+    row("A00005", "시가미달", 9950, 9100, -9),
+    row("A00006", "가나스팩1호", 9950, 9100, -9),
+    row("A00007", "거래정지", 9950, 9100, -9),
+    row("A00008", "코닥정상", 5000, 4600, -8, "KOSDAQ"),
   ]);
   const d2 = day("20261126", [
-    row("A00001", "정상", 9400, 9200), // 몸통 200 < 600
-    row("A00002", "첫날작음", 9700, 9600),
-    row("A00003", "둘째큼", 9400, 8700), // 몸통 700 > 600
-    row("A00004", "시가미달", 9400, 9200),
-    row("A00005", "둘째양봉", 9400, 9500),
-    row("A00006", "가나스팩1호", 9400, 9200),
-    row("A00007", "거래정지", 0, 9400),
-    row("A00008", "코닥정상", 4700, 4650, "KOSDAQ"),
+    row("A00001", "정상", 9100, 8830, -3),
+    row("A00002", "갭하락반등", 8700, 8830, -3), // 시가<종가 (봉은 양봉)지만 전일 대비 -3% → 하락일로 인정
+    row("A00003", "첫날작음", 9700, 9600, -1),
+    row("A00004", "둘째큼", 9100, 8100, -11), // 하락폭이 1일째보다 큼
+    row("A00005", "시가미달", 9100, 8830, -3),
+    row("A00006", "가나스팩1호", 9100, 8830, -3),
+    row("A00007", "거래정지", 0, 8830, -3),
+    row("A00008", "코닥정상", 4600, 4550, -1, "KOSDAQ"),
   ]);
   const d3 = day("20261127", [
-    { ...row("A00001", "정상", 9300, 10050), changePct: 9.2 }, // 10,050 > 10,000
-    row("A00002", "첫날작음", 9600, 10100),
-    row("A00003", "둘째큼", 8800, 10100),
-    row("A00004", "시가미달", 9300, 9900), // 9,900 < 10,000
-    row("A00005", "둘째양봉", 9500, 10100),
-    row("A00006", "가나스팩1호", 9300, 10050),
-    row("A00007", "거래정지", 9300, 10050),
-    { ...row("A00008", "코닥정상", 4650, 5100, "KOSDAQ"), changePct: 9.7 },
+    row("A00001", "정상", 8900, 10000, 13.3), // 10,000 > 1일째 시가 9,950
+    row("A00002", "갭하락반등", 8900, 10000, 13.3),
+    row("A00003", "첫날작음", 9600, 10100, 5.2),
+    row("A00004", "둘째큼", 8200, 10000, 23.5),
+    row("A00005", "시가미달", 8900, 9900, 12.1), // 9,900 < 9,950
+    row("A00006", "가나스팩1호", 8900, 10000, 13.3),
+    row("A00007", "거래정지", 8900, 10000, 13.3),
+    row("A00008", "코닥정상", 4560, 5100, 12.1, "KOSDAQ"),
   ]);
 
-  it("조건을 모두 만족하는 종목만", () => {
+  it("조건을 모두 만족하는 종목만 (갭 하락 후 장중 반등한 2일째도 하락일로 인정)", () => {
     const [kospi, kosdaq] = selectReversals([d1, d2, d3]);
-    expect(kospi.rows.map((r) => r.name)).toEqual(["정상"]);
+    expect(kospi.rows.map((r) => r.name).sort()).toEqual(["갭하락반등", "정상"].sort());
     expect(kosdaq.rows.map((r) => r.name)).toEqual(["코닥정상"]);
   });
 
-  it("3봉 정보와 첫날 시가 대비 반등률", () => {
+  it("3일 등락률과 1일째 시가 대비 반등률", () => {
     const [kospi] = selectReversals([d1, d2, d3]);
-    const r = kospi.rows[0];
-    expect(r.candles.map((c) => c.basDd)).toEqual(["20261125", "20261126", "20261127"]);
-    expect(r.candles[0].bodyPct).toBeCloseTo(-6, 6);
-    expect(r.recoverPct).toBeCloseTo(0.5, 6);
+    const r = kospi.rows.find((x) => x.name === "정상")!;
+    expect(r.candles.map((c) => c.changePct)).toEqual([-9, -3, 13.3]);
+    expect(r.recoverPct).toBeCloseTo(((10000 - 9950) / 9950) * 100, 6);
   });
 
-  it("큰 음봉 기준을 낮추면 더 많이 잡힌다", () => {
+  it("큰 하락 기준을 낮추면 더 많이 잡힌다", () => {
     const [kospi] = selectReversals([d1, d2, d3], 3);
-    expect(kospi.rows.map((r) => r.name).sort()).toEqual(["정상", "첫날작음"].sort());
+    expect(kospi.rows.map((r) => r.name)).toContain("첫날작음");
   });
 
   it("3일치 미만이거나 시가 없는 예전 데이터면 빈 결과", () => {
