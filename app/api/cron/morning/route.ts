@@ -15,7 +15,8 @@ import {
   type MoversPrefs,
 } from "@/lib/krx/movers";
 
-// 국장 개장일 오전 8시 10분 카카오톡 알림 (GitHub Actions가 호출).
+// 국장 개장일 오전 8시대 카카오톡 알림 (Vercel Cron이 GET으로 호출 — vercel.json. GitHub Actions는 수동 실행용).
+// 전날 저녁 장 마감 수집(/api/cron/evening)이 받아둔 데이터로 보내므로 KRX 공식 API 공개(08:00)를 기다리지 않는다.
 // 내용: 전 영업일 기준 N일 연속 상승·하락한 개별주 (사용자별 N·시장 설정).
 // KRX OPEN API는 전 영업일 시세를 당일 08:00에 공개 → 응답 notReady=true면 워크플로가 재시도.
 // ?dry=1  : 발송 없이 판정·메시지 미리보기만
@@ -41,6 +42,11 @@ export async function POST(req: NextRequest) {
   const force = req.nextUrl.searchParams.get("force") === "1" || test;
   const today = krxTradingDay();
   if (!today.open && !force) return NextResponse.json({ ok: true, skipped: today.reason, date: today.date });
+  // 늦게 밀려 온 예약 실행이 밤에 보내고 다음 날 아침 알림을 '이미 보냄'으로 막지 않도록 07~12시(KST)만
+  const kstHour = new Date(Date.now() + 9 * 3600_000).getUTCHours();
+  if (!force && !dry && (kstHour < 7 || kstHour >= 12)) {
+    return NextResponse.json({ ok: true, skipped: "outside-morning-window", kstHour });
+  }
 
   const users = await listKakaoUsers();
   const prefsOf = (u: (typeof users)[number]): MoversPrefs => ({ ...DEFAULT_MOVERS_PREFS, ...u.alerts?.movers });
@@ -106,3 +112,6 @@ export async function POST(req: NextRequest) {
     calendarStale: !!today.calendarStale,
   });
 }
+
+// Vercel Cron은 GET으로 호출한다 (Authorization: Bearer CRON_SECRET 자동 첨부)
+export const GET = POST;

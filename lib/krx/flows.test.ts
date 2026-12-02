@@ -86,3 +86,23 @@ describe("selectFlowStreaks (연속 순매수·순매도)", () => {
     expect(selectFlowStreaks([d3], "foreign", 2, prices)).toEqual([]);
   });
 });
+
+describe("외국인+기관 동시", () => {
+  const fi = (code: string, name: string, foreign: number, institution: number): FlowRow => ({
+    market: "KOSPI",
+    code,
+    name,
+    foreign: [foreign, 1],
+    institution: [institution, 1],
+  });
+  const a = snap("20261126", [fi("005930", "삼성전자", 1e9, 2e8), fi("000660", "SK하이닉스", -1e9, -3e8), fi("005380", "현대차", 1e9, -1e8)]);
+  const b = snap("20261127", [fi("005930", "삼성전자", 5e8, 1e8), fi("000660", "SK하이닉스", -2e9, -1e8), fi("005380", "현대차", 2e9, 3e8)]);
+
+  it("매일 둘 다 같은 방향일 때만, 금액은 합계", () => {
+    const [kospi] = selectFlowStreaks([a, b], "foreignInst", 2, prices);
+    expect(kospi.buy.map((r) => r.name)).toEqual(["삼성전자"]); // 현대차는 첫날 기관 순매도
+    expect(kospi.sell.map((r) => r.name)).toEqual(["SK하이닉스"]);
+    expect(kospi.buy[0].sumValue).toBe(1e9 + 2e8 + 5e8 + 1e8);
+    expect(kospi.buy[0].lastValue).toBe(6e8);
+  });
+});

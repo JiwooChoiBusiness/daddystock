@@ -4,15 +4,14 @@ import Link from "next/link";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import type { KrxDailyRow, KrxMarket } from "@/lib/krx/openapi";
 import { MAX_STREAK, MIN_STREAK } from "@/lib/krx/movers";
-import { INVESTOR_LABEL, INVESTORS, selectFlowStreaks, type FlowSnapshot, type FlowStreakRow, type Investor } from "@/lib/krx/flows";
+import { SUBJECT_LABEL, SUBJECTS, selectFlowStreaks, type FlowSnapshot, type FlowStreakRow, type FlowSubject } from "@/lib/krx/flows";
 import ExportSheet, { scopeLabel } from "./ExportSheet";
 import MoversHeader, { fmtBasDd } from "./MoversHeader";
 
-// 수급: 개인·외국인·기관의 N일 연속 순매수·순매도 (금액 기준)
+// 수급: 개인·외국인·기관·외국인+기관(둘 다 같은 방향)의 N일 연속 순매수·순매도 (금액 기준)
 
 type Direction = "buy" | "sell";
 type SortKey = "last" | "sum" | "pct";
-type ExportInvestor = Investor | "all";
 
 const LABEL: Record<KrxMarket, string> = { KOSPI: "코스피", KOSDAQ: "코스닥" };
 const SUFFIX: Record<KrxMarket, string> = { KOSPI: ".KS", KOSDAQ: ".KQ" };
@@ -65,7 +64,7 @@ function Row({ r, direction }: { r: FlowStreakRow; direction: Direction }) {
 export default function FlowsView({ basDd, initialDays, toggle }: { basDd?: string; initialDays: number; toggle: ReactNode }) {
   const [data, setData] = useState<{ days: FlowSnapshot[]; prices: KrxDailyRow[] | null } | null>(null);
   const [error, setError] = useState<"none" | "empty" | null>(null);
-  const [investor, setInvestor] = useState<Investor>("foreign");
+  const [investor, setInvestor] = useState<FlowSubject>("foreign");
   const [streakDays, setStreakDays] = useState(initialDays);
   const [market, setMarket] = useState<KrxMarket>("KOSPI");
   const [direction, setDirection] = useState<Direction>("buy");
@@ -73,7 +72,7 @@ export default function FlowsView({ basDd, initialDays, toggle }: { basDd?: stri
   const [query, setQuery] = useState("");
   const [limit, setLimit] = useState(PAGE);
   const [exportOpen, setExportOpen] = useState(false);
-  const [exportInvestor, setExportInvestor] = useState<ExportInvestor>("foreign");
+  const [exportInvestor, setExportInvestor] = useState<FlowSubject>("foreign");
 
   useEffect(() => {
     let cancelled = false;
@@ -129,16 +128,15 @@ export default function FlowsView({ basDd, initialDays, toggle }: { basDd?: stri
           defaultScope={Math.min(streakDays, available)}
           note="코스피·코스닥 모두 담겨요 (시장 열로 구분)"
           describe={(scope) => {
-            const who = exportInvestor === "all" ? "개인·외국인·기관" : INVESTOR_LABEL[exportInvestor];
+            const who = SUBJECT_LABEL[exportInvestor];
             return scope === "all"
               ? `${who} · 2~${maxAvailable}일 연속 결과 전부 · 엑셀은 데이터 한 장, PDF는 보고서`
               : `${who} · ${scope}일 연속 순매수·순매도 종목 · 엑셀은 데이터 한 장, PDF는 보고서`;
           }}
           onRun={async (format, scope) => {
             const mod = await import("@/lib/export/flows");
-            const investors = exportInvestor === "all" ? INVESTORS : [exportInvestor];
-            const results = mod.flowResultsFor(days, data?.prices ?? undefined, investors, scope);
-            const who = exportInvestor === "all" ? "전체투자자" : INVESTOR_LABEL[exportInvestor];
+            const results = mod.flowResultsFor(days, data?.prices ?? undefined, [exportInvestor], scope);
+            const who = SUBJECT_LABEL[exportInvestor].replace("+", "");
             const base = days[days.length - 1].basDd;
             const filename = `연속순매수순매도_${who}_${scopeLabel(scope, maxAvailable)}_${base}.${format === "excel" ? "xlsx" : "pdf"}`;
             if (format === "excel") await mod.exportFlowsExcel(results, { basDd: base }, filename);
@@ -147,7 +145,7 @@ export default function FlowsView({ basDd, initialDays, toggle }: { basDd?: stri
         >
           <div className="mt-3 text-[13px] font-medium text-secondary">투자자</div>
           <div className="mt-2 grid grid-cols-4 gap-1.5">
-            {([...INVESTORS, "all"] as ExportInvestor[]).map((v) => (
+            {SUBJECTS.map((v) => (
               <button
                 key={v}
                 onClick={() => setExportInvestor(v)}
@@ -155,7 +153,7 @@ export default function FlowsView({ basDd, initialDays, toggle }: { basDd?: stri
                   exportInvestor === v ? "bg-accent text-white" : "bg-surface text-secondary"
                 }`}
               >
-                {v === "all" ? "전체" : INVESTOR_LABEL[v]}
+                {SUBJECT_LABEL[v]}
               </button>
             ))}
           </div>
@@ -164,16 +162,18 @@ export default function FlowsView({ basDd, initialDays, toggle }: { basDd?: stri
 
       {/* 투자자 */}
       <div className="mt-3 flex gap-1 rounded-xl bg-surface p-1">
-        {INVESTORS.map((v) => (
+        {SUBJECTS.map((v) => (
           <button
             key={v}
             onClick={() => {
               setInvestor(v);
               resetPaging();
             }}
-            className={`h-9 flex-1 rounded-lg text-[14px] font-semibold ${investor === v ? "bg-fill text-primary" : "text-tertiary"}`}
+            className={`h-9 flex-1 rounded-lg font-semibold ${v === "foreignInst" ? "text-[13px]" : "text-[14px]"} ${
+              investor === v ? "bg-fill text-primary" : "text-tertiary"
+            }`}
           >
-            {INVESTOR_LABEL[v]}
+            {SUBJECT_LABEL[v]}
           </button>
         ))}
       </div>

@@ -3,7 +3,8 @@ import { krxTradingDay } from "@/lib/market/krxCalendar";
 import { KrxPortalSession, portalConfigured } from "@/lib/krx/dataPortal";
 import { saveFlowSnapshot, saveSnapshot } from "@/lib/krx/snapshot";
 
-// 장 마감 후 당일 데이터 수집 (GitHub Actions가 16:10 KST 호출, Bearer CRON_SECRET)
+// 장 마감 후 당일 데이터 수집 — Vercel Cron이 16시대·18시대 두 번 GET 호출 (vercel.json, 오후 7시 전 집계 보장).
+// GitHub Actions(evening.yml)는 예비. 몇 번 돌아도 결과는 같다 (같은 날짜 덮어쓰기). Bearer CRON_SECRET.
 // 공식 API는 당일 데이터를 다음 날 08:00에야 주므로, 정보데이터시스템에서 당일 시세·수급을 먼저 받아 둔다
 // → 저녁부터 연속·수급·반등 패턴 화면이 오늘 마감 기준. 다음 날 아침 배치가 공식 데이터로 교체한다.
 // ?force=1: 휴장일·마감 전 시각이어도 실행 (테스트용), ?d=YYYYMMDD: 날짜 지정
@@ -39,3 +40,6 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: { code: "KRX_PORTAL_ERROR", message: (e as Error).message } }, { status: 502 });
   }
 }
+
+// Vercel Cron은 GET으로 호출한다 (Authorization: Bearer CRON_SECRET 자동 첨부)
+export const GET = POST;

@@ -1,14 +1,14 @@
 // 연속 순매수·순매도 결과 Excel / PDF 내보내기 (브라우저 전용).
 import type { KrxDailyRow, KrxMarket } from "@/lib/krx/openapi";
 import { MAX_STREAK, MIN_STREAK } from "@/lib/krx/movers";
-import { INVESTOR_LABEL, selectFlowStreaks, type FlowSnapshot, type Investor, type MarketFlows } from "@/lib/krx/flows";
+import { SUBJECT_LABEL, selectFlowStreaks, type FlowSnapshot, type FlowSubject, type MarketFlows } from "@/lib/krx/flows";
 import { COLORS, Report, download, downloadDataset, emptyRow, fmtEok, fmtNum, fmtSigned, groupRow, isoDate, type TableRow } from "./report";
 
 const MARKET_LABEL: Record<KrxMarket, string> = { KOSPI: "코스피", KOSDAQ: "코스닥" };
 const { UP, DOWN } = COLORS;
 
 export interface FlowResult {
-  investor: Investor;
+  investor: FlowSubject;
   n: number;
   flows: MarketFlows[];
 }
@@ -16,7 +16,7 @@ export interface FlowResult {
 export function flowResultsFor(
   days: FlowSnapshot[],
   prices: KrxDailyRow[] | undefined,
-  investors: Investor[],
+  investors: FlowSubject[],
   scope: number | "all"
 ): FlowResult[] {
   const ns =
@@ -37,7 +37,7 @@ export async function exportFlowsExcel(results: FlowResult[], meta: { basDd: str
         for (const r of list) {
           rows.push([
             isoDate(meta.basDd),
-            INVESTOR_LABEL[investor],
+            SUBJECT_LABEL[investor],
             n,
             MARKET_LABEL[r.market],
             dir,
@@ -80,7 +80,7 @@ export async function exportFlowsExcel(results: FlowResult[], meta: { basDd: str
 export async function exportFlowsPdf(results: FlowResult[], meta: { basDd: string }, filename: string) {
   const investors = [...new Set(results.map((r) => r.investor))];
   const ns = [...new Set(results.map((r) => r.n))];
-  const who = investors.length === 1 ? INVESTOR_LABEL[investors[0]] : "개인·외국인·기관";
+  const who = investors.map((i) => SUBJECT_LABEL[i]).join("·");
   const range = ns.length === 1 ? `${ns[0]}일` : `${ns[0]}~${ns[ns.length - 1]}일`;
   const reportTitle = `${who} ${range} 연속 순매수·순매도`;
   const r = await Report.create({
@@ -108,14 +108,14 @@ export async function exportFlowsPdf(results: FlowResult[], meta: { basDd: strin
       { label: "코스닥 순매수", value: fmtNum(qb), color: UP },
       { label: "코스닥 순매도", value: fmtNum(qs), color: DOWN },
     ]);
-    r.ratioBar(`${INVESTOR_LABEL[res.investor]} 연속 순매수 대비 연속 순매도`, { label: "순매수", value: kb + qb, color: UP }, { label: "순매도", value: ks + qs, color: DOWN });
+    r.ratioBar(`${SUBJECT_LABEL[res.investor]} 연속 순매수 대비 연속 순매도`, { label: "순매수", value: kb + qb, color: UP }, { label: "순매도", value: ks + qs, color: DOWN });
   } else {
     r.table({
       head: ["투자자", "조건", "코스피 순매수", "코스피 순매도", "코스닥 순매수", "코스닥 순매도", "합계"],
       aligns: "llrrrrr",
       body: results.map((res) => {
         const c = [count(res, "KOSPI", "buy"), count(res, "KOSPI", "sell"), count(res, "KOSDAQ", "buy"), count(res, "KOSDAQ", "sell")];
-        return [INVESTOR_LABEL[res.investor], `${res.n}일 연속`, ...c.map(fmtNum), fmtNum(c.reduce((a, b) => a + b, 0))];
+        return [SUBJECT_LABEL[res.investor], `${res.n}일 연속`, ...c.map(fmtNum), fmtNum(c.reduce((a, b) => a + b, 0))];
       }),
       columnStyles: { 0: { fontStyle: "bold" }, 2: { textColor: UP }, 3: { textColor: DOWN }, 4: { textColor: UP }, 5: { textColor: DOWN }, 6: { fontStyle: "bold" } },
     });
@@ -147,7 +147,7 @@ export async function exportFlowsPdf(results: FlowResult[], meta: { basDd: strin
         }
       }
       r.section(
-        `${INVESTOR_LABEL[res.investor]} ${res.n}일 연속 ${word}`,
+        `${SUBJECT_LABEL[res.investor]} ${res.n}일 연속 ${word}`,
         `${res.n}거래일 이상 연속 ${word} · 전일 ${word} 금액 순`
       );
       r.table({

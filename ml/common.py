@@ -39,9 +39,15 @@ LOCKBOX_MONTHS = int(os.environ.get("ML_LOCKBOX_MONTHS", "6"))  # 시험 실행�
 COST = 0.0025  # 왕복 거래비용 가정 (수수료 + 매도세)
 
 
+# 봉인 구간 시작일 고정 (2026-11-27 데이터 기준 6개월). 데이터가 늘어도 경계가 밀려 봉인 구간이 연구로 새지 않게.
+LOCKBOX_FIXED = "2026-05-27"
+
+
 def lockbox_start(max_date):
     import pandas as pd
-    return (pd.Timestamp(max_date) - pd.DateOffset(months=LOCKBOX_MONTHS)).normalize()
+    if os.environ.get("ML_LOCKBOX_MONTHS"):  # 시험 실행용 (짧은 데이터)
+        return (pd.Timestamp(max_date) - pd.DateOffset(months=LOCKBOX_MONTHS)).normalize()
+    return pd.Timestamp(LOCKBOX_FIXED)
 
 
 def research_universe(p):

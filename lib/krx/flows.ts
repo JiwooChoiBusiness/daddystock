@@ -7,6 +7,11 @@ import { isIndividualStock } from "./movers";
 export type Investor = "individual" | "foreign" | "institution";
 export const INVESTORS: Investor[] = ["individual", "foreign", "institution"];
 export const INVESTOR_LABEL: Record<Investor, string> = { individual: "개인", foreign: "외국인", institution: "기관" };
+/** 화면·내보내기에서 고르는 대상: 투자자 하나 또는 외국인+기관 동시 (둘 다 같은 방향인 날만 인정) */
+export type FlowSubject = Investor | "foreignInst";
+export const SUBJECTS: FlowSubject[] = ["individual", "foreign", "institution", "foreignInst"];
+export const SUBJECT_LABEL: Record<FlowSubject, string> = { ...INVESTOR_LABEL, foreignInst: "외국인+기관" };
+
 /** KRX 정보데이터시스템 투자자 구분 코드 (기관 = 기관합계) */
 export const INVESTOR_CODE: Record<Investor, string> = { individual: "8000", foreign: "9000", institution: "7050" };
 
@@ -52,14 +57,27 @@ export interface MarketFlows {
   sell: FlowStreakRow[];
 }
 
+/** 하루 판정: 방향(+1 순매수 / -1 순매도 / 0) + 금액·수량. 외국인+기관은 둘 다 같은 방향일 때만 ±1, 금액은 합계 */
+function dayFlow(row: FlowRow | undefined, subject: FlowSubject): { sign: number; flow: NetFlow } {
+  if (subject !== "foreignInst") {
+    const f = row?.[subject] ?? ([0, 0] as NetFlow);
+    return { sign: Math.sign(f[0]), flow: f };
+  }
+  const a = row?.foreign ?? ([0, 0] as NetFlow);
+  const b = row?.institution ?? ([0, 0] as NetFlow);
+  const sign = a[0] > 0 && b[0] > 0 ? 1 : a[0] < 0 && b[0] < 0 ? -1 : 0;
+  return { sign, flow: [a[0] + b[0], a[1] + b[1]] };
+}
+
 /**
  * days: 오래된 날 → 최근 날. 최근 n일 모두 순매수(>0)면 연속 순매수, 모두 순매도(<0)면 연속 순매도.
+ * subject가 외국인+기관이면 매일 외국인·기관이 둘 다 순매수(또는 둘 다 순매도)여야 한다.
  * 그날 해당 투자자 거래가 없던 종목(목록에 없음)은 0으로 보고 연속이 끊긴다.
  * prices(마지막 날 KRX 일별 시세)가 있으면 그 목록에 있는 개별주만 남기고 현재가·등락률을 붙인다.
  */
 export function selectFlowStreaks(
   days: FlowSnapshot[],
-  investor: Investor,
+  subject: FlowSubject,
   n: number,
   prices?: KrxDailyRow[]
 ): MarketFlows[] {
@@ -67,7 +85,7 @@ export function selectFlowStreaks(
   const maps = days.map((d) => new Map(d.rows.map((r) => [`${r.market}:${r.code}`, r])));
   const recent = maps.slice(-n);
   const priceMap = prices ? new Map(prices.map((p) => [`${p.market}:${p.code}`, p])) : null;
-  const valueOf = (m: Map<string, FlowRow>, key: string) => m.get(key)?.[investor]?.[0] ?? 0;
+  const day = (m: Map<string, FlowRow>, key: string) => dayFlow(m.get(key), subject);
 
   return (["KOSPI", "KOSDAQ"] as const).map((market) => {
     const buy: FlowStreakRow[] = [];
@@ -78,13 +96,13 @@ export function selectFlowStreaks(
       const price = priceMap?.get(key);
       if (priceMap && !price) continue; // ETF·우선주 외 비주식 등 시세 목록에 없는 종목
       if (!isIndividualStock({ name: row.name } as KrxDailyRow)) continue;
-      const values = recent.map((m) => valueOf(m, key));
-      const sign = values.every((v) => v > 0) ? 1 : values.every((v) => v < 0) ? -1 : 0;
+      const stats = recent.map((m) => day(m, key));
+      const sign = stats.every((s) => s.sign > 0) ? 1 : stats.every((s) => s.sign < 0) ? -1 : 0;
       if (sign === 0) continue;
 
       let streakLength = 0;
-      for (let i = maps.length - 1; i >= 0 && Math.sign(valueOf(maps[i], key)) === sign; i--) streakLength++;
-      const flows = recent.map((m) => m.get(key)?.[investor] ?? ([0, 0] as NetFlow));
+      for (let i = maps.length - 1; i >= 0 && day(maps[i], key).sign === sign; i--) streakLength++;
+      const flows = stats.map((s) => s.flow);
       const last = flows[flows.length - 1];
       const entry: FlowStreakRow = {
         market,
