@@ -87,3 +87,15 @@ const flowStore = dailyStore<FlowSnapshot>("krx-flows/", ".krx-flows-store");
 export const saveFlowSnapshot = flowStore.save;
 export const loadFlowSnapshot = flowStore.load;
 export const loadRecentFlowSnapshots = flowStore.loadRecent;
+
+/** ML 일일 점수 (등급 + 그림자 운영용 원확률) */
+export interface MlScoreSnapshot {
+  basDd: string;
+  version: string;
+  savedAt: number;
+  /** 거래대금 10억+ 종목만. p = 원확률(화면 미노출, 보정 검증용), g = 1 상위10% / -1 하위10%(주의) / 0 */
+  rows: { code: string; market: "KOSPI" | "KOSDAQ"; p: number; g: 1 | -1 | 0 }[];
+}
+const mlStore = dailyStore<MlScoreSnapshot>("ml-scores/", ".ml-store");
+export const saveMlScores = mlStore.save;
+export const loadMlScores = mlStore.load;

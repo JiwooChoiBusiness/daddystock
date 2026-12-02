@@ -50,3 +50,4 @@ next-env.d.ts
 /ml/data/
 /ml/.venv/
 /ml/**/__pycache__/
+/.ml-store/

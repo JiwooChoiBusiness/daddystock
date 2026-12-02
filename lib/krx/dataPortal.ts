@@ -133,6 +133,7 @@ export class KrxPortalSession {
             high: num(r.TDD_HGPRC),
             low: num(r.TDD_LWPRC),
             volume: num(r.ACC_TRDVOL),
+            mktcap: num(r.MKTCAP),
           })
         );
       })
