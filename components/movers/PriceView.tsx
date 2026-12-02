@@ -7,6 +7,7 @@ import type { KrxSnapshot } from "@/lib/krx/snapshot";
 import { MAX_STREAK, MIN_STREAK, selectMovers, type StreakRow } from "@/lib/krx/movers";
 import ExportSheet, { scopeLabel } from "./ExportSheet";
 import MoversHeader, { fmtBasDd } from "./MoversHeader";
+import { MlBadge, MlLegend, useMlGrades, type MlGrade } from "@/components/ml/MlBadge";
 
 // 가격: 연속 상승·하락 (카톡 [전체 보기]의 기본 화면)
 
@@ -34,7 +35,7 @@ function formatValue(won?: number): string {
   return `${Math.round(won / 1e4).toLocaleString("ko-KR")}만`;
 }
 
-function Row({ r, direction }: { r: StreakRow; direction: Direction }) {
+function Row({ r, direction, ml }: { r: StreakRow; direction: Direction; ml?: MlGrade }) {
   const dirCls = direction === "up" ? "text-up" : "text-down";
   const badgeCls = direction === "up" ? "bg-up-bg text-up" : "bg-down-bg text-down";
   return (
@@ -46,6 +47,7 @@ function Row({ r, direction }: { r: StreakRow; direction: Direction }) {
             <span className={`shrink-0 rounded-md px-1.5 py-0.5 text-[11px] font-bold ${badgeCls}`}>
               {r.streakLength}일째 {direction === "up" ? "상승" : "하락"}
             </span>
+            <MlBadge g={ml} />
           </span>
           <span className="tabular mt-0.5 block text-[12px] text-tertiary">
             누적 <span className={`font-semibold ${dirCls}`}>{signed(r.streakPct, 1)}</span>
@@ -108,6 +110,7 @@ export default function PriceView({ basDd, streakDays: initialDays, markets, tog
   }, [current, direction, query, sort]);
 
   const dd = days?.[days.length - 1]?.basDd;
+  const ml = useMlGrades(dd);
   const hasTradeValue = list.some((r) => r.tradeValue);
 
   const resetPaging = () => setLimit(PAGE);
@@ -248,6 +251,7 @@ export default function PriceView({ basDd, streakDays: initialDays, markets, tog
           아직 {streakDays}일치 데이터가 쌓이지 않았어요 (현재 {available}일)
         </p>
       )}
+      <MlLegend show={Object.keys(ml).length > 0} />
       {current && (
         <section className="mt-2 pb-6">
           {list.length === 0 ? (
@@ -258,7 +262,7 @@ export default function PriceView({ basDd, streakDays: initialDays, markets, tog
             <>
               <ul className="divide-y divide-subtle">
                 {list.slice(0, limit).map((r) => (
-                  <Row key={r.code} r={r} direction={direction} />
+                  <Row key={r.code} r={r} direction={direction} ml={ml[r.code]} />
                 ))}
               </ul>
               {list.length > limit && (

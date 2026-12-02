@@ -7,7 +7,15 @@ export async function GET(req: NextRequest) {
   const code = req.nextUrl.searchParams.get("code");
   const snap = (await loadMlScores(d)) ?? (d ? await loadMlScores() : null);
   if (!snap) return NextResponse.json({ error: { code: "NOT_FOUND" } }, { status: 404 });
-  const rows = code ? snap.rows.filter((r) => r.code === code) : snap.rows;
+  if (code) {
+    // 한 종목: grade 1 상위 / -1 주의 / 0 보통 / null 대상 아님(거래대금 10억 미만 등)
+    const row = snap.rows.find((r) => r.code === code);
+    return NextResponse.json(
+      { basDd: snap.basDd, version: snap.version, grade: row ? row.g : null },
+      { headers: { "Cache-Control": "public, s-maxage=600, stale-while-revalidate=86400" } }
+    );
+  }
+  const rows = snap.rows;
   return NextResponse.json(
     { basDd: snap.basDd, version: snap.version, grades: Object.fromEntries(rows.filter((r) => r.g !== 0).map((r) => [r.code, r.g])), scored: snap.rows.length },
     { headers: { "Cache-Control": "public, s-maxage=600, stale-while-revalidate=86400" } }

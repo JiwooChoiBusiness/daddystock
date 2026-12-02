@@ -7,6 +7,7 @@ import type { KrxSnapshot } from "@/lib/krx/snapshot";
 import { BIG_BODY_OPTIONS, DEFAULT_BIG_BODY_PCT, selectReversals, type Candle, type PatternRow } from "@/lib/krx/patterns";
 import ExportSheet from "./ExportSheet";
 import MoversHeader, { fmtBasDd } from "./MoversHeader";
+import { MlBadge, MlLegend, useMlGrades, type MlGrade } from "@/components/ml/MlBadge";
 
 // 반등 패턴: 큰 하락 → 더 작은 하락 → 1일째 시가 위에서 끝난 상승 (최근 3거래일, 전일 대비 등락률 기준)
 
@@ -44,7 +45,7 @@ function MiniCandles({ candles }: { candles: Candle[] }) {
   );
 }
 
-function Row({ r }: { r: PatternRow }) {
+function Row({ r, ml }: { r: PatternRow; ml?: MlGrade }) {
   const [c1, c2, c3] = r.candles;
   return (
     <li>
@@ -52,7 +53,10 @@ function Row({ r }: { r: PatternRow }) {
         <span className="flex min-w-0 items-center gap-3">
           <MiniCandles candles={r.candles} />
           <span className="min-w-0">
-            <span className="block truncate text-[15px] font-semibold">{r.name}</span>
+            <span className="flex items-center gap-1.5">
+              <span className="truncate text-[15px] font-semibold">{r.name}</span>
+              <MlBadge g={ml} />
+            </span>
             <span className="tabular mt-0.5 block text-[12px] text-tertiary">
               <span className="text-down">{pct(c1.changePct)}</span> · <span className="text-down">{pct(c2.changePct)}</span> ·{" "}
               <span className="text-up">{pct(c3.changePct)}</span>
@@ -108,6 +112,7 @@ export default function PatternView({ basDd, toggle }: { basDd?: string; toggle:
   }, [current, query, sort]);
 
   const dd = days?.[days.length - 1]?.basDd;
+  const ml = useMlGrades(dd);
   const resetPaging = () => setLimit(PAGE);
 
   return (
@@ -219,6 +224,7 @@ export default function PatternView({ basDd, toggle }: { basDd?: string; toggle:
       {days && !hasOhlc && (
         <p className="mt-10 text-center text-[14px] text-secondary">봉 데이터(시가)가 아직 3일치 쌓이지 않았어요</p>
       )}
+      <MlLegend show={Object.keys(ml).length > 0} />
       {days && hasOhlc && current && (
         <section className="mt-2 pb-6">
           {list.length === 0 ? (
@@ -227,7 +233,7 @@ export default function PatternView({ basDd, toggle }: { basDd?: string; toggle:
             <>
               <ul className="divide-y divide-subtle">
                 {list.slice(0, limit).map((r) => (
-                  <Row key={r.code} r={r} />
+                  <Row key={r.code} r={r} ml={ml[r.code]} />
                 ))}
               </ul>
               {list.length > limit && (

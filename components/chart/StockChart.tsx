@@ -21,6 +21,7 @@ import {
 import type { Candle, Interval, MaConfig, Series, Signal } from "@/lib/types";
 import type { MacdResult } from "@/lib/indicators";
 import { INTERVAL_SPECS } from "@/lib/yahoo/limits";
+import type { BandPoint } from "@/lib/ml/band";
 import { MA_PALETTE } from "@/lib/presets";
 import { signalKey, signalsToMarkers } from "./markers";
 
@@ -77,6 +78,8 @@ interface StockChartProps {
   candleHeight: number;
   /** 처음 보이는 봉 개수 (설정 > 차트) */
   initialBars: number;
+  /** [ML] 5거래일 범위 부채꼴 (lib/ml/band.ts) */
+  band?: BandPoint[] | null;
 }
 
 export const VOLUME_PANE_HEIGHT = 80;
@@ -116,6 +119,7 @@ export default function StockChart({
   rangeMemoryRef,
   candleHeight,
   initialBars,
+  band,
 }: StockChartProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<IChartApi | null>(null);
@@ -123,6 +127,8 @@ export default function StockChart({
   const volumeSeriesRef = useRef<ISeriesApi<"Histogram"> | null>(null);
   const lastIndexRef = useRef(-1); // 마지막 캔들 인덱스 (오른쪽 클램프용)
   const maRefs = useRef<ISeriesApi<"Line">[]>([]);
+  const bandRefs = useRef<ISeriesApi<"Line">[]>([]);
+  const hadBandRef = useRef(false);
   const rsiRef = useRef<ISeriesApi<"Line"> | null>(null);
   const macdLineRef = useRef<ISeriesApi<"Line"> | null>(null);
   const macdSignalRef = useRef<ISeriesApi<"Line"> | null>(null);
@@ -269,13 +275,13 @@ export default function StockChart({
         rangeMemoryRef.current = { datasetId: datasetIdRef.current, from: range.from, to: range.to };
       }
       const last = lastIndexRef.current;
-      if (last < 0 || range.to <= last + MAX_RIGHT_PAD || clampScheduled) return;
+      if (last < 0 || range.to <= last + MAX_RIGHT_PAD + (hadBandRef.current ? 6 : 0) || clampScheduled) return;
       clampScheduled = true;
       setTimeout(() => {
         clampScheduled = false;
         if (disposed) return;
         const cur = chart.timeScale().getVisibleLogicalRange();
-        const limit = lastIndexRef.current + MAX_RIGHT_PAD;
+        const limit = lastIndexRef.current + MAX_RIGHT_PAD + (hadBandRef.current ? 6 : 0);
         if (cur && cur.to > limit) {
           const width = cur.to - cur.from;
           chart.timeScale().setVisibleLogicalRange({ from: limit - width, to: limit });
@@ -299,6 +305,8 @@ export default function StockChart({
       candleSeriesRef.current = null;
       volumeSeriesRef.current = null;
       maRefs.current = [];
+      bandRefs.current = [];
+      hadBandRef.current = false;
       rsiRef.current = null;
       macdLineRef.current = null;
       macdSignalRef.current = null;
@@ -401,6 +409,37 @@ export default function StockChart({
         return s;
       });
 
+    // [ML] 범위 부채꼴: 80% 바깥선(옅게) · 50% 안쪽선 · 중앙 점선. 마지막 봉 오른쪽 5영업일
+    bandRefs.current.forEach((s) => chart.removeSeries(s));
+    bandRefs.current = [];
+    if (band && band.length > 1) {
+      const spec: [keyof BandPoint, string, number, LineStyle][] = [
+        ["q90", "rgba(139,92,246,0.45)", 1, LineStyle.Solid],
+        ["q75", "rgba(139,92,246,0.85)", 1, LineStyle.Solid],
+        ["q50", "rgba(139,92,246,0.9)", 1, LineStyle.Dashed],
+        ["q25", "rgba(139,92,246,0.85)", 1, LineStyle.Solid],
+        ["q10", "rgba(139,92,246,0.45)", 1, LineStyle.Solid],
+      ];
+      bandRefs.current = spec.map(([key, color, width, style]) => {
+        const s = chart.addSeries(
+          LineSeries,
+          { color, lineWidth: width as 1, lineStyle: style, priceLineVisible: false, lastValueVisible: key === "q90" || key === "q10", crosshairMarkerVisible: false },
+          0
+        );
+        s.setData(band.map((p) => ({ time: (p.time + gmtoffset) as UTCTimestamp, value: p[key] as number })));
+        return s;
+      });
+      if (!hadBandRef.current) {
+        // 켤 때 미래 구간이 보이도록 오른쪽 끝을 늘림 (지연 적용 — 같은 틱 렌더와 충돌 방지)
+        setTimeout(() => {
+          const r = chart.timeScale().getVisibleLogicalRange();
+          const n = candleSeries.data().length;
+          if (r && r.to < n + 5) chart.timeScale().setVisibleLogicalRange({ from: r.from + (n + 5.5 - r.to), to: n + 5.5 });
+        }, 0);
+      }
+    }
+    hadBandRef.current = !!band && band.length > 1;
+
     if (rsiRef.current && indicators.rsi) {
       rsiRef.current.setData(lineData(candles, indicators.rsi, gmtoffset));
     }
@@ -482,7 +521,7 @@ export default function StockChart({
         chart.timeScale().setVisibleLogicalRange(range);
       }, 0);
     }
-  }, [candles, gmtoffset, currency, interval, maSeries, indicators, signals, selectedSignal, levels, datasetId, rangeMemoryRef, initialBars]);
+  }, [candles, gmtoffset, currency, interval, maSeries, indicators, signals, selectedSignal, levels, datasetId, rangeMemoryRef, initialBars, band]);
 
   const totalHeight =
     candleHeight +

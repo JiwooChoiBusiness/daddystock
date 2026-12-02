@@ -7,6 +7,7 @@ import { MAX_STREAK, MIN_STREAK } from "@/lib/krx/movers";
 import { SUBJECT_LABEL, SUBJECTS, selectFlowStreaks, type FlowSnapshot, type FlowStreakRow, type FlowSubject } from "@/lib/krx/flows";
 import ExportSheet, { scopeLabel } from "./ExportSheet";
 import MoversHeader, { fmtBasDd } from "./MoversHeader";
+import { MlBadge, MlLegend, useMlGrades, type MlGrade } from "@/components/ml/MlBadge";
 
 // 수급: 개인·외국인·기관·외국인+기관(둘 다 같은 방향)의 N일 연속 순매수·순매도 (금액 기준)
 
@@ -28,7 +29,7 @@ export function formatWon(won: number): string {
   return `${sign}${a.toLocaleString("ko-KR")}원`;
 }
 
-function Row({ r, direction }: { r: FlowStreakRow; direction: Direction }) {
+function Row({ r, direction, ml }: { r: FlowStreakRow; direction: Direction; ml?: MlGrade }) {
   const dirCls = direction === "buy" ? "text-up" : "text-down";
   const badgeCls = direction === "buy" ? "bg-up-bg text-up" : "bg-down-bg text-down";
   const pctCls = r.changePct == null ? "" : r.changePct > 0 ? "text-up" : r.changePct < 0 ? "text-down" : "text-tertiary";
@@ -41,6 +42,7 @@ function Row({ r, direction }: { r: FlowStreakRow; direction: Direction }) {
             <span className={`shrink-0 rounded-md px-1.5 py-0.5 text-[11px] font-bold ${badgeCls}`}>
               {r.streakLength}일째 {direction === "buy" ? "순매수" : "순매도"}
             </span>
+            <MlBadge g={ml} />
           </span>
           <span className="tabular mt-0.5 block text-[12px] text-tertiary">
             전일 <span className={`font-semibold ${dirCls}`}>{formatWon(r.lastValue)}</span> · 누적{" "}
@@ -105,6 +107,7 @@ export default function FlowsView({ basDd, initialDays, toggle }: { basDd?: stri
   }, [current, direction, query, sort]);
 
   const dd = days?.[days.length - 1]?.basDd;
+  const ml = useMlGrades(dd);
   const resetPaging = () => setLimit(PAGE);
   const maxAvailable = Math.min(MAX_STREAK, available);
 
@@ -282,6 +285,7 @@ export default function FlowsView({ basDd, initialDays, toggle }: { basDd?: stri
           아직 {streakDays}일치 데이터가 쌓이지 않았어요 (현재 {available}일)
         </p>
       )}
+      <MlLegend show={Object.keys(ml).length > 0} />
       {current && (
         <section className="mt-2 pb-6">
           {list.length === 0 ? (
@@ -290,7 +294,7 @@ export default function FlowsView({ basDd, initialDays, toggle }: { basDd?: stri
             <>
               <ul className="divide-y divide-subtle">
                 {list.slice(0, limit).map((r) => (
-                  <Row key={r.code} r={r} direction={direction} />
+                  <Row key={r.code} r={r} direction={direction} ml={ml[r.code]} />
                 ))}
               </ul>
               {list.length > limit && (

@@ -20,6 +20,8 @@ export interface DashSettings {
   theme: Theme;
   /** 차트를 처음 열 때 보이는 봉 개수 (이후 팬/줌으로 탐색) */
   chartBars: number;
+  /** 종목 차트 [ML] 범위 부채꼴·등급 표시 */
+  mlOverlay: boolean;
 }
 
 export const CHART_BARS_OPTIONS = [20, 40, 60, 120] as const;
@@ -31,6 +33,7 @@ export const DEFAULT_SETTINGS: DashSettings = {
   signal: { confirmBars: 1, minGapPct: 0.1 },
   theme: "dark",
   chartBars: 20,
+  mlOverlay: false,
 };
 
 export const SETTINGS_KEY = "settings";

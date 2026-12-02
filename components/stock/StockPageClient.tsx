@@ -8,6 +8,9 @@ import { useChartData } from "@/lib/hooks/useChartData";
 import { disparity, macd, rsi, sma, ema } from "@/lib/indicators";
 import { formatBarDate, formatChange, formatMarketTime, formatPrice } from "@/lib/format";
 import { getKrxName } from "@/lib/krx/search";
+import { buildBand } from "@/lib/ml/band";
+import { ML_MODEL } from "@/lib/ml/score";
+import MlChartCard, { useMlGrade } from "@/components/ml/MlChartCard";
 import { addRecentSymbol } from "@/lib/storage/recent";
 import { useStorageValue } from "@/lib/hooks/useStorage";
 import {
@@ -84,6 +87,16 @@ function StockPageInner({ symbol }: { symbol: string }) {
 
   // 저장하면 스토어 구독으로 화면에 반영된다
   const updateSettings = saveSettings;
+
+  // [ML] 국내 종목 일봉에서만: 5거래일 범위 부채꼴 + 등급
+  const krxCode = /^([0-9A-Z]{6})\.(KS|KQ)$/.exec(symbol)?.[1] ?? null;
+  const mlAvailable = !!krxCode && interval === "1d";
+  const mlOn = mlAvailable && settings.mlOverlay;
+  const band = useMemo(
+    () => (mlOn && daily.data ? buildBand(daily.data.candles, daily.data.meta.gmtoffset, ML_MODEL.rangeQuantiles) : null),
+    [mlOn, daily.data]
+  );
+  const mlGrade = useMlGrade(mlOn ? krxCode : null);
 
   const watchlist = useStorageValue<WatchlistItem[]>(WATCHLIST_KEY, EMPTY_WATCHLIST);
   const inWatchlist = watchlist.some((w) => w.symbol === symbol);
@@ -377,7 +390,18 @@ function StockPageInner({ symbol }: { symbol: string }) {
             {label}
           </button>
         ))}
+        {mlAvailable && (
+          <button
+            onClick={() => updateSettings({ ...settings, mlOverlay: !settings.mlOverlay })}
+            className={`h-8 shrink-0 rounded-full px-3.5 text-[12px] font-semibold ${
+              settings.mlOverlay ? "bg-[rgba(139,92,246,0.15)] text-[#8B5CF6]" : "bg-surface text-tertiary"
+            }`}
+          >
+            ML
+          </button>
+        )}
       </nav>
+      {mlOn && <MlChartCard band={band} grade={mlGrade} />}
 
       {/* 선택한 신호 안내 배너 (신호 카드 탭 → 차트에서 어떤 신호인지 확실하게) */}
       {activeSelectedSignal && meta && (
@@ -428,6 +452,7 @@ function StockPageInner({ symbol }: { symbol: string }) {
               rangeMemoryRef={rangeMemoryRef}
               candleHeight={300}
               initialBars={settings.chartBars}
+              band={band}
             />
             {chartState.loading && (
               <div className="absolute inset-x-0 top-0 h-0.5 animate-pulse bg-accent" />
