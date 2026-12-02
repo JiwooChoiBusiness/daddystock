@@ -70,7 +70,8 @@ function dayFlow(row: FlowRow | undefined, subject: FlowSubject): { sign: number
 }
 
 /**
- * days: 오래된 날 → 최근 날. 최근 n일 모두 순매수(>0)면 연속 순매수, 모두 순매도(<0)면 연속 순매도.
+ * days: 오래된 날 → 최근 날. 정확히 n일 연속 순매수(>0) 또는 순매도(<0)인 종목 (그 전날은 같은 방향이 아님).
+ * 그 전날 데이터가 없으면(가진 데이터가 딱 n일) 확인할 수 없어 포함.
  * subject가 외국인+기관이면 매일 외국인·기관이 둘 다 순매수(또는 둘 다 순매도)여야 한다.
  * 그날 해당 투자자 거래가 없던 종목(목록에 없음)은 0으로 보고 연속이 끊긴다.
  * prices(마지막 날 KRX 일별 시세)가 있으면 그 목록에 있는 개별주만 남기고 현재가·등락률을 붙인다.
@@ -102,6 +103,7 @@ export function selectFlowStreaks(
 
       let streakLength = 0;
       for (let i = maps.length - 1; i >= 0 && day(maps[i], key).sign === sign; i--) streakLength++;
+      if (streakLength !== n) continue; // 정확히 N일만 (N+1일 이상 이어진 종목은 그 일수 쪽에)
       const flows = stats.map((s) => s.flow);
       const last = flows[flows.length - 1];
       const entry: FlowStreakRow = {

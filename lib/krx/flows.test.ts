@@ -52,12 +52,16 @@ const prices = [
 ];
 
 describe("selectFlowStreaks (연속 순매수·순매도)", () => {
-  it("N일 모두 같은 방향만, 마지막 날 금액 순 정렬", () => {
-    const [kospi, kosdaq] = selectFlowStreaks([d1, d2, d3], "foreign", 2, prices);
+  it("정확히 N일만, 마지막 날 금액 순 정렬", () => {
+    const [kospi, kosdaq] = selectFlowStreaks([d1, d2, d3], "foreign", 3, prices);
     expect(kospi.buy.map((r) => r.name)).toEqual(["현대차", "삼성전자"]); // 마지막 날 9억 > 5억
     expect(kospi.sell.map((r) => r.name)).toEqual(["SK하이닉스"]);
     expect(kosdaq.buy).toEqual([]);
     expect(kosdaq.sell).toEqual([]);
+    // 3일 내내 같은 방향인 종목은 2일 목록에는 나오지 않는다
+    const [k2] = selectFlowStreaks([d1, d2, d3], "foreign", 2, prices);
+    expect(k2.buy).toEqual([]);
+    expect(k2.sell).toEqual([]);
   });
 
   it("스팩·ETF(시세 목록에 없는 종목) 제외", () => {
@@ -68,9 +72,9 @@ describe("selectFlowStreaks (연속 순매수·순매도)", () => {
   });
 
   it("누적 금액·실제 연속 일수·시세 결합", () => {
-    const [kospi] = selectFlowStreaks([d1, d2, d3], "foreign", 2, prices);
+    const [kospi] = selectFlowStreaks([d1, d2, d3], "foreign", 3, prices);
     const s = kospi.buy.find((r) => r.name === "삼성전자")!;
-    expect(s.sumValue).toBe(2.5e9); // 최근 2일
+    expect(s.sumValue).toBe(3.5e9); // 3일 합계
     expect(s.lastValue).toBe(5e8);
     expect(s.streakLength).toBe(3);
     expect(s.changePct).toBe(1.2);

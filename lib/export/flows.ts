@@ -148,7 +148,7 @@ export async function exportFlowsPdf(results: FlowResult[], meta: { basDd: strin
       }
       r.section(
         `${SUBJECT_LABEL[res.investor]} ${res.n}일 연속 ${word}`,
-        `${res.n}거래일 이상 연속 ${word} · 전일 ${word} 금액 순`
+        `정확히 ${res.n}거래일 연속 ${word} · 전일 ${word} 금액 순`
       );
       r.table({
         head: ["종목명", "종목코드", "현재가", "등락률", "연속", `전일 ${word}(억)`, `누적 ${word}(억)`, "누적 수량(주)"],
