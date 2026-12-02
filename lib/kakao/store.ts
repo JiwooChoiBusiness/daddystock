@@ -21,6 +21,8 @@ export interface KakaoUser {
   alerts?: { movers?: MoversPrefs };
   /** 급등락 알림을 마지막으로 보낸 기준일 — 재시도 시 중복 발송 방지 */
   lastMoversDd?: string;
+  /** 관리자: 알림이 못 나간 날 '안 나갔다'는 안내를 이 사람에게만 보냄 (/api/kakao/admin 으로 지정) */
+  admin?: boolean;
 }
 
 const PREFIX = "kakao-users/";

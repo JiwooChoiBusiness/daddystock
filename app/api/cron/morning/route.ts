@@ -1,24 +1,17 @@
 import { NextRequest, NextResponse } from "next/server";
 import { krxTradingDay } from "@/lib/market/krxCalendar";
-import { kakaoConfigured, sendToMe } from "@/lib/kakao/api";
-import { listKakaoUsers, saveKakaoUser } from "@/lib/kakao/store";
+import { kakaoConfigured } from "@/lib/kakao/api";
+import { sendMoversAlerts } from "@/lib/alerts/movers";
 import { krxConfigured, KrxApiError } from "@/lib/krx/openapi";
 import type { KrxSnapshot } from "@/lib/krx/snapshot";
 import { collectDays, NotReady } from "@/lib/krx/collectPrices";
 import { collectFlows } from "@/lib/krx/collectFlows";
 import { portalConfigured } from "@/lib/krx/dataPortal";
-import {
-  buildMoversMessage,
-  DEFAULT_MOVERS_PREFS,
-  MAX_STREAK,
-  selectMovers,
-  type MoversPrefs,
-} from "@/lib/krx/movers";
+import { MAX_STREAK } from "@/lib/krx/movers";
 
-// 국장 개장일 오전 8시대 카카오톡 알림 (Vercel Cron이 GET으로 호출 — vercel.json. GitHub Actions는 수동 실행용).
-// 전날 저녁 장 마감 수집(/api/cron/evening)이 받아둔 데이터로 보내므로 KRX 공식 API 공개(08:00)를 기다리지 않는다.
-// 내용: 전 영업일 기준 N일 연속 상승·하락한 개별주 (사용자별 N·시장 설정).
-// KRX OPEN API는 전 영업일 시세를 당일 08:00에 공개 → 응답 notReady=true면 워크플로가 재시도.
+// 수동 실행 전용 (정기 알림은 장 마감 후 /api/cron/evening 이 보낸다). KRX 공식 API로 최근 시세를 다시 받아
+// 저장(저녁 정보데이터시스템 데이터를 공식 데이터로 교체)하고, 아직 못 받은 사람에게 알림을 보낸다.
+// 내용: 최근 거래일 기준 N일 연속 상승·하락한 개별주 (사용자별 N·시장 설정).
 // ?dry=1  : 발송 없이 판정·메시지 미리보기만
 // ?force=1: 휴장일이어도 / 이미 보낸 기준일이어도 발송 (테스트용)
 // 발송 후 같은 날짜들의 투자자별 순매수(개인·외국인·기관)도 수집한다 (수급 대시보드).
@@ -48,50 +41,17 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ ok: true, skipped: "outside-morning-window", kstHour });
   }
 
-  const users = await listKakaoUsers();
-  const prefsOf = (u: (typeof users)[number]): MoversPrefs => ({ ...DEFAULT_MOVERS_PREFS, ...u.alerts?.movers });
-  // 대시보드가 2~5일을 자유롭게 볼 수 있도록 항상 최대 일수만큼 확보 (저장된 날은 재사용 — 매일 새로 받는 건 하루치)
-  const need = MAX_STREAK;
-
+  // 대시보드가 2~5일을 자유롭게 볼 수 있도록 항상 최대 일수만큼 확보 (저장된 날은 재사용)
   let days: KrxSnapshot[];
   try {
-    days = await collectDays(need, !dry);
+    days = await collectDays(MAX_STREAK, !dry);
   } catch (e) {
     if (e instanceof NotReady) return NextResponse.json({ ok: false, notReady: true }, { status: 202 });
     const status = e instanceof KrxApiError ? e.status : 502;
     return NextResponse.json({ error: { code: "KRX_ERROR", status, message: (e as Error).message } }, { status: 502 });
   }
   const basDd = days[days.length - 1].basDd;
-  const dayRows = days.map((d) => d.rows);
-
-  const origin = req.nextUrl.origin;
-  const results: { nickname: string; status: "sent" | "skipped" | "off" | "failed" | "preview"; preview?: string }[] = [];
-
-  for (const user of users) {
-    const prefs = prefsOf(user);
-    if (!prefs.enabled) {
-      results.push({ nickname: user.nickname, status: "off" });
-      continue;
-    }
-    if (user.lastMoversDd === basDd && !force) {
-      results.push({ nickname: user.nickname, status: "skipped" });
-      continue;
-    }
-    const text = buildMoversMessage(basDd, selectMovers(dayRows, prefs), prefs.streakDays);
-    const markets = (["KOSPI", "KOSDAQ"] as const).filter((m) => prefs.markets[m]).join(",");
-    const url = `${origin}/movers?d=${basDd}&n=${prefs.streakDays}&m=${markets}`;
-    if (dry) {
-      results.push({ nickname: user.nickname, status: "preview", preview: text });
-      continue;
-    }
-    try {
-      const fresh = await sendToMe(user, { text, url, buttonTitle: "전체 보기" });
-      await saveKakaoUser({ ...fresh, lastSentAt: Date.now(), ...(test ? {} : { lastMoversDd: basDd }) });
-      results.push({ nickname: user.nickname, status: "sent" });
-    } catch {
-      results.push({ nickname: user.nickname, status: "failed" }); // 토큰 만료 등 — 재연결 필요
-    }
-  }
+  const results = await sendMoversAlerts(days, req.nextUrl.origin, { dry, force, test });
 
   // 투자자별 순매수(수급 대시보드) — 알림 발송 뒤에 수집하고, 실패해도 알림 결과에는 영향 없음
   let flows: Record<string, unknown> = { skipped: "NOT_CONFIGURED" };

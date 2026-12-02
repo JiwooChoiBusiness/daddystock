@@ -1,13 +1,16 @@
 import { NextRequest, NextResponse } from "next/server";
 import { krxTradingDay } from "@/lib/market/krxCalendar";
+import { kakaoConfigured } from "@/lib/kakao/api";
 import { KrxPortalSession, portalConfigured } from "@/lib/krx/dataPortal";
-import { saveFlowSnapshot, saveSnapshot } from "@/lib/krx/snapshot";
+import { MAX_STREAK } from "@/lib/krx/movers";
+import { loadRecentSnapshots, loadSnapshot, saveFlowSnapshot, saveSnapshot } from "@/lib/krx/snapshot";
+import { notifyAdmins, sendMoversAlerts } from "@/lib/alerts/movers";
 
-// 장 마감 후 당일 데이터 수집 — Vercel Cron이 16시대·18시대 두 번 GET 호출 (vercel.json, 오후 7시 전 집계 보장).
-// GitHub Actions(evening.yml)는 예비. 몇 번 돌아도 결과는 같다 (같은 날짜 덮어쓰기). Bearer CRON_SECRET.
-// 공식 API는 당일 데이터를 다음 날 08:00에야 주므로, 정보데이터시스템에서 당일 시세·수급을 먼저 받아 둔다
-// → 저녁부터 연속·수급·반등 패턴 화면이 오늘 마감 기준. 다음 날 아침 배치가 공식 데이터로 교체한다.
-// ?force=1: 휴장일·마감 전 시각이어도 실행 (테스트용), ?d=YYYYMMDD: 날짜 지정
+// 장 마감 후 당일 데이터 수집 + 카카오톡 알림 — Vercel Cron이 16시대·18시대(?retry=1) GET 호출 (vercel.json).
+// 1) 정보데이터시스템에서 당일 시세·수급 저장 (공식 API는 다음 날 08:00에야 줌)  2) 사용자별 연속 상승·하락 알림 발송
+// 같은 날짜는 한 번만 보낸다(lastMoversDd). 18시대(retry=1)에도 수집·발송을 못 하면 관리자에게만 '오늘 알림 안 나감' 안내.
+// GitHub Actions(evening.yml)는 예비. Bearer CRON_SECRET.
+// ?force=1: 휴장일·마감 전 시각이어도 실행 (테스트용, 이미 보낸 날도 다시 보내지는 않음), ?d=YYYYMMDD: 날짜 지정, ?nosend=1: 수집만
 export const maxDuration = 60;
 
 /** 정규장 마감(15:30) 뒤 동시호가·지연 반영 여유를 두고 16:00 이후만 */
@@ -28,17 +31,46 @@ export async function POST(req: NextRequest) {
   const d = req.nextUrl.searchParams.get("d");
   const basDd = d && /^\d{8}$/.test(d) ? d : today.date.replace(/-/g, "");
 
-  try {
-    const session = await KrxPortalSession.login();
-    const rows = await session.dailyPrices(basDd);
-    if (rows.length === 0) return NextResponse.json({ ok: false, notReady: true, basDd }, { status: 202 });
-    await saveSnapshot({ basDd, rows, savedAt: Date.now(), source: "portal" });
-    const flows = await session.dailyFlows(basDd);
-    if (flows.length > 0) await saveFlowSnapshot({ basDd, rows: flows, savedAt: Date.now() });
-    return NextResponse.json({ ok: true, basDd, prices: rows.length, flows: flows.length });
-  } catch (e) {
-    return NextResponse.json({ error: { code: "KRX_PORTAL_ERROR", message: (e as Error).message } }, { status: 502 });
+  const retry = req.nextUrl.searchParams.get("retry") === "1";
+  const nosend = req.nextUrl.searchParams.get("nosend") === "1";
+  const origin = req.nextUrl.origin;
+  const md = `${Number(basDd.slice(4, 6))}/${Number(basDd.slice(6, 8))}`;
+  const fail = async (reason: string, status: number, body: Record<string, unknown>) => {
+    // 마지막 시도(18시대)에서도 실패하면 관리자에게만 안내
+    const notified = retry && !nosend ? await notifyAdmins(`[daddystock] ${md} 장 마감 알림이 나가지 않았어요.
+원인: ${reason}
+대시보드나 서버 상태를 확인해 주세요.`, origin) : [];
+    return NextResponse.json({ ...body, basDd, notified }, { status });
+  };
+
+  // 1) 수집 (이미 오늘 저장돼 있으면 재사용 — 재시도 때 로그인 반복 방지)
+  let prices = 0;
+  let flows = 0;
+  const existing = await loadSnapshot(basDd);
+  if (!existing || force) {
+    try {
+      const session = await KrxPortalSession.login();
+      const rows = await session.dailyPrices(basDd);
+      if (rows.length === 0) return fail("KRX 당일 데이터가 아직 공개되지 않음", 202, { ok: false, notReady: true });
+      await saveSnapshot({ basDd, rows, savedAt: Date.now(), source: "portal" });
+      prices = rows.length;
+      const f = await session.dailyFlows(basDd);
+      if (f.length > 0) await saveFlowSnapshot({ basDd, rows: f, savedAt: Date.now() });
+      flows = f.length;
+    } catch (e) {
+      return fail(`KRX 데이터 수집 실패 (${(e as Error).message})`, 502, { error: { code: "KRX_PORTAL_ERROR", message: (e as Error).message } });
+    }
+  } else {
+    prices = existing.rows.length;
   }
+  if (nosend || !kakaoConfigured()) return NextResponse.json({ ok: true, basDd, prices, flows, sent: "skipped" });
+
+  // 2) 알림 발송 (사람별로 같은 날짜는 한 번만)
+  const days = await loadRecentSnapshots(MAX_STREAK, basDd);
+  const results = await sendMoversAlerts(days, origin);
+  const failed = results.filter((r) => r.status === "failed").map((r) => r.nickname);
+  if (failed.length > 0) return fail(`카카오톡 발송 실패 — ${failed.join(", ")} (카카오 연결이 끊겼을 수 있음)`, 200, { ok: false, prices, flows, results });
+  return NextResponse.json({ ok: true, basDd, prices, flows, results });
 }
 
 // Vercel Cron은 GET으로 호출한다 (Authorization: Bearer CRON_SECRET 자동 첨부)
