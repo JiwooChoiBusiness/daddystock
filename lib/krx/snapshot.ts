@@ -1,7 +1,6 @@
 // KRX 일별 스냅샷 저장 (서버 전용) — 연속 상승·하락 / 연속 순매수·순매도 화면이 읽는다.
-// 공개 시장 데이터라 암호화 불필요. 프로덕션: Vercel Blob / 로컬: 파일.
-import { list } from "@vercel/blob";
-import { blobEnabled, getPrivateText, putPrivateText } from "@/lib/server/blobText";
+// 공개 시장 데이터라 암호화 불필요. 프로덕션: Upstash Redis (lib/server/objectStore) / 로컬: 파일.
+import { deleteKeys, getMany, getText, listKeys, putText, storeEnabled } from "@/lib/server/objectStore";
 import type { KrxDailyRow } from "./openapi";
 import type { FlowSnapshot } from "./flows";
 
@@ -13,41 +12,52 @@ export interface KrxSnapshot {
   source?: "openapi" | "portal";
 }
 
-/** 날짜별 JSON 저장소 (prefix/YYYYMMDD.json) */
-function dailyStore<T extends { basDd: string }>(prefix: string, devDir: string) {
+/** 날짜별 JSON 저장소 (prefix/YYYYMMDD.json). keep: 최근 몇 개만 남기고 오래된 날은 지움 (저장소 용량) */
+function dailyStore<T extends { basDd: string }>(prefix: string, devDir: string, keep: number) {
   async function devFs() {
     const fs = await import("node:fs/promises");
     await fs.mkdir(devDir, { recursive: true });
     return fs;
   }
+  const keyOf = (basDd: string) => `${prefix}${basDd}.json`;
+  const dateOf = (key: string) => key.slice(prefix.length, prefix.length + 8);
 
   async function save(snapshot: T): Promise<void> {
     const body = JSON.stringify(snapshot);
-    if (blobEnabled()) {
-      await putPrivateText(`${prefix}${snapshot.basDd}.json`, body);
+    if (storeEnabled()) {
+      await putText(keyOf(snapshot.basDd), body);
+      const keys = (await listKeys(prefix)).sort();
+      if (keys.length > keep) await deleteKeys(keys.slice(0, keys.length - keep));
     } else {
       const fs = await devFs();
       await fs.writeFile(`${devDir}/${snapshot.basDd}.json`, body, "utf8");
     }
   }
 
+  async function dates(): Promise<string[]> {
+    if (storeEnabled()) return (await listKeys(prefix)).map(dateOf).filter((d) => /^\d{8}$/.test(d)).sort();
+    const fs = await devFs();
+    return (await fs.readdir(devDir)).map((f) => f.slice(0, 8)).filter((d) => /^\d{8}$/.test(d)).sort();
+  }
+
+  async function read(basDd: string): Promise<T | null> {
+    if (storeEnabled()) {
+      const text = await getText(keyOf(basDd));
+      return text ? (JSON.parse(text) as T) : null;
+    }
+    const fs = await devFs();
+    const text = await fs.readFile(`${devDir}/${basDd}.json`, "utf8").catch(() => null);
+    return text ? (JSON.parse(text) as T) : null;
+  }
+
   /** basDd 없으면 가장 최근 스냅샷 */
   async function load(basDd?: string): Promise<T | null> {
     if (basDd && !/^\d{8}$/.test(basDd)) return null;
     try {
-      if (blobEnabled()) {
-        const { blobs } = await list({ prefix: basDd ? `${prefix}${basDd}.json` : prefix });
-        const target = blobs.sort((a, b) => b.pathname.localeCompare(a.pathname))[0];
-        if (!target) return null;
-        const text = await getPrivateText(target.pathname);
-        return text ? (JSON.parse(text) as T) : null;
-      }
-      const fs = await devFs();
-      const files = (await fs.readdir(devDir)).filter((f) => /^\d{8}\.json$/.test(f)).sort().reverse();
-      const file = basDd ? `${basDd}.json` : files[0];
-      if (!file || !files.includes(file)) return null;
-      return JSON.parse(await fs.readFile(`${devDir}/${file}`, "utf8")) as T;
-    } catch {
+      const d = basDd ?? (await dates()).at(-1);
+      return d ? await read(d) : null;
+    } catch (e) {
+      console.error(`[store] load ${prefix}${basDd ?? "latest"}`, e);
       return null;
     }
   }
@@ -56,21 +66,15 @@ function dailyStore<T extends { basDd: string }>(prefix: string, devDir: string)
   async function loadRecent(n: number, endDd?: string): Promise<T[]> {
     if (endDd && !/^\d{8}$/.test(endDd)) return [];
     try {
-      let dates: string[];
-      if (blobEnabled()) {
-        const { blobs } = await list({ prefix });
-        dates = blobs.map((b) => b.pathname.slice(prefix.length, prefix.length + 8));
-      } else {
-        const fs = await devFs();
-        dates = (await fs.readdir(devDir)).map((f) => f.slice(0, 8));
+      const picked = (await dates()).filter((d) => !endDd || d <= endDd).slice(-n);
+      if (storeEnabled()) {
+        const texts = await getMany(picked.map(keyOf));
+        return texts.filter((t): t is string => !!t).map((t) => JSON.parse(t) as T);
       }
-      const picked = dates
-        .filter((d) => /^\d{8}$/.test(d) && (!endDd || d <= endDd))
-        .sort()
-        .slice(-n);
-      const snaps = await Promise.all(picked.map((d) => load(d)));
+      const snaps = await Promise.all(picked.map((d) => read(d)));
       return snaps.filter((s): s is Awaited<T> => !!s) as T[];
-    } catch {
+    } catch (e) {
+      console.error(`[store] loadRecent ${prefix}`, e);
       return [];
     }
   }
@@ -78,12 +82,12 @@ function dailyStore<T extends { basDd: string }>(prefix: string, devDir: string)
   return { save, load, loadRecent };
 }
 
-const priceStore = dailyStore<KrxSnapshot>("krx-daily/", ".krx-store");
+const priceStore = dailyStore<KrxSnapshot>("krx-daily/", ".krx-store", 160);
 export const saveSnapshot = priceStore.save;
 export const loadSnapshot = priceStore.load;
 export const loadRecentSnapshots = priceStore.loadRecent;
 
-const flowStore = dailyStore<FlowSnapshot>("krx-flows/", ".krx-flows-store");
+const flowStore = dailyStore<FlowSnapshot>("krx-flows/", ".krx-flows-store", 60);
 export const saveFlowSnapshot = flowStore.save;
 export const loadFlowSnapshot = flowStore.load;
 export const loadRecentFlowSnapshots = flowStore.loadRecent;
@@ -96,6 +100,6 @@ export interface MlScoreSnapshot {
   /** 거래대금 10억+ 종목만. p = 원확률(화면 미노출, 보정 검증용), g = 1 상위10% / -1 하위10%(주의) / 0 */
   rows: { code: string; market: "KOSPI" | "KOSDAQ"; p: number; g: 1 | -1 | 0 }[];
 }
-const mlStore = dailyStore<MlScoreSnapshot>("ml-scores/", ".ml-store");
+const mlStore = dailyStore<MlScoreSnapshot>("ml-scores/", ".ml-store", 400);
 export const saveMlScores = mlStore.save;
 export const loadMlScores = mlStore.load;

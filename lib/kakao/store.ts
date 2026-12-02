@@ -1,10 +1,9 @@
 // 카카오 연결 사용자 저장소 (서버 전용).
 // 토큰은 AES-256-GCM으로 암호화해 저장 — Blob 스토어 공개/비공개 설정과 무관하게 안전.
 // 레코드 키는 랜덤 connectId (카카오 회원번호는 추측 가능하므로 키로 쓰지 않음).
-// 프로덕션: Vercel Blob / 로컬 개발: .kakao-store/ 파일 폴백.
+// 프로덕션: Upstash Redis (lib/server/objectStore) / 로컬 개발: .kakao-store/ 파일 폴백.
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
-import { del, list } from "@vercel/blob";
-import { blobEnabled, getPrivateText, putPrivateText } from "@/lib/server/blobText";
+import { deleteKeys, getMany, listKeys, putText, storeEnabled } from "@/lib/server/objectStore";
 import type { MoversPrefs } from "@/lib/krx/movers";
 
 export interface KakaoUser {
@@ -70,8 +69,8 @@ export function newConnectId(): string {
 
 export async function saveKakaoUser(user: KakaoUser): Promise<void> {
   const body = encrypt(user);
-  if (blobEnabled()) {
-    await putPrivateText(`${PREFIX}${user.connectId}.json`, body);
+  if (storeEnabled()) {
+    await putText(`${PREFIX}${user.connectId}.json`, body);
   } else {
     const fs = await devFs();
     await fs.writeFile(`${DEV_DIR}/${user.connectId}.json`, body, "utf8");
@@ -79,9 +78,8 @@ export async function saveKakaoUser(user: KakaoUser): Promise<void> {
 }
 
 export async function deleteKakaoUser(connectId: string): Promise<void> {
-  if (blobEnabled()) {
-    const { blobs } = await list({ prefix: `${PREFIX}${connectId}.json` });
-    await Promise.all(blobs.map((b) => del(b.url)));
+  if (storeEnabled()) {
+    await deleteKeys([`${PREFIX}${connectId}.json`]);
   } else {
     const fs = await devFs();
     await fs.unlink(`${DEV_DIR}/${connectId}.json`).catch(() => {});
@@ -90,18 +88,9 @@ export async function deleteKakaoUser(connectId: string): Promise<void> {
 
 export async function listKakaoUsers(): Promise<KakaoUser[]> {
   const raws: string[] = [];
-  if (blobEnabled()) {
-    const { blobs } = await list({ prefix: PREFIX });
-    await Promise.all(
-      blobs.map(async (b) => {
-        try {
-          const text = await getPrivateText(b.pathname);
-          if (text) raws.push(text);
-        } catch {
-          // 개별 실패 무시
-        }
-      })
-    );
+  if (storeEnabled()) {
+    const texts = await getMany(await listKeys(PREFIX));
+    for (const t of texts) if (t) raws.push(t);
   } else {
     const fs = await devFs();
     const files = await fs.readdir(DEV_DIR).catch(() => [] as string[]);

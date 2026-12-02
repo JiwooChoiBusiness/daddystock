@@ -1,0 +1,71 @@
+// 서버 저장소 (Upstash Redis REST) — 키 = 기존 경로 형식("krx-daily/20261202.json"), 값 = gzip+base64 텍스트.
+// 목록은 폴더별 인덱스 집합(idx:<폴더>/)으로 관리해 '전체 목록 조회' 같은 비싼 작업을 하지 않는다.
+// (이전 Vercel Blob은 목록 조회가 월 2,000회 한도를 넘겨 2026-12-03에 막혔다 → 이 모듈로 교체)
+// 환경변수: Vercel Upstash 연동이 넣어주는 KV_REST_API_URL/KV_REST_API_TOKEN (또는 UPSTASH_REDIS_REST_URL/TOKEN)
+import { gunzipSync, gzipSync } from "node:zlib";
+
+const url = () => process.env.KV_REST_API_URL ?? process.env.UPSTASH_REDIS_REST_URL;
+const token = () => process.env.KV_REST_API_TOKEN ?? process.env.UPSTASH_REDIS_REST_TOKEN;
+
+export const storeEnabled = () => !!url() && !!token();
+
+type Cmd = (string | number)[];
+
+async function pipeline(cmds: Cmd[]): Promise<unknown[]> {
+  if (cmds.length === 0) return [];
+  const res = await fetch(`${url()}/pipeline`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token()}`, "Content-Type": "application/json" },
+    body: JSON.stringify(cmds),
+    cache: "no-store",
+    signal: AbortSignal.timeout(20_000),
+  });
+  if (!res.ok) throw new Error(`store ${res.status}: ${(await res.text()).slice(0, 120)}`);
+  const out = (await res.json()) as { result?: unknown; error?: string }[];
+  const err = out.find((r) => r.error);
+  if (err) throw new Error(`store error: ${err.error}`);
+  return out.map((r) => r.result);
+}
+
+/** "krx-daily/20261202.json" → "idx:krx-daily/" */
+const indexKey = (key: string) => `idx:${key.slice(0, key.indexOf("/") + 1)}`;
+
+const encode = (text: string) => `gz:${gzipSync(Buffer.from(text, "utf8")).toString("base64")}`;
+const decode = (v: unknown): string | null => {
+  if (typeof v !== "string") return null;
+  return v.startsWith("gz:") ? gunzipSync(Buffer.from(v.slice(3), "base64")).toString("utf8") : v;
+};
+
+export async function putText(key: string, text: string): Promise<void> {
+  await pipeline([
+    ["SET", key, encode(text)],
+    ["SADD", indexKey(key), key],
+  ]);
+}
+
+/** 없으면 null */
+export async function getText(key: string): Promise<string | null> {
+  const [v] = await pipeline([["GET", key]]);
+  return decode(v);
+}
+
+/** 여러 키를 나눠서 한꺼번에 (요청 크기 제한 고려) */
+export async function getMany(keys: string[], chunk = 20): Promise<(string | null)[]> {
+  const out: (string | null)[] = [];
+  for (let i = 0; i < keys.length; i += chunk) {
+    const part = await pipeline(keys.slice(i, i + chunk).map((k) => ["GET", k]));
+    out.push(...part.map(decode));
+  }
+  return out;
+}
+
+/** prefix로 시작하는 키 (폴더 인덱스에서) */
+export async function listKeys(prefix: string): Promise<string[]> {
+  const [members] = await pipeline([["SMEMBERS", indexKey(prefix)]]);
+  return ((members as string[]) ?? []).filter((k) => k.startsWith(prefix));
+}
+
+export async function deleteKeys(keys: string[]): Promise<void> {
+  if (keys.length === 0) return;
+  await pipeline([["DEL", ...keys], ...keys.map((k) => ["SREM", indexKey(k), k] as Cmd)]);
+}

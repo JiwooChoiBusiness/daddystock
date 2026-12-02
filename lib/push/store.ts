@@ -1,8 +1,7 @@
 // 푸시 기기 레코드 저장소 (서버 전용).
-// 프로덕션: Vercel Blob (BLOB_READ_WRITE_TOKEN 존재 시).
+// 프로덕션: Upstash Redis (lib/server/objectStore).
 // 로컬 개발: .push-store/ 파일 폴백 — 파이프라인 전체를 로컬에서 테스트 가능.
-import { del, list } from "@vercel/blob";
-import { blobEnabled, getPrivateText, putPrivateText } from "@/lib/server/blobText";
+import { deleteKeys, getMany, listKeys, putText, storeEnabled } from "@/lib/server/objectStore";
 import type { PushDeviceRecord } from "./types";
 
 const PREFIX = "push-devices/";
@@ -18,8 +17,8 @@ async function devFs() {
 
 export async function saveDevice(record: PushDeviceRecord): Promise<void> {
   const body = JSON.stringify(record);
-  if (blobEnabled()) {
-    await putPrivateText(`${PREFIX}${record.id}.json`, body);
+  if (storeEnabled()) {
+    await putText(`${PREFIX}${record.id}.json`, body);
   } else {
     const fs = await devFs();
     await fs.writeFile(`${DEV_DIR}/${record.id}.json`, body, "utf8");
@@ -27,9 +26,8 @@ export async function saveDevice(record: PushDeviceRecord): Promise<void> {
 }
 
 export async function deleteDevice(id: string): Promise<void> {
-  if (blobEnabled()) {
-    const { blobs } = await list({ prefix: `${PREFIX}${id}.json` });
-    await Promise.all(blobs.map((b) => del(b.url)));
+  if (storeEnabled()) {
+    await deleteKeys([`${PREFIX}${id}.json`]);
   } else {
     const fs = await devFs();
     await fs.unlink(`${DEV_DIR}/${id}.json`).catch(() => {});
@@ -37,18 +35,15 @@ export async function deleteDevice(id: string): Promise<void> {
 }
 
 export async function getAllDevices(): Promise<PushDeviceRecord[]> {
-  if (blobEnabled()) {
-    const { blobs } = await list({ prefix: PREFIX });
-    const records = await Promise.all(
-      blobs.map(async (b) => {
-        try {
-          const text = await getPrivateText(b.pathname);
-          return text ? (JSON.parse(text) as PushDeviceRecord) : null;
-        } catch {
-          return null;
-        }
-      })
-    );
+  if (storeEnabled()) {
+    const texts = await getMany(await listKeys(PREFIX));
+    const records = texts.map((text) => {
+      try {
+        return text ? (JSON.parse(text) as PushDeviceRecord) : null;
+      } catch {
+        return null;
+      }
+    });
     return records.filter((r): r is PushDeviceRecord => !!r?.id && !!r.subscription?.endpoint);
   }
   const fs = await devFs();
