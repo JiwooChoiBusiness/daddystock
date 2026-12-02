@@ -7,7 +7,7 @@ import type { KrxSnapshot } from "@/lib/krx/snapshot";
 import { collectDays, NotReady } from "@/lib/krx/collectPrices";
 import { collectFlows } from "@/lib/krx/collectFlows";
 import { portalConfigured } from "@/lib/krx/dataPortal";
-import { MAX_STREAK } from "@/lib/krx/movers";
+import { HISTORY_DAYS } from "@/lib/krx/movers";
 
 // 수동 실행 전용 (정기 알림은 장 마감 후 /api/cron/evening 이 보낸다). KRX 공식 API로 최근 시세를 다시 받아
 // 저장(저녁 정보데이터시스템 데이터를 공식 데이터로 교체)하고, 아직 못 받은 사람에게 알림을 보낸다.
@@ -44,7 +44,7 @@ export async function POST(req: NextRequest) {
   // 대시보드가 2~5일을 자유롭게 볼 수 있도록 항상 최대 일수만큼 확보 (저장된 날은 재사용)
   let days: KrxSnapshot[];
   try {
-    days = await collectDays(MAX_STREAK, !dry);
+    days = await collectDays(HISTORY_DAYS, !dry);
   } catch (e) {
     if (e instanceof NotReady) return NextResponse.json({ ok: false, notReady: true }, { status: 202 });
     const status = e instanceof KrxApiError ? e.status : 502;

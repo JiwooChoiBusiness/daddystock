@@ -48,11 +48,13 @@ describe("selectMovers (연속 상승·하락)", () => {
     expect(kospi.up[0].streakPct).toBeCloseTo((1.01 * 1.0213 - 1) * 100, 6);
   });
 
-  it("가진 데이터 범위에서 실제 연속 일수를 센다", () => {
+  it("정확히 N일만: 2일 조건에서 3일째 상승은 빠지고, 그 전날이 반대면 포함", () => {
     const day0 = [row("KOSPI", "005930", "삼성전자", 69700, 200, 0.29), row("KOSPI", "000660", "SK하이닉스", 190000, 1000, 0.53)];
     const [kospi] = selectMovers([day0, day1, day2], DEFAULT_MOVERS_PREFS); // 2일 조건, 3일치 데이터
-    expect(kospi.up.find((r) => r.name === "삼성전자")?.streakLength).toBe(3);
-    expect(kospi.down.find((r) => r.name === "SK하이닉스")?.streakLength).toBe(2);
+    expect(kospi.up.find((r) => r.name === "삼성전자")).toBeUndefined(); // 3일째 상승 → 3일 쪽
+    expect(kospi.down.find((r) => r.name === "SK하이닉스")?.streakLength).toBe(2); // 그 전날 상승 → 딱 2일
+    const [k3] = selectMovers([day0, day1, day2], { ...DEFAULT_MOVERS_PREFS, streakDays: 3 });
+    expect(k3.up.map((r) => r.name)).toEqual(["삼성전자"]);
   });
 
   it("데이터 일수가 연속 일수보다 적으면 빈 결과", () => {

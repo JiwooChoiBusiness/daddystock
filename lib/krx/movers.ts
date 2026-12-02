@@ -11,6 +11,8 @@ export interface MoversPrefs {
 
 export const MIN_STREAK = 2;
 export const MAX_STREAK = 5;
+/** '정확히 N일'을 가리려면 N일 앞의 하루가 더 필요 → 화면·알림은 최근 MAX_STREAK+1 거래일을 불러온다 */
+export const HISTORY_DAYS = MAX_STREAK + 1;
 
 export const DEFAULT_MOVERS_PREFS: MoversPrefs = {
   enabled: true,
@@ -48,8 +50,9 @@ export interface MarketMovers {
 }
 
 /**
- * days: 거래일별 시세, 오래된 날 → 최근 날 순서. 마지막 streakDays개 날을 본다.
- * 그 모든 날에 등락률이 +면 연속 상승, 모두 -면 연속 하락 (보합 0%는 연속이 끊긴 것으로 봄).
+ * days: 거래일별 시세, 오래된 날 → 최근 날 순서. 정확히 streakDays일 연속 상승(또는 하락)한 종목만.
+ * 예: 2일 → 오늘·어제 상승이고 그 전날은 상승이 아님 (3일 이상 이어진 종목은 3일·4일… 쪽에 나옴).
+ * 보합 0%는 연속이 끊긴 것으로 봄. 그 전날 데이터가 없으면(가진 데이터가 딱 N일) 확인할 수 없어 포함.
  * 중간에 데이터가 없는 종목(신규상장·거래정지)은 제외.
  */
 export function selectMovers(days: KrxDailyRow[][], prefs: MoversPrefs): MarketMovers[] {
@@ -73,8 +76,13 @@ export function selectMovers(days: KrxDailyRow[][], prefs: MoversPrefs): MarketM
       const pcts = series.map((s) => s!.changePct);
       const streakPct = (pcts.reduce((acc, p) => acc * (1 + p / 100), 1) - 1) * 100;
       const history = allMaps.map((m) => m.get(`${market}:${r.code}`)?.changePct);
-      if (pcts.every((p) => p > 0)) up.push({ ...r, streakPct, streakLength: countStreak(history, 1) });
-      else if (pcts.every((p) => p < 0)) down.push({ ...r, streakPct, streakLength: countStreak(history, -1) });
+      if (pcts.every((p) => p > 0)) {
+        const streakLength = countStreak(history, 1);
+        if (streakLength === n) up.push({ ...r, streakPct, streakLength });
+      } else if (pcts.every((p) => p < 0)) {
+        const streakLength = countStreak(history, -1);
+        if (streakLength === n) down.push({ ...r, streakPct, streakLength });
+      }
     }
     // 기본 정렬: 전일(마지막 거래일) 등락률 순 — 같으면 누적 등락률 순
     up.sort((a, b) => b.changePct - a.changePct || b.streakPct - a.streakPct);

@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { krxTradingDay } from "@/lib/market/krxCalendar";
 import { kakaoConfigured } from "@/lib/kakao/api";
 import { KrxPortalSession, portalConfigured } from "@/lib/krx/dataPortal";
-import { MAX_STREAK } from "@/lib/krx/movers";
+import { HISTORY_DAYS } from "@/lib/krx/movers";
 import { loadRecentSnapshots, loadSnapshot, saveFlowSnapshot, saveSnapshot } from "@/lib/krx/snapshot";
 import { notifyAdmins, sendMoversAlerts } from "@/lib/alerts/movers";
 
@@ -66,7 +66,7 @@ export async function POST(req: NextRequest) {
   if (nosend || !kakaoConfigured()) return NextResponse.json({ ok: true, basDd, prices, flows, sent: "skipped" });
 
   // 2) 알림 발송 (사람별로 같은 날짜는 한 번만)
-  const days = await loadRecentSnapshots(MAX_STREAK, basDd);
+  const days = await loadRecentSnapshots(HISTORY_DAYS, basDd);
   const results = await sendMoversAlerts(days, origin);
   const failed = results.filter((r) => r.status === "failed").map((r) => r.nickname);
   if (failed.length > 0) return fail(`카카오톡 발송 실패 — ${failed.join(", ")} (카카오 연결이 끊겼을 수 있음)`, 200, { ok: false, prices, flows, results });

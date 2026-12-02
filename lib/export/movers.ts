@@ -156,7 +156,7 @@ export async function exportPdf(results: StreakResult[], meta: { basDd: string }
           ]);
         }
       }
-      r.section(`${n}일 연속 ${word} 종목`, `${n}거래일 이상 연속 ${word} · 전일 등락률 순`);
+      r.section(`${n}일 연속 ${word} 종목`, `정확히 ${n}거래일 연속 ${word} · 전일 등락률 순`);
       r.table({
         head: ["종목명", "종목코드", "현재가", "등락", "등락률", "연속", "누적등락률", "거래대금(억)"],
         aligns: "llrrrcrr",
