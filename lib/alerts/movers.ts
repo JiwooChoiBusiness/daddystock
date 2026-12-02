@@ -17,12 +17,13 @@ const prefsOf = (u: KakaoUser): MoversPrefs => ({ ...DEFAULT_MOVERS_PREFS, ...u.
 export async function sendMoversAlerts(
   days: KrxSnapshot[],
   origin: string,
-  opts: { dry?: boolean; force?: boolean; test?: boolean } = {}
+  opts: { dry?: boolean; force?: boolean; test?: boolean; only?: string } = {}
 ): Promise<SendResult[]> {
   const basDd = days[days.length - 1].basDd;
   const dayRows = days.map((d) => d.rows);
   const results: SendResult[] = [];
   for (const user of await listKakaoUsers()) {
+    if (opts.only && user.nickname !== opts.only) continue; // 테스트: 지정한 사람에게만
     const prefs = prefsOf(user);
     if (!prefs.enabled) {
       results.push({ nickname: user.nickname, status: "off" });

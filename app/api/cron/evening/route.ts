@@ -11,6 +11,7 @@ import { notifyAdmins, sendMoversAlerts } from "@/lib/alerts/movers";
 // 같은 날짜는 한 번만 보낸다(lastMoversDd). 18시대(retry=1)에도 수집·발송을 못 하면 관리자에게만 '오늘 알림 안 나감' 안내.
 // GitHub Actions(evening.yml)는 예비. Bearer CRON_SECRET.
 // ?force=1: 휴장일·마감 전 시각이어도 실행 (테스트용, 이미 보낸 날도 다시 보내지는 않음), ?d=YYYYMMDD: 날짜 지정, ?nosend=1: 수집만
+// ?test=1&to=닉네임: 그 사람에게만 테스트 발송 (이미 보낸 날이어도 보내고, '보낸 기준일' 기록은 남기지 않음)
 export const maxDuration = 60;
 
 /** 정규장 마감(15:30) 뒤 동시호가·지연 반영 여유를 두고 16:00 이후만 */
@@ -32,6 +33,9 @@ export async function POST(req: NextRequest) {
   const basDd = d && /^\d{8}$/.test(d) ? d : today.date.replace(/-/g, "");
 
   const retry = req.nextUrl.searchParams.get("retry") === "1";
+  const test = req.nextUrl.searchParams.get("test") === "1";
+  const only = req.nextUrl.searchParams.get("to") ?? undefined;
+  if (test && !only) return NextResponse.json({ error: { code: "TEST_NEEDS_TO" } }, { status: 400 });
   const nosend = req.nextUrl.searchParams.get("nosend") === "1";
   const origin = req.nextUrl.origin;
   const md = `${Number(basDd.slice(4, 6))}/${Number(basDd.slice(6, 8))}`;
@@ -67,9 +71,9 @@ export async function POST(req: NextRequest) {
 
   // 2) 알림 발송 (사람별로 같은 날짜는 한 번만)
   const days = await loadRecentSnapshots(HISTORY_DAYS, basDd);
-  const results = await sendMoversAlerts(days, origin);
+  const results = await sendMoversAlerts(days, origin, test ? { test: true, force: true, only } : {});
   const failed = results.filter((r) => r.status === "failed").map((r) => r.nickname);
-  if (failed.length > 0) return fail(`카카오톡 발송 실패 — ${failed.join(", ")} (카카오 연결이 끊겼을 수 있음)`, 200, { ok: false, prices, flows, results });
+  if (failed.length > 0 && !test) return fail(`카카오톡 발송 실패 — ${failed.join(", ")} (카카오 연결이 끊겼을 수 있음)`, 200, { ok: false, prices, flows, results });
   return NextResponse.json({ ok: true, basDd, prices, flows, results });
 }
 
