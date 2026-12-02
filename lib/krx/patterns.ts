@@ -1,8 +1,8 @@
 import type { KrxDailyRow, KrxMarket } from "./openapi";
 import { isIndividualStock } from "./movers";
 
-// 3일 반등 패턴 (순수 함수 — 테스트 대상). 음·양은 전일 대비 등락률 기준 (갭 하락 후 장중 반등도 '하락일')
-// 1일째 전일 대비 -N% 이상 하락 → 2일째 하락폭이 더 작은 하락 → 3일째 상승하며 1일째 시가 위에서 마감
+// 3일 반등 패턴 (순수 함수 — 테스트 대상). 종가선 기준: 시가는 쓰지 않는다 (갭에 흔들리지 않게)
+// ① 전일 종가 대비 -N% 이상 하락 → ② 하락폭이 더 작은 하락 → ③ 상승하며 ①의 종가보다 위에서 마감
 
 export const DEFAULT_BIG_BODY_PCT = 5;
 export const BIG_BODY_OPTIONS = [3, 5, 7] as const;
@@ -21,8 +21,10 @@ export interface Candle {
 
 export interface PatternRow extends KrxDailyRow {
   candles: [Candle, Candle, Candle];
-  /** 3일째 종가가 1일째 시가보다 몇 % 위인지 */
+  /** ③ 종가가 ①의 종가보다 몇 % 위인지 */
   recoverPct: number;
+  /** ① 전날 종가 (하락 시작 전 가격) — 종가선 미니 차트의 첫 점 */
+  prevClose: number;
 }
 
 export interface MarketPatterns {
@@ -61,8 +63,13 @@ export function selectReversals(days: { basDd: string; rows: KrxDailyRow[] }[], 
       if (!c1 || !c2 || !c3) continue;
       if (!(c1.changePct <= -bigBodyPct)) continue; // 1일째 큰 하락
       if (!(c2.changePct < 0 && -c2.changePct < -c1.changePct)) continue; // 2일째 더 작은 하락
-      if (!(c3.changePct > 0 && c3.close > c1.open)) continue; // 3일째 상승, 1일째 시가 위 마감
-      rows.push({ ...r, candles: [c1, c2, c3], recoverPct: ((c3.close - c1.open) / c1.open) * 100 });
+      if (!(c3.changePct > 0 && c3.close > c1.close)) continue; // ③ 상승, ①의 종가 위 마감
+      rows.push({
+        ...r,
+        candles: [c1, c2, c3],
+        recoverPct: ((c3.close - c1.close) / c1.close) * 100,
+        prevClose: c1.close / (1 + c1.changePct / 100),
+      });
     }
     // 기본 정렬: 전일(3일째) 등락률 순
     rows.sort((a, b) => b.changePct - a.changePct || b.recoverPct - a.recoverPct);

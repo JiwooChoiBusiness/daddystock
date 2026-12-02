@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { KrxDailyRow } from "./openapi";
 import { selectReversals } from "./patterns";
 
-// 판정은 전일 대비 등락률 기준, 3일째 종가는 1일째 시가와 비교
+// 종가선 기준: 판정은 전일 종가 대비 등락률, ③ 종가는 ①의 종가와 비교
 const row = (code: string, name: string, open: number, close: number, changePct: number, market: "KOSPI" | "KOSDAQ" = "KOSPI"): KrxDailyRow => ({
   market,
   code,
@@ -17,7 +17,7 @@ const row = (code: string, name: string, open: number, close: number, changePct:
 });
 const day = (basDd: string, rows: KrxDailyRow[]) => ({ basDd, rows });
 
-describe("selectReversals (큰 하락 → 작은 하락 → 1일째 시가 위 상승 마감)", () => {
+describe("selectReversals (종가선: 큰 하락 → 작은 하락 → ①의 종가 위 상승 마감)", () => {
   const d1 = day("20261125", [
     row("A00001", "정상", 9950, 9100, -9), // 전일 10,000 → -9%
     row("A00002", "갭하락반등", 9950, 9100, -9),
@@ -43,7 +43,7 @@ describe("selectReversals (큰 하락 → 작은 하락 → 1일째 시가 위 �
     row("A00002", "갭하락반등", 8900, 10000, 13.3),
     row("A00003", "첫날작음", 9600, 10100, 5.2),
     row("A00004", "둘째큼", 8200, 10000, 23.5),
-    row("A00005", "시가미달", 8900, 9900, 12.1), // 9,900 < 9,950
+    row("A00005", "시가미달", 8800, 8820, 0.1), // 상승했지만 8,820 < ①종가 9,100
     row("A00006", "가나스팩1호", 8900, 10000, 13.3),
     row("A00007", "거래정지", 8900, 10000, 13.3),
     row("A00008", "코닥정상", 4560, 5100, 12.1, "KOSDAQ"),
@@ -55,11 +55,12 @@ describe("selectReversals (큰 하락 → 작은 하락 → 1일째 시가 위 �
     expect(kosdaq.rows.map((r) => r.name)).toEqual(["코닥정상"]);
   });
 
-  it("3일 등락률과 1일째 시가 대비 반등률", () => {
+  it("3일 등락률과 ①종가 대비 반등률", () => {
     const [kospi] = selectReversals([d1, d2, d3]);
     const r = kospi.rows.find((x) => x.name === "정상")!;
     expect(r.candles.map((c) => c.changePct)).toEqual([-9, -3, 13.3]);
-    expect(r.recoverPct).toBeCloseTo(((10000 - 9950) / 9950) * 100, 6);
+    expect(r.recoverPct).toBeCloseTo(((10000 - 9100) / 9100) * 100, 6);
+    expect(r.prevClose).toBeCloseTo(10000, 6); // 9,100 / (1 − 9%)
   });
 
   it("큰 하락 기준을 낮추면 더 많이 잡힌다", () => {

@@ -9,38 +9,36 @@ import ExportSheet from "./ExportSheet";
 import MoversHeader, { fmtBasDd } from "./MoversHeader";
 import { MlBadge, MlLegend, useMlGrades, type MlGrade } from "@/components/ml/MlBadge";
 
-// 반등 패턴: 큰 하락 → 더 작은 하락 → 1일째 시가 위에서 끝난 상승 (최근 3거래일, 전일 대비 등락률 기준)
+// 반등 패턴 (종가선): 큰 하락 → 더 작은 하락 → ①의 종가 위에서 끝난 상승 (최근 3거래일)
 
 type SortKey = "today" | "recover" | "drop" | "value";
 
 const LABEL: Record<KrxMarket, string> = { KOSPI: "코스피", KOSDAQ: "코스닥" };
 const SUFFIX: Record<KrxMarket, string> = { KOSPI: ".KS", KOSDAQ: ".KQ" };
-const SORT_LABEL: Record<SortKey, string> = { today: "전일 등락률", recover: "첫날 시가 대비", drop: "첫날 하락폭", value: "거래대금" };
+const SORT_LABEL: Record<SortKey, string> = { today: "전일 등락률", recover: "①종가 대비", drop: "첫날 하락폭", value: "거래대금" };
 const PAGE = 50;
 
 const pct = (v: number, digits = 1) => `${v > 0 ? "+" : ""}${v.toFixed(digits)}%`;
 
-/** 3봉 미니 차트 (고가·저가 꼬리 포함). 색은 패턴 판정과 같게 전일 대비 상승=빨강 / 하락=파랑 */
-function MiniCandles({ candles }: { candles: Candle[] }) {
-  const hi = Math.max(...candles.map((c) => c.high));
-  const lo = Math.min(...candles.map((c) => c.low));
-  const H = 36;
-  const y = (v: number) => (hi === lo ? H / 2 : 2 + ((hi - v) / (hi - lo)) * (H - 4));
+/** 종가선 미니 차트: 하락 전 → ① → ② → ③ 종가를 잇는다 (판정과 같은 기준). 내려간 구간 파랑, 올라간 구간 빨강 */
+function MiniCloseLine({ prevClose, candles }: { prevClose: number; candles: Candle[] }) {
+  const pts = [prevClose, ...candles.map((c) => c.close)];
+  const hi = Math.max(...pts);
+  const lo = Math.min(...pts);
+  const W = 44;
+  const H = 34;
+  const x = (i: number) => 3 + (i * (W - 6)) / (pts.length - 1);
+  const y = (v: number) => (hi === lo ? H / 2 : 3 + ((hi - v) / (hi - lo)) * (H - 6));
   return (
-    <svg width="38" height={H} viewBox={`0 0 38 ${H}`} aria-hidden className="shrink-0">
-      {candles.map((c, i) => {
-        const x = 6 + i * 13;
-        const up = c.changePct > 0;
-        const color = up ? "var(--up)" : "var(--down)";
-        const top = y(Math.max(c.open, c.close));
-        const bottom = y(Math.min(c.open, c.close));
-        return (
-          <g key={c.basDd}>
-            <line x1={x} x2={x} y1={y(c.high)} y2={y(c.low)} stroke={color} strokeWidth="1" />
-            <rect x={x - 4} y={top} width="8" height={Math.max(1, bottom - top)} fill={color} rx="1" />
-          </g>
-        );
-      })}
+    <svg width={W} height={H} viewBox={`0 0 ${W} ${H}`} aria-hidden className="shrink-0">
+      {/* ①의 종가 기준선 — ③이 이 위에서 끝나야 반등 */}
+      <line x1={x(1)} x2={x(3)} y1={y(pts[1])} y2={y(pts[1])} stroke="var(--text-tertiary)" strokeWidth="0.8" strokeDasharray="2 2" />
+      {pts.slice(1).map((v, i) => (
+        <line key={i} x1={x(i)} y1={y(pts[i])} x2={x(i + 1)} y2={y(v)} stroke={v >= pts[i] ? "var(--up)" : "var(--down)"} strokeWidth="2" strokeLinecap="round" />
+      ))}
+      {pts.map((v, i) => (
+        <circle key={i} cx={x(i)} cy={y(v)} r={i === 0 ? 1.6 : 2.2} fill={i === 0 ? "var(--text-tertiary)" : i === 3 ? "var(--up)" : "var(--down)"} />
+      ))}
     </svg>
   );
 }
@@ -51,7 +49,7 @@ function Row({ r, ml }: { r: PatternRow; ml?: MlGrade }) {
     <li>
       <Link href={`/stock/${r.code}${SUFFIX[r.market]}`} className="flex items-center justify-between gap-3 py-3">
         <span className="flex min-w-0 items-center gap-3">
-          <MiniCandles candles={r.candles} />
+          <MiniCloseLine prevClose={r.prevClose} candles={r.candles} />
           <span className="min-w-0">
             <span className="flex items-center gap-1.5">
               <span className="truncate text-[15px] font-semibold">{r.name}</span>
@@ -60,7 +58,7 @@ function Row({ r, ml }: { r: PatternRow; ml?: MlGrade }) {
             <span className="tabular mt-0.5 block text-[12px] text-tertiary">
               <span className="text-down">{pct(c1.changePct)}</span> · <span className="text-down">{pct(c2.changePct)}</span> ·{" "}
               <span className="text-up">{pct(c3.changePct)}</span>
-              <span className="ml-1">(첫날 시가 {pct(r.recoverPct)})</span>
+              <span className="ml-1">(①종가 대비 {pct(r.recoverPct)})</span>
             </span>
           </span>
         </span>
@@ -146,8 +144,8 @@ export default function PatternView({ basDd, toggle }: { basDd?: string; toggle:
       {/* 조건 설명 */}
       <div className="mt-3 rounded-2xl bg-surface p-3.5 text-[13px] leading-relaxed text-secondary">
         <span className="font-semibold text-down">① 큰 하락</span> → <span className="font-semibold text-down">② 더 작은 하락</span> →{" "}
-        <span className="font-semibold text-up">③ 상승</span>이 ①의 시가보다 위에서 마감
-        <span className="mt-1 block text-[12px] text-tertiary">상승·하락은 전일 대비 등락률 기준이에요 (갭 하락 후 장중 반등한 날도 하락일)</span>
+        <span className="font-semibold text-up">③ 상승</span>하며 ①의 종가보다 위에서 마감
+        <span className="mt-1 block text-[12px] text-tertiary">종가선 기준이에요 — 매일 종가끼리 비교해요 (차트 봉 색은 시가→종가라 다를 수 있어요)</span>
       </div>
 
       {/* 큰 음봉 기준 */}

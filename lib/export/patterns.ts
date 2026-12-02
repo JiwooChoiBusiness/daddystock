@@ -1,4 +1,4 @@
-// 반등 패턴(큰 하락 → 작은 하락 → 1일째 시가 위 상승, 전일 대비 등락률 기준) Excel / PDF 내보내기 (브라우저 전용)
+// 반등 패턴(종가선: 큰 하락 → 작은 하락 → ①의 종가 위 상승) Excel / PDF 내보내기 (브라우저 전용)
 import type { KrxMarket } from "@/lib/krx/openapi";
 import type { MarketPatterns } from "@/lib/krx/patterns";
 import { COLORS, Report, download, downloadDataset, dotDate, emptyRow, fmtEok, fmtNum, fmtSigned, groupRow, isoDate, type TableRow } from "./report";
@@ -17,7 +17,7 @@ export async function exportPatternsExcel(patterns: MarketPatterns[], meta: { ba
   }
   const day = (n: number) => [`${n}일째 날짜`, `${n}일째 시가`, `${n}일째 고가`, `${n}일째 저가`, `${n}일째 종가`, `${n}일째 등락률(%)`];
   await downloadDataset(
-    ["기준일", "첫날 하락 기준(%)", "시장", "종목명", "종목코드", "현재가", "등락률(%)", "첫날 시가 대비(%)", ...day(1), ...day(2), ...day(3), "거래대금(원)"],
+    ["기준일", "첫날 하락 기준(%)", "시장", "종목명", "종목코드", "현재가", "등락률(%)", "①종가 대비(%)", ...day(1), ...day(2), ...day(3), "거래대금(원)"],
     rows,
     filename
   );
@@ -29,8 +29,8 @@ export async function exportPatternsPdf(patterns: MarketPatterns[], meta: { basD
     runningTitle: "daddystock · 국장 반등 패턴 리포트",
     eyebrow: "CANDLE PATTERN BRIEFING",
     title: "국장 반등 패턴 리포트",
-    subtitle: `큰 하락(-${meta.bigBody}% 이상) → 작은 하락 → 1일째 시가 위 상승 · 전일 대비 등락률 기준`,
-    footer: "국장 개별주 · 일봉(시가·종가) · 출처 KRX · 투자 참고용",
+    subtitle: `큰 하락(-${meta.bigBody}% 이상) → 작은 하락 → ①의 종가 위 상승 · 종가선 기준`,
+    footer: "국장 개별주 · 일별 종가 · 출처 KRX · 투자 참고용",
   });
 
   const k = patterns.find((m) => m.market === "KOSPI")?.rows.length ?? 0;
@@ -44,7 +44,7 @@ export async function exportPatternsPdf(patterns: MarketPatterns[], meta: { basD
     { label: "코스닥", value: fmtNum(q) },
   ]);
   r.note(
-    `① 전일 대비 -${meta.bigBody}% 이상 하락 · ② 하락폭이 ①보다 작은 하락 · ③ 상승하며 종가가 ①의 시가보다 위` +
+    `① 전일 종가 대비 -${meta.bigBody}% 이상 하락 · ② 하락폭이 ①보다 작은 하락 · ③ 상승하며 ①의 종가보다 위에서 마감` +
       (dates.length ? ` (${dates.join(" → ")})` : "")
   );
   r.gap(6);
@@ -69,7 +69,7 @@ export async function exportPatternsPdf(patterns: MarketPatterns[], meta: { basD
   }
   r.section("반등 패턴 종목", "전일 등락률 순 · ①②③ = 각 날 전일 대비 등락률");
   r.table({
-    head: ["종목명", "종목코드", "현재가", "등락률", "① 하락", "② 하락", "③ 상승", "첫날 시가 대비"],
+    head: ["종목명", "종목코드", "현재가", "등락률", "① 하락", "② 하락", "③ 상승", "①종가 대비"],
     aligns: "llrrrrrr",
     body,
     columnStyles: { 0: { fontStyle: "bold", cellWidth: 42 }, 1: { textColor: COLORS.MUTED }, 3: { textColor: UP, fontStyle: "bold" }, 7: { fontStyle: "bold" } },

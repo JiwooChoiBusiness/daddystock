@@ -147,6 +147,7 @@ export function computeFeatures(days: DaySnapshot[], flows: FlowSnapshot[], rank
     x.log_mktcap = Math.log(Math.max(row.mktcap ?? NaN, 1));
     const sign = ret.map((r) => Math.sign(r));
     x.streak = streak(sign, t);
+    // 모델 학습 당시 정의(③ > ①의 시가) 그대로 — 화면 반등 패턴(종가선)과 다르지만, 바꾸면 재학습 필요
     x.reversal =
       t >= 2 && ret[t - 2] <= -BIG_BODY && ret[t - 1] < 0 && -ret[t - 1] < -ret[t - 2] && ret[t] > 0 && A[t] > adj(open, t - 2) ? 1 : 0;
 
