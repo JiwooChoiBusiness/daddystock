@@ -54,7 +54,9 @@ def main() -> None:
             data[m] = fetch(key, m, dd)
             time.sleep(0.3)
         if not data["KOSPI"] and not data["KOSDAQ"]:
-            hol.touch()
+            # 최근 이틀은 아직 공개 전일 수 있어(KRX는 D+1 08:00 공개) 휴장일로 표시하지 않는다
+            if dd < (dt.date.today() - dt.timedelta(days=2)).strftime("%Y%m%d"):
+                hol.touch()
         else:
             with gzip.open(out, "wt", encoding="utf-8") as f:
                 json.dump(data, f, ensure_ascii=False)
