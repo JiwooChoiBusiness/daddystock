@@ -89,6 +89,7 @@ type Part = { text?: string; thought?: boolean; functionCall?: { name: string; a
 type Content = { role: "user" | "model"; parts: Part[] };
 
 class RateLimited extends Error {}
+class OutOfTime extends Error {}
 
 /** 생각 설정을 거절한 모델 — 생각 강도(low) 거절 → 강도 없이, 생각 요약 거절 → 요약 없이 */
 const noLevel = new Set<string>();
@@ -246,6 +247,9 @@ export async function ask(history: ChatTurn[], opts: { model?: string; onStep?: 
   const tries = models.flatMap((model) => apiKeys().map((key) => ({ model, key })));
   let lastErr: unknown;
   let prevModel: string | null = null;
+  let bestCards: ToolResult["cards"];
+  let bestQuery: string | undefined;
+  const results = new Map<string, ToolResult>(); // 같은 조회 재사용 (모델이 바뀌어도)
   for (const { model, key } of tries) {
     if (model !== prevModel) {
       const note = prevModel ? `${prevModel} ${failNote(lastErr)} → 다음 모델로` : undefined;
@@ -259,11 +263,11 @@ export async function ask(history: ChatTurn[], opts: { model?: string; onStep?: 
       let lastQuery: string | undefined;
       let tokens = 0;
       let listSeen = false;
-      const done = new Map<string, ToolResult>(); // 같은 턴에 같은 조회를 또 부르면 재사용 (화면에도 한 번만)
       for (let step = 0; step < 4; step++) {
         const remaining = deadline - Date.now();
-        if (remaining < 6_000) throw new Error("시간 초과");
-        const { content, tokens: t } = await call(model, key, convo, Math.min(30_000, remaining));
+        if (remaining < 6_000) throw new OutOfTime();
+        // 평소 3~5초 — 15초 넘게 걸리면 서버가 밀린 것이라 다음 모델로
+        const { content, tokens: t } = await call(model, key, convo, Math.min(15_000, remaining));
         tokens += t;
         for (const p of content.parts) {
           if (!p.thought || !p.text?.trim()) continue;
@@ -288,18 +292,18 @@ export async function ask(history: ChatTurn[], opts: { model?: string; onStep?: 
           const { name, args = {} } = p.functionCall!;
           const impl = TOOL_IMPL[name];
           const sig = `${name} ${JSON.stringify(args, Object.keys(args).sort())}`;
-          const again = done.get(sig);
+          const again = results.get(sig);
           const result = again ?? (impl ? await impl(ctx, args) : { data: { error: `알 수 없는 도구 ${name}` } });
           if (!again) {
-            done.set(sig, result);
+            results.set(sig, result);
             const toolStep = describeToolStep(name, args, result.data);
             later(() => ({ type: "tool", ...toolStep }));
           }
           // 목록 조회가 있었으면 그 카드·조건을 유지 (같은 턴에 get_stock으로 한 종목을 자세히 봐도 "그중 …"이 목록을 가리키게)
           const isList = name !== "get_stock";
           if (isList || !listSeen) {
-            if (result.cards) cards = result.cards;
-            lastQuery = `${name} ${JSON.stringify(args)}`;
+            if (result.cards) cards = bestCards = result.cards;
+            lastQuery = bestQuery = `${name} ${JSON.stringify(args)}`;
           }
           if (isList) listSeen = true;
           responses.push({ functionResponse: { name, response: { result: result.data } } });
@@ -310,10 +314,25 @@ export async function ask(history: ChatTurn[], opts: { model?: string; onStep?: 
       return { text: "조회가 너무 길어졌어요. 질문을 조금 좁혀 주세요.", cards, lastQuery, model, tokens, steps, elapsedMs: Date.now() - started };
     } catch (e) {
       lastErr = e;
+      if (e instanceof OutOfTime) break;
       if (e instanceof RateLimited) continue; // 다음 키 → 다음 모델
       throw e;
     }
   }
+  // 시간이 다 됐거나 모든 모델이 실패: 찾아 둔 결과가 있으면 그것이라도 보여준다
+  await chain;
+  if (bestCards) {
+    return {
+      text: "AI 서버 응답이 늦어 요약을 마치지 못했어요. 찾아 둔 결과는 아래 목록에서 보실 수 있어요. 잠시 뒤 다시 물어보시면 요약해 드릴게요.",
+      cards: bestCards,
+      lastQuery: bestQuery,
+      model: prevModel ?? "",
+      tokens: 0,
+      steps,
+      elapsedMs: Date.now() - started,
+    };
+  }
+  if (lastErr instanceof OutOfTime) throw new RateLimited("time budget");
   throw lastErr instanceof RateLimited ? new RateLimited("all models limited") : lastErr;
 }
 
