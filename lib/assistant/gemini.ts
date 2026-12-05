@@ -177,8 +177,8 @@ const failNote = (e: unknown) => {
 
 const HANGUL = /[가-힣]/g;
 
-/** 생각 요약(대개 영어)을 한국어로 — 도구 이름은 우리말로 먼저 바꾸고, 번역 모델들을 차례로 시도, 다 실패하면 원문 */
-async function toKorean(text: string, models: string[], key: string): Promise<string> {
+/** 생각 요약(대개 영어)을 한국어로 — 도구 이름은 우리말로 먼저 바꾸고, 번역 모델들을 차례로 시도, 다 실패하면 null(영어는 안 보여줌) */
+async function toKorean(text: string, models: string[], key: string): Promise<string | null> {
   let t = text
     .split("\n")
     .filter((line, i) => !(i < 2 && /^\s*(here'?s|here is|okay, here'?s)\b.*:\s*$/i.test(line))) // "Here's my take…:" 같은 머리말 제거
@@ -190,7 +190,7 @@ async function toKorean(text: string, models: string[], key: string): Promise<st
     const out = await translateOnce(t, model, key);
     if (out) return out;
   }
-  return t;
+  return null;
 }
 
 async function translateOnce(t: string, model: string, key: string): Promise<string | null> {
@@ -232,10 +232,11 @@ export async function ask(history: ChatTurn[], opts: { model?: string; onStep?: 
   const steps: Step[] = [];
   // 단계는 순서대로 내보낸다 (생각 번역을 기다리는 동안에도 조회·다음 호출은 계속 진행)
   let chain: Promise<void> = Promise.resolve();
-  const later = (make: () => Step | Promise<Step>) => {
+  const later = (make: () => Step | null | Promise<Step | null>) => {
     chain = chain
       .then(async () => {
         const s = await make();
+        if (!s) return;
         steps.push(s);
         opts.onStep?.(s);
       })
@@ -280,7 +281,10 @@ export async function ask(history: ChatTurn[], opts: { model?: string; onStep?: 
         for (const p of content.parts) {
           if (!p.thought || !p.text?.trim()) continue;
           const ko = toKorean(p.text.trim(), translators, key); // 바로 시작해 두고 순서만 맞춰 내보냄
-          later(async () => ({ type: "thought", text: await ko }));
+          later(async () => {
+            const text = await ko;
+            return text ? { type: "thought", text } : null;
+          });
         }
         const calls = content.parts.filter((p) => p.functionCall);
         if (calls.length === 0) {
