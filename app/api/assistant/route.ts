@@ -3,7 +3,7 @@ import { ask, assistantConfigured, currentModelChain, listAvailableModels, RateL
 import { hitCounter, storeEnabled } from "@/lib/server/objectStore";
 
 // 데이터 비서 (Gemini 함수 호출). body: { history: ChatTurn[], stream?: boolean } — 마지막이 이번 질문.
-// stream: true면 생각 과정을 줄 단위 JSON(NDJSON)으로 실시간 전송: {type:"step",step} … {type:"done",reply} | {type:"error",code,message}
+// stream: true면 줄 단위 JSON(NDJSON)으로 실시간 전송: {type:"step"}(생각 과정) · {type:"delta",text}(답 글자) · {type:"reset"}(쓰던 답 지움) … {type:"done",reply} | {type:"error"}
 // 무료 키 보호: 접속(IP)당 시간당 30회, 전체 하루 300회.
 // 관리자 시험: Authorization: Bearer CRON_SECRET + x-test-model 헤더면 그 모델만 써서 답한다 (모델 비교용, 오류 내용도 반환).
 export const maxDuration = 60;
@@ -54,7 +54,12 @@ export async function POST(req: NextRequest) {
       async start(controller) {
         const send = (o: unknown) => controller.enqueue(enc.encode(JSON.stringify(o) + "\n"));
         try {
-          const reply = await ask(history, { model: testModel, onStep: (step) => send({ type: "step", step }) });
+          const reply = await ask(history, {
+            model: testModel,
+            onStep: (step) => send({ type: "step", step }),
+            onDelta: (text) => send({ type: "delta", text }),
+            onReset: () => send({ type: "reset" }),
+          });
           send({ type: "done", reply });
         } catch (e) {
           const f = failure(e);
