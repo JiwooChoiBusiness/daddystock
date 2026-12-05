@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { kstDateString, krxTradingDay, previousKrxTradingDay, previousKrxTradingDays } from "./krxCalendar";
+import { countKrxTradingDays, kstDateString, krxTradingDay, previousKrxTradingDay, previousKrxTradingDays } from "./krxCalendar";
 
 describe("previousKrxTradingDay", () => {
   const at = (date: string) => new Date(`${date}T08:10:00+09:00`);
@@ -39,5 +39,10 @@ describe("krxTradingDay", () => {
   });
   it("목록 범위 밖 해는 stale 표시", () => {
     expect(krxTradingDay(kst7am("2028-03-02"))).toMatchObject({ open: true, calendarStale: true });
+  });
+
+  it("기간 개장일 수: 지난 2026 휴장일(추석·개천절 대체·한글날)도 뺀다", () => {
+    // 9/2~12/4: 평일 68일 − 9/24·9/25·10/5·10/9 = 64 (실제 저장된 시세 일수와 같아야 함)
+    expect(countKrxTradingDays("2026-09-02", "2026-12-04")).toBe(64);
   });
 });
