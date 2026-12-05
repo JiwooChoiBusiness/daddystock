@@ -10,6 +10,41 @@ type Card = { code: string; name: string; market: "KOSPI" | "KOSDAQ"; sub: strin
 type Msg = { role: "user" | "assistant"; text: string; lastQuery?: string; cards?: { title: string; items: Card[] }; error?: boolean };
 
 const SUFFIX = { KOSPI: ".KS", KOSDAQ: ".KQ" } as const;
+
+/** **굵게** → <b> (그 외 마크다운 기호는 쓰지 않음) */
+function inline(text: string) {
+  return text.split(/(\*\*[^*]+\*\*)/).map((part, i) =>
+    part.startsWith("**") && part.endsWith("**") && part.length > 4 ? <b key={i}>{part.slice(2, -2)}</b> : part
+  );
+}
+
+const RULE = /^\s*(?:-{3,}|\*{3,})\s*$/;
+const HEADING = /^\s*#{1,6}\s+(.*)$/;
+const BULLET = /^(\s*)[*\-•]\s+(.*)$/;
+
+/** AI 답변의 간단한 마크다운(소제목·글머리표·구분선·굵게)을 읽기 좋게 */
+function RichText({ text }: { text: string }) {
+  return (
+    <>
+      {text.split("\n").map((raw, i) => {
+        const line = raw.trimEnd();
+        if (!line.trim()) return <div key={i} className="h-2" />;
+        if (RULE.test(line)) return <hr key={i} className="my-2 border-subtle" />;
+        const h = HEADING.exec(line);
+        if (h) return <div key={i} className="mt-1 font-bold">{inline(h[1].replace(/\*\*/g, ""))}</div>;
+        const li = BULLET.exec(line);
+        if (li)
+          return (
+            <div key={i} className={`flex gap-1.5 ${li[1].length >= 2 ? "pl-4" : ""}`}>
+              <span className="shrink-0 text-tertiary">•</span>
+              <span>{inline(li[2])}</span>
+            </div>
+          );
+        return <div key={i}>{inline(line)}</div>;
+      })}
+    </>
+  );
+}
 const EXAMPLES = ["오늘 장 요약해줘", "외국인이 3일 연속 산 종목 중 ML 상위", "삼성전자 수급 어때?", "반등 패턴 종목 알려줘"];
 
 export default function Assistant() {
@@ -94,8 +129,8 @@ export default function Assistant() {
                 </div>
               ) : (
                 <div key={i} className="mt-3">
-                  <div className={`max-w-[92%] whitespace-pre-wrap rounded-2xl rounded-bl-md bg-surface px-3.5 py-2.5 text-[14px] leading-relaxed ${m.error ? "text-down" : ""}`}>
-                    {m.text}
+                  <div className={`max-w-[92%] break-words rounded-2xl rounded-bl-md bg-surface px-3.5 py-2.5 text-[14px] leading-relaxed ${m.error ? "text-down" : ""}`}>
+                    <RichText text={m.text} />
                   </div>
                   {m.cards && m.cards.items.length > 0 && (
                     <div className="mt-1.5 max-w-[92%] rounded-2xl border border-subtle px-3.5 py-2">
