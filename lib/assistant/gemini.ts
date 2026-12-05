@@ -44,7 +44,7 @@ async function modelChain(): Promise<string[]> {
   return list;
 }
 
-export const __test = { rankModel };
+export const __test = { rankModel, mergeParts: (into: Part[], add: Part[]) => mergeParts(into, add) };
 
 /** 관리자용: 이 키로 쓸 수 있는 generateContent 모델 이름 전체 (모델 순서 정할 때 확인용) */
 export async function listAvailableModels(): Promise<{ id: string; displayName?: string }[]> {
@@ -100,57 +100,149 @@ class OutOfTime extends Error {}
 const noLevel = new Set<string>();
 const noThoughts = new Set<string>();
 
-async function call(model: string, key: string, contents: Content[], timeoutMs = 30_000): Promise<{ content: Content; tokens: number }> {
+/** 스트림 조각의 parts를 하나의 응답으로 합친다 (같은 종류 글자는 이어 붙이고, 서명 등 다른 필드는 보존) */
+function mergeParts(into: Part[], add: Part[]) {
+  for (const p of add) {
+    const last = into[into.length - 1];
+    if (p.text !== undefined && !p.functionCall && last && last.text !== undefined && !last.functionCall && !!last.thought === !!p.thought) {
+      const { text, ...rest } = p;
+      Object.assign(last, rest, { text: last.text + text });
+    } else into.push({ ...p });
+  }
+}
+
+/**
+ * 모델 한 번 호출 (내부 스트리밍). 생각 요약은 단락(**소제목**)이 끝날 때마다 onThought로 즉시 전달 — 답은 다 받은 뒤 한 번에.
+ * idleMs 동안 아무 조각도 안 오면 시간 초과 → 다음 모델. 전체는 hardMs 안에.
+ */
+async function call(
+  model: string,
+  key: string,
+  contents: Content[],
+  idleMs = 15_000,
+  hardMs = 30_000,
+  onThought?: (section: string) => void
+): Promise<{ content: Content; tokens: number }> {
+  // 생각 단락 모으기: 새 **소제목**이 오거나, 생각이 아닌 조각이 오거나, 끝나면 내보냄
+  let thoughtBuf = "";
+  const flushThought = () => {
+    const t = thoughtBuf.trim();
+    thoughtBuf = "";
+    if (t) onThought?.(t);
+  };
   const thoughts = !noThoughts.has(model);
   const level = thoughts && !noLevel.has(model);
   const t0 = Date.now();
-  let res: Response;
-  try {
-    res = await fetch(`${BASE}/${encodeURIComponent(model)}:generateContent`, {
-      method: "POST",
-      headers: { "x-goog-api-key": key, "Content-Type": "application/json" },
-      body: JSON.stringify({
-        systemInstruction: { parts: [{ text: SYSTEM }] },
-        contents,
-        tools: [{ functionDeclarations: TOOL_DECLS }],
-        // 생각은 짧게(low) — 길게 생각하면 30초를 넘김. 생각 토큰이 출력 한도에 들어가는 모델이 있어 여유 있게
-        generationConfig: {
-          temperature: 0.2,
-          maxOutputTokens: 2048,
-          ...(thoughts ? { thinkingConfig: { includeThoughts: true, ...(level ? { thinkingLevel: "low" } : {}) } } : {}),
-        },
-      }),
-      signal: AbortSignal.timeout(timeoutMs),
-    });
-  } catch (e) {
-    // 시간 초과 → 다음 모델로
-    if ((e as Error).name === "TimeoutError" || (e as Error).name === "AbortError") {
-      console.info(`[gemini] ${model} timeout ${Date.now() - t0}ms`);
-      throw new RateLimited(`${model} timeout`);
-    }
-    throw e;
-  }
-  // 한도(429)는 키(프로젝트)별 → 다음 키. 서버 오류(5xx)·없는 모델(404) → 다음 모델
-  if (res.status === 429) throw new RateLimited(`${model} 429`, "key");
-  if ([404, 500, 502, 503, 504].includes(res.status)) throw new RateLimited(`${model} ${res.status}`, "model");
-  const body = (await res.json().catch(() => ({}))) as {
-    candidates?: { content?: Content }[];
-    usageMetadata?: { totalTokenCount?: number; thoughtsTokenCount?: number };
-    error?: { message?: string };
+  const ctrl = new AbortController();
+  const hard = setTimeout(() => ctrl.abort(), hardMs);
+  let idle = setTimeout(() => ctrl.abort(), idleMs);
+  const touch = () => {
+    clearTimeout(idle);
+    idle = setTimeout(() => ctrl.abort(), idleMs);
   };
-  console.info(
-    `[gemini] ${model} ${res.status} ${Date.now() - t0}ms thoughts=${body.usageMetadata?.thoughtsTokenCount ?? "-"} level=${level} ${res.ok ? "" : (body.error?.message ?? "").slice(0, 120)}`
-  );
-  // 키 문제(만료·삭제·권한) → 다음 키로
-  if (res.status === 401 || res.status === 403 || (res.status === 400 && /api key/i.test(body.error?.message ?? "")))
-    throw new RateLimited(`key ${res.status}`, "key");
-  if (res.status === 400 && thoughts && /think/i.test(body.error?.message ?? "")) {
-    if (level) noLevel.add(model);
-    else noThoughts.add(model);
-    return call(model, key, contents, timeoutMs);
+  const timedOut = () => {
+    console.info(`[gemini] ${model} timeout ${Date.now() - t0}ms`);
+    return new RateLimited(`${model} timeout`);
+  };
+  try {
+    let res: Response;
+    try {
+      res = await fetch(`${BASE}/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`, {
+        method: "POST",
+        headers: { "x-goog-api-key": key, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: SYSTEM }] },
+          contents,
+          tools: [{ functionDeclarations: TOOL_DECLS }],
+          // 생각은 짧게(low). 생각 토큰이 출력 한도에 들어가는 모델이 있어 여유 있게
+          generationConfig: {
+            temperature: 0.2,
+            maxOutputTokens: 2048,
+            ...(thoughts ? { thinkingConfig: { includeThoughts: true, ...(level ? { thinkingLevel: "low" } : {}) } } : {}),
+          },
+        }),
+        signal: ctrl.signal,
+      });
+    } catch (e) {
+      if ((e as Error).name === "AbortError" || (e as Error).name === "TimeoutError") throw timedOut();
+      throw e;
+    }
+    // 한도(429)는 키(프로젝트)별 → 다음 키. 서버 오류(5xx)·없는 모델(404) → 다음 모델
+    if (res.status === 429) throw new RateLimited(`${model} 429`, "key");
+    if ([404, 500, 502, 503, 504].includes(res.status)) throw new RateLimited(`${model} ${res.status}`, "model");
+    if (!res.ok || !res.body) {
+      const body = (await res.json().catch(() => ({}))) as { error?: { message?: string } };
+      const msg = body.error?.message ?? "";
+      console.info(`[gemini] ${model} ${res.status} ${Date.now() - t0}ms ${msg.slice(0, 120)}`);
+      // 키 문제(만료·삭제·권한) → 다음 키로
+      if (res.status === 401 || res.status === 403 || (res.status === 400 && /api key/i.test(msg))) throw new RateLimited(`key ${res.status}`, "key");
+      if (res.status === 400 && thoughts && /think/i.test(msg)) {
+        if (level) noLevel.add(model);
+        else noThoughts.add(model);
+        clearTimeout(hard);
+        clearTimeout(idle);
+        return call(model, key, contents, idleMs, hardMs, onThought);
+      }
+      throw new Error(`gemini ${res.status}: ${msg.slice(0, 160)}`);
+    }
+
+    const parts: Part[] = [];
+    let tokens = 0;
+    let thoughtTokens: number | string = "-";
+    const reader = res.body.getReader();
+    const dec = new TextDecoder();
+    let buf = "";
+    const handle = (json: string) => {
+      const chunk = JSON.parse(json) as {
+        candidates?: { content?: Content }[];
+        usageMetadata?: { totalTokenCount?: number; thoughtsTokenCount?: number };
+        error?: { message?: string; code?: number };
+      };
+      if (chunk.error) {
+        const code = chunk.error.code ?? 0;
+        if (code === 429) throw new RateLimited(`${model} 429`, "key");
+        throw new RateLimited(`${model} ${code || 500} stream`, "model");
+      }
+      const add = chunk.candidates?.[0]?.content?.parts ?? [];
+      for (const p of add) {
+        if (p.thought && p.text) {
+          if (thoughtBuf.trim() && /^\s*\*\*/.test(p.text)) flushThought(); // 새 소제목 → 앞 단락 마감
+          thoughtBuf += p.text;
+        } else if (p.text || p.functionCall) flushThought();
+      }
+      mergeParts(parts, add);
+      if (chunk.usageMetadata) {
+        tokens = chunk.usageMetadata.totalTokenCount ?? tokens;
+        thoughtTokens = chunk.usageMetadata.thoughtsTokenCount ?? thoughtTokens;
+      }
+    };
+    try {
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (value) {
+          touch();
+          buf += dec.decode(value, { stream: true });
+          let i: number;
+          while ((i = buf.indexOf("\n")) >= 0) {
+            const line = buf.slice(0, i).trim();
+            buf = buf.slice(i + 1);
+            if (line.startsWith("data:")) handle(line.slice(5).trim());
+          }
+        }
+        if (done) break;
+      }
+      if (buf.trim().startsWith("data:")) handle(buf.trim().slice(5).trim());
+      flushThought();
+    } catch (e) {
+      if ((e as Error).name === "AbortError" || (e as Error).name === "TimeoutError") throw timedOut();
+      throw e;
+    }
+    console.info(`[gemini] ${model} 200 ${Date.now() - t0}ms thoughts=${thoughtTokens} level=${level}`);
+    return { content: { role: "model", parts }, tokens };
+  } finally {
+    clearTimeout(hard);
+    clearTimeout(idle);
   }
-  if (!res.ok) throw new Error(`gemini ${res.status}: ${body.error?.message?.slice(0, 160) ?? ""}`);
-  return { content: body.candidates?.[0]?.content ?? { role: "model" as const, parts: [] }, tokens: body.usageMetadata?.totalTokenCount ?? 0 };
 }
 
 /** 생각 과정 단계 (화면에 실시간으로 보여줌) */
@@ -275,17 +367,15 @@ export async function ask(history: ChatTurn[], opts: { model?: string; onStep?: 
       for (let step = 0; step < 4; step++) {
         const remaining = deadline - Date.now();
         if (remaining < 6_000) throw new OutOfTime();
-        // 평소 3~5초 — 15초 넘게 걸리면 서버가 밀린 것이라 다음 모델로
-        const { content, tokens: t } = await call(model, key, convo, Math.min(15_000, remaining));
-        tokens += t;
-        for (const p of content.parts) {
-          if (!p.thought || !p.text?.trim()) continue;
-          const ko = toKorean(p.text.trim(), translators, key); // 바로 시작해 두고 순서만 맞춰 내보냄
+        // 15초 동안 아무것도 안 오면 서버가 밀린 것이라 다음 모델로. 생각 단락은 오는 대로 번역해 바로 표시
+        const { content, tokens: t } = await call(model, key, convo, Math.min(15_000, remaining), Math.min(30_000, remaining), (section) => {
+          const ko = toKorean(section, translators, key); // 바로 시작해 두고 순서만 맞춰 내보냄
           later(async () => {
             const text = await ko;
             return text ? { type: "thought", text } : null;
           });
-        }
+        });
+        tokens += t;
         const calls = content.parts.filter((p) => p.functionCall);
         if (calls.length === 0) {
           // 생각 요약은 빼고, 대화 기록의 내부 메모를 흉내 내 붙이는 경우도 잘라낸다
