@@ -1,11 +1,47 @@
 // Gemini 함수 호출(도구 사용) 루프 (서버 전용).
 // 키 1개 · 모델 체인: 한도(429)·과부하(503)면 같은 키로 다음(가벼운) 모델로 넘어간다.
-// 환경변수: GEMINI_API_KEY, GEMINI_MODELS (쉼표 구분, 앞이 우선) — 무료 등급 모델은 자주 바뀌어 코드에 박지 않는다.
+// 환경변수: GEMINI_API_KEY (필수), GEMINI_MODELS (선택, 쉼표 구분·앞이 우선).
+// GEMINI_MODELS가 없으면 모델 목록 API로 쓸 수 있는 Flash 계열을 찾아 최신순 체인을 만든다 (모델 이름이 자주 바뀌어서).
 import { loadCtx, TOOL_DECLS, TOOL_IMPL, type ToolResult } from "./tools";
 
 const BASE = "https://generativelanguage.googleapis.com/v1beta/models";
 
-export const assistantConfigured = () => !!process.env.GEMINI_API_KEY && !!process.env.GEMINI_MODELS;
+export const assistantConfigured = () => !!process.env.GEMINI_API_KEY;
+
+let modelCache: { at: number; list: string[] } | null = null;
+
+/** 'gemini-3.5-flash' → [3.5, 0], 'gemini-3.1-flash-lite' → [3.1, 1]. 미리보기·실험·특수(이미지·음성) 모델은 제외 */
+function rankModel(id: string): [number, number] | null {
+  const m = /^gemini-(\d+(?:\.\d+)?)-flash(-lite)?$/.exec(id);
+  return m ? [Number(m[1]), m[2] ? 1 : 0] : null;
+}
+
+async function modelChain(): Promise<string[]> {
+  const fixed = (process.env.GEMINI_MODELS ?? "").split(",").map((m) => m.trim()).filter(Boolean);
+  if (fixed.length) return fixed;
+  if (modelCache && Date.now() - modelCache.at < 6 * 3600_000) return modelCache.list;
+  const res = await fetch(`${BASE}?pageSize=200`, {
+    headers: { "x-goog-api-key": process.env.GEMINI_API_KEY! },
+    signal: AbortSignal.timeout(10_000),
+  });
+  if (!res.ok) throw new Error(`gemini models ${res.status}`);
+  const body = (await res.json()) as { models?: { name: string; supportedGenerationMethods?: string[] }[] };
+  const list = (body.models ?? [])
+    .filter((m) => m.supportedGenerationMethods?.includes("generateContent"))
+    .map((m) => m.name.replace(/^models\//, ""))
+    .flatMap((id) => {
+      const r = rankModel(id);
+      return r ? [{ id, r }] : [];
+    })
+    .sort((a, b) => b.r[0] - a.r[0] || a.r[1] - b.r[1]) // 최신 버전 먼저, 같은 버전이면 flash → flash-lite
+    .slice(0, 4)
+    .map((x) => x.id);
+  if (list.length === 0) throw new Error("쓸 수 있는 Gemini Flash 모델이 없어요");
+  modelCache = { at: Date.now(), list };
+  return list;
+}
+
+export const __test = { rankModel };
 
 const SYSTEM = `너는 'daddystock' 국장 대시보드의 데이터 비서야. 사용자는 한국 주식을 보는 아버지와 아들이야.
 규칙:
@@ -45,7 +81,8 @@ async function call(model: string, contents: Content[]) {
     }),
     signal: AbortSignal.timeout(25_000),
   });
-  if (res.status === 429 || res.status === 503) throw new RateLimited(`${model} ${res.status}`);
+  // 한도(429)·과부하(503)·없는 모델(404, 이름 변경) → 다음 모델로
+  if (res.status === 429 || res.status === 503 || res.status === 404) throw new RateLimited(`${model} ${res.status}`);
   const body = (await res.json().catch(() => ({}))) as {
     candidates?: { content?: Content }[];
     usageMetadata?: { totalTokenCount?: number };
@@ -65,7 +102,7 @@ export interface AssistantReply {
 
 /** history: 최근 대화 (오래된 → 최근), 마지막이 이번 질문 */
 export async function ask(history: ChatTurn[]): Promise<AssistantReply> {
-  const models = (process.env.GEMINI_MODELS ?? "").split(",").map((m) => m.trim()).filter(Boolean);
+  const models = await modelChain();
   const turns = history.slice(-8); // 오래된 턴은 잘라서 토큰 일정하게
   const contents: Content[] = turns.map((t) => ({
     role: t.role === "user" ? "user" : "model",
