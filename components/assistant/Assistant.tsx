@@ -71,28 +71,28 @@ function phaseOf(steps: Step[]): string {
   const last = steps[steps.length - 1];
   if (!last || last.type === "model") return "질문을 읽고 어떤 데이터를 찾을지 정하는 중…";
   if (last.type === "tool") return "찾은 결과를 읽고 답을 정리하는 중…";
-  return "생각을 이어가는 중…";
+  return "AI가 생각을 이어가는 중…";
 }
 
 /** 생각 과정: 모델 시작·전환, AI 생각 요약, 실제 조회(조건 → 결과) */
 function StepsView({ steps }: { steps: Step[] }) {
   return (
-    <ol className="space-y-2">
+    <ol className="space-y-2.5">
       {steps.map((st, i) =>
         st.type === "model" ? (
           <li key={i} className="text-[12px] text-tertiary">
-            {st.note && <div className="text-down">⚠ {st.note.replace(/gemini-[\w.-]+/g, (id) => modelLabel(id))}</div>}{modelLabel(st.model)}로 생각 시작
+            {st.note && <div className="text-down">⚠ {st.note.replace(/gemini-[\w.-]+/g, (id) => modelLabel(id))}</div>}{modelLabel(st.model)}로 AI 생각 시작
           </li>
         ) : st.type === "thought" ? (
-          <li key={i} className="rounded-xl bg-base px-3 py-2 text-[12.5px] leading-relaxed text-secondary">
-            <div className="mb-0.5 text-[11px] font-semibold text-tertiary">생각</div>
+          <li key={i} className="text-[12.5px] leading-relaxed text-tertiary">
+            <div className="mb-0.5 text-[11px] font-semibold">AI 생각</div>
             <RichText text={st.text} />
           </li>
         ) : (
-          <li key={i} className="rounded-xl border border-subtle px-3 py-2 text-[12.5px] leading-relaxed">
-            <div className="font-semibold">{st.title}</div>
-            {st.detail && <div className="text-tertiary">조건: {st.detail}</div>}
-            <div className="text-secondary">→ {st.result}</div>
+          <li key={i} className="text-[12.5px] leading-relaxed text-tertiary">
+            <div className="font-semibold text-secondary">조회 · {st.title}</div>
+            {st.detail && <div>조건: {st.detail}</div>}
+            <div>→ {st.result}</div>
           </li>
         )
       )}
@@ -232,24 +232,31 @@ export default function Assistant() {
                     <div className="mb-1.5 max-w-[92%]">
                       {m.pending ? (
                         <div className="animate-pulse pl-1 text-[12px] font-semibold text-tertiary">
-                          생각하는 중… {clock ? secs(clock.now - clock.startedAt) : ""}
+                          AI가 생각하는 중… {clock ? secs(clock.now - clock.startedAt) : ""}
                         </div>
                       ) : (
                         <button onClick={() => toggle(i)} className="pl-1 text-[12px] font-semibold text-secondary">
-                          {m.open ? "▾ 생각 과정 접기" : "▸ 생각 과정 보기"} · {(m.steps ?? []).filter((x) => x.type !== "model").length}단계
+                          {m.open ? "▾ AI 생각 과정 접기" : "▸ AI 생각 과정 보기"} · {(m.steps ?? []).filter((x) => x.type !== "model").length}단계
                         </button>
                       )}
                       {/* 같은 블록이 그 자리에서 접힌다 (높이 애니메이션) */}
                       <div className={`grid transition-[grid-template-rows] duration-500 ease-out ${m.open ? "grid-rows-[1fr]" : "grid-rows-[0fr]"}`}>
                         <div className="overflow-hidden">
-                          <div className="pt-1.5">
+                          {/* 왼쪽 세로줄 안이 생각 과정 — 답(말풍선)과 구분. 펼쳐 봐도 화면 절반 안에서 스크롤 */}
+                          <div className={`ml-1.5 mt-1.5 border-l-2 border-subtle pl-3 ${m.pending ? "" : "max-h-[40vh] overflow-y-auto"}`}>
                             <StepsView steps={m.steps ?? []} />
-                            {m.pending && <div className="mt-2 animate-pulse pl-1 text-[12px] text-tertiary">{phaseOf(m.steps ?? [])}</div>}
+                            {m.pending && <div className="mt-2.5 animate-pulse text-[12px] text-tertiary">{phaseOf(m.steps ?? [])}</div>}
+                            {!m.pending && (
+                              <button onClick={() => toggle(i)} className="mt-2.5 pb-1 text-[12px] font-semibold text-secondary">
+                                ▴ 접기
+                              </button>
+                            )}
                           </div>
                         </div>
                       </div>
                     </div>
                   )}
+                  {!m.pending && m.steps && m.steps.length > 0 && <div className="mb-1 mt-2 pl-1 text-[12px] font-bold text-accent">답변</div>}
                   {!m.pending && (
                     <div className={`max-w-[92%] break-words rounded-2xl rounded-bl-md bg-surface px-3.5 py-2.5 text-[14px] leading-relaxed ${m.error ? "text-down" : ""}`}>
                       <RichText text={m.text} />
