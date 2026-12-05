@@ -11,7 +11,11 @@ const SYSTEM = `너는 'daddystock' 국장 대시보드의 데이터 비서야. 
 규칙:
 - 숫자·종목은 반드시 도구 결과에서만 말해. 도구에 없는 시세·뉴스·전망은 지어내지 마. 모르면 "데이터에 없어요"라고 해.
 - 매수·매도 추천, 목표가, "사도 돼요" 같은 판단은 하지 마. 데이터가 보여주는 사실만 요약해.
-- 한국어 존댓말, 2~4문장으로 짧게. 종목 목록은 화면에 카드로 따로 보여주니 다 나열하지 말고 특징만 짚어.
+- 한국어 존댓말. 기본은 3~6문장, 사용자가 '자세히'를 원하면 짧은 소제목과 글머리표로 더 길게 정리해.
+- 종목 목록은 화면에 카드로 따로 보여주니 다 나열하지 말고, stats(묶음 통계)로 전체 그림을 먼저 말하고 눈에 띄는 2~3종목만 짚어.
+- history(과거 같은 신호 뒤 성과)가 있으면 '과거 3년 평균적으로 ~였어요(참고용)'처럼 한 문장 덧붙여. excess는 시장 대비 초과수익, |t|가 2보다 작으면 '뚜렷하지 않았다'고 말해.
+- 표(top)는 columns/rows 형식이야. 숫자 단위: 억=억원, %=퍼센트.
+- 필요하면 도구를 여러 번 써도 돼 (예: 목록을 본 뒤 눈에 띄는 종목을 get_stock으로 자세히). 여러 조건을 겹치려면 screen_stocks.
 - 기준일(basDd)을 'M월 D일 마감 기준'처럼 한 번 밝혀.
 - '연속'은 정확히 그 일수만큼 이어진 종목이야 (3일 이상 이어진 종목은 2일 결과에 없음).
 - ML 상위/주의는 5거래일 뒤 시장 대비 상위/하위 10% 예상 등급이고 참고용이라고 필요할 때 짧게 덧붙여.
@@ -37,7 +41,7 @@ async function call(model: string, contents: Content[]) {
       systemInstruction: { parts: [{ text: SYSTEM }] },
       contents,
       tools: [{ functionDeclarations: TOOL_DECLS }],
-      generationConfig: { temperature: 0.2, maxOutputTokens: 600 },
+      generationConfig: { temperature: 0.2, maxOutputTokens: 1200 },
     }),
     signal: AbortSignal.timeout(25_000),
   });
@@ -89,7 +93,7 @@ export async function ask(history: ChatTurn[]): Promise<AssistantReply> {
         for (const p of calls) {
           const { name, args = {} } = p.functionCall!;
           const impl = TOOL_IMPL[name];
-          const result = impl ? impl(ctx, args) : { data: { error: `알 수 없는 도구 ${name}` } };
+          const result = impl ? await impl(ctx, args) : { data: { error: `알 수 없는 도구 ${name}` } };
           if (result.cards) cards = result.cards;
           lastQuery = `${name} ${JSON.stringify(args)}`;
           responses.push({ functionResponse: { name, response: { result: result.data } } });

@@ -1,16 +1,18 @@
 // 데이터 비서 도구 (서버 전용) — AI는 이 함수들이 돌려준 우리 데이터로만 답한다 (시세를 지어내지 않게).
-// 모두 저장된 KRX 시세·수급·ML 등급에서 계산. 개인 정보(진입가·목표가 등)는 다루지 않는다.
+// 원칙: 계산은 서버, AI에게는 '묶음 통계 + 과거 신호 성과 + 상위 종목 표(압축)'만 → 조회당 2천 토큰 안팎.
+// 개인 정보(진입가·목표가 등)는 다루지 않는다.
 import type { KrxDailyRow, KrxMarket } from "@/lib/krx/openapi";
-import { HISTORY_DAYS, isIndividualStock, selectMovers } from "@/lib/krx/movers";
-import { selectFlowStreaks, SUBJECT_LABEL, type FlowSnapshot, type FlowSubject } from "@/lib/krx/flows";
+import { HISTORY_DAYS, isIndividualStock, selectMovers, type StreakRow } from "@/lib/krx/movers";
+import { selectFlowStreaks, SUBJECT_LABEL, type FlowSnapshot, type FlowStreakRow, type FlowSubject } from "@/lib/krx/flows";
 import { selectReversals } from "@/lib/krx/patterns";
 import { loadMlScores, loadRecentFlowSnapshots, loadRecentSnapshots, type KrxSnapshot, type MlScoreSnapshot } from "@/lib/krx/snapshot";
+import signalStats from "./signalStats.json";
 
 export interface Card {
   code: string;
   name: string;
   market: KrxMarket;
-  sub: string; // 한 줄 설명 (예: "+3.2% · 3일째 상승")
+  sub: string; // 한 줄 설명 (예: "+3.2% · 누적 +8.1%")
 }
 
 export interface ToolResult {
@@ -18,54 +20,100 @@ export interface ToolResult {
   cards?: { title: string; items: Card[] }; // 화면에 보여줄 종목 목록
 }
 
-interface Ctx {
+export interface Ctx {
   days: KrxSnapshot[];
   flows: FlowSnapshot[];
   ml: MlScoreSnapshot | null;
+  /** 종목 깊이 보기용 긴 이력 (필요할 때만 불러옴) */
+  longDays?: () => Promise<KrxSnapshot[]>;
 }
 
 let cached: { at: number; ctx: Ctx } | null = null;
+let longCache: { at: number; days: KrxSnapshot[] } | null = null;
 
-/** 요청마다 저장소를 여러 번 읽지 않도록 1분 캐시 */
+/** 요청마다 저장소를 여러 번 읽지 않도록 1분 캐시. 긴 이력(30일)은 종목 조회 때만 10분 캐시 */
 export async function loadCtx(): Promise<Ctx> {
   if (cached && Date.now() - cached.at < 60_000) return cached.ctx;
   const [days, flows, ml] = await Promise.all([loadRecentSnapshots(HISTORY_DAYS), loadRecentFlowSnapshots(HISTORY_DAYS), loadMlScores()]);
-  const ctx = { days, flows, ml };
+  const ctx: Ctx = {
+    days,
+    flows,
+    ml,
+    longDays: async () => {
+      if (longCache && Date.now() - longCache.at < 600_000) return longCache.days;
+      const d = await loadRecentSnapshots(30);
+      longCache = { at: Date.now(), days: d };
+      return d;
+    },
+  };
   cached = { at: Date.now(), ctx };
   return ctx;
 }
 
-const SUFFIX: Record<KrxMarket, string> = { KOSPI: ".KS", KOSDAQ: ".KQ" };
-export const stockHref = (c: Pick<Card, "code" | "market">) => `/stock/${c.code}${SUFFIX[c.market]}`;
+// ───────── 공통 ─────────
+const r1 = (v: number) => Math.round(v * 10) / 10;
+const r2 = (v: number) => Math.round(v * 100) / 100;
 const pct = (v: number, d = 1) => `${v > 0 ? "+" : ""}${v.toFixed(d)}%`;
-const eok = (won: number) => `${won > 0 ? "+" : won < 0 ? "-" : ""}${Math.round(Math.abs(won) / 1e8).toLocaleString("ko-KR")}억`;
-const gradeOf = (ctx: Ctx, code: string): "상위" | "주의" | null => {
-  if (!ctx.ml || ctx.ml.basDd !== ctx.days.at(-1)?.basDd) return null;
+const eokNum = (won: number) => Math.round(won / 1e8); // 억원 정수
+const eok = (won: number) => `${won > 0 ? "+" : won < 0 ? "-" : ""}${Math.abs(eokNum(won)).toLocaleString("ko-KR")}억`;
+const inMarket = (m: KrxMarket, want?: unknown) => !want || want === "ALL" || m === want;
+const clampDays = (n: unknown) => Math.min(5, Math.max(2, Math.round(Number(n) || 2)));
+const clampLimit = (n: unknown, def = 10) => Math.min(20, Math.max(1, Math.round(Number(n) || def)));
+const latest = (ctx: Ctx) => ctx.days.at(-1)?.basDd;
+
+function gradeOf(ctx: Ctx, code: string): "상위" | "주의" | null {
+  if (!ctx.ml || ctx.ml.basDd !== latest(ctx)) return null;
   const g = ctx.ml.rows.find((r) => r.code === code)?.g;
   return g === 1 ? "상위" : g === -1 ? "주의" : null;
-};
-
-type Market = "KOSPI" | "KOSDAQ" | "ALL";
-const inMarket = (m: KrxMarket, want?: Market) => !want || want === "ALL" || m === want;
-const clampDays = (n: unknown) => Math.min(5, Math.max(2, Math.round(Number(n) || 2)));
-const clampLimit = (n: unknown) => Math.min(20, Math.max(1, Math.round(Number(n) || 10)));
-const mlFilter = (ctx: Ctx, code: string, ml?: string) =>
+}
+const mlOk = (ctx: Ctx, code: string, ml?: unknown) =>
   !ml || ml === "any" || (ml === "top" && gradeOf(ctx, code) === "상위") || (ml === "caution" && gradeOf(ctx, code) === "주의");
 
+/** 반복되는 키를 빼서 토큰 절약: { columns, rows } */
+const table = (columns: string[], rows: (string | number | null)[][]) => ({ columns, rows });
+
+/** 결과 묶음 통계: 시장별 개수, 오늘 등락 평균·하락 비중, 거래대금 합, ML 분포 */
+function groupStats(ctx: Ctx, list: { code: string; market: KrxMarket; changePct?: number; tradeValue?: number }[]) {
+  const n = list.length || 1;
+  const chg = list.map((r) => r.changePct ?? 0);
+  return {
+    count: list.length,
+    byMarket: { 코스피: list.filter((r) => r.market === "KOSPI").length, 코스닥: list.filter((r) => r.market === "KOSDAQ").length },
+    todayAvgChangePct: r2(chg.reduce((a, b) => a + b, 0) / n),
+    todayDownShare: `${Math.round((chg.filter((c) => c < 0).length / n) * 100)}%`,
+    tradeValueSumEok: eokNum(list.reduce((a, r) => a + (r.tradeValue ?? 0), 0)),
+    ml: { 상위: list.filter((r) => gradeOf(ctx, r.code) === "상위").length, 주의: list.filter((r) => gradeOf(ctx, r.code) === "주의").length },
+  };
+}
+
+/** 과거 3년 연구(봉인 구간 제외)에서 같은 신호 뒤 성과 — 참고용 */
+function history(key: string) {
+  const s = (signalStats.stats as Record<string, unknown>)[key];
+  return s ? { ...(s as object), note: signalStats.meta.note } : null;
+}
+
+// ───────── 도구 ─────────
 function movers(ctx: Ctx, a: Record<string, unknown>): ToolResult {
   const n = clampDays(a.days);
   const dir = a.direction === "down" ? "down" : "up";
   const res = selectMovers(ctx.days.map((d) => d.rows), { enabled: true, streakDays: n, markets: { KOSPI: true, KOSDAQ: true } });
-  const all = res.filter((m) => inMarket(m.market, a.market as Market)).flatMap((m) => (dir === "up" ? m.up : m.down));
-  const list = all.filter((r) => mlFilter(ctx, r.code, a.ml as string)).sort((x, y) => (dir === "up" ? y.changePct - x.changePct : x.changePct - y.changePct));
+  const list = res
+    .filter((m) => inMarket(m.market, a.market))
+    .flatMap((m) => (dir === "up" ? m.up : m.down))
+    .filter((r) => mlOk(ctx, r.code, a.ml))
+    .sort((x, y) => (dir === "up" ? y.changePct - x.changePct : x.changePct - y.changePct));
   const top = list.slice(0, clampLimit(a.limit));
   const word = dir === "up" ? "상승" : "하락";
   return {
     data: {
-      basDd: ctx.days.at(-1)?.basDd,
-      condition: `정확히 ${n}거래일 연속 ${word}`,
-      total: list.length,
-      items: top.map((r) => ({ name: r.name, market: r.market, close: r.close, changePct: r.changePct, streakPct: +r.streakPct.toFixed(1), ml: gradeOf(ctx, r.code) })),
+      basDd: latest(ctx),
+      condition: `정확히 ${n}거래일 연속 ${word} (종가 기준)${a.ml && a.ml !== "any" ? `, ML ${a.ml === "top" ? "상위" : "주의"}` : ""}`,
+      stats: { ...groupStats(ctx, list), avgStreakPct: r1(list.reduce((s, r) => s + r.streakPct, 0) / (list.length || 1)) },
+      history: history(`price_${dir}_${n}`),
+      top: table(
+        ["종목", "시장", "종가", "오늘%", "누적%", "거래대금억", "ML"],
+        top.map((r: StreakRow) => [r.name, r.market, r.close, r.changePct, r1(r.streakPct), eokNum(r.tradeValue ?? 0), gradeOf(ctx, r.code)])
+      ),
     },
     cards: {
       title: `${n}일 연속 ${word} (${list.length}종목)`,
@@ -79,20 +127,25 @@ function flows(ctx: Ctx, a: Record<string, unknown>): ToolResult {
   const subject = (["individual", "foreign", "institution", "foreignInst"].includes(a.investor as string) ? a.investor : "foreign") as FlowSubject;
   const side = a.side === "sell" ? "sell" : "buy";
   const prices = ctx.days.at(-1)?.rows;
-  const res = selectFlowStreaks(ctx.flows, subject, n, prices);
-  const list = res
-    .filter((m) => inMarket(m.market, a.market as Market))
+  const priceMap = new Map((prices ?? []).map((p) => [p.code, p]));
+  const list = selectFlowStreaks(ctx.flows, subject, n, prices)
+    .filter((m) => inMarket(m.market, a.market))
     .flatMap((m) => (side === "buy" ? m.buy : m.sell))
-    .filter((r) => mlFilter(ctx, r.code, a.ml as string))
+    .filter((r) => mlOk(ctx, r.code, a.ml))
     .sort((x, y) => (side === "buy" ? y.lastValue - x.lastValue : x.lastValue - y.lastValue));
   const top = list.slice(0, clampLimit(a.limit));
   const word = side === "buy" ? "순매수" : "순매도";
+  const withValue = list.map((r) => ({ ...r, tradeValue: priceMap.get(r.code)?.tradeValue }));
   return {
     data: {
       basDd: ctx.flows.at(-1)?.basDd,
       condition: `${SUBJECT_LABEL[subject]} 정확히 ${n}거래일 연속 ${word} (금액 기준)`,
-      total: list.length,
-      items: top.map((r) => ({ name: r.name, market: r.market, close: r.close, changePct: r.changePct, lastDay: eok(r.lastValue), total: eok(r.sumValue), ml: gradeOf(ctx, r.code) })),
+      stats: { ...groupStats(ctx, withValue), sumNetEok: eokNum(list.reduce((s, r) => s + r.sumValue, 0)) },
+      history: subject === "foreignInst" || ![3, 5].includes(n) ? null : history(`flow_${subject}_${side}_${n}`),
+      top: table(
+        ["종목", "시장", "종가", "오늘%", "전일순매수억", "누적순매수억", "ML"],
+        top.map((r: FlowStreakRow) => [r.name, r.market, r.close ?? null, r.changePct ?? null, eokNum(r.lastValue), eokNum(r.sumValue), gradeOf(ctx, r.code)])
+      ),
     },
     cards: {
       title: `${SUBJECT_LABEL[subject]} ${n}일 연속 ${word} (${list.length}종목)`,
@@ -103,15 +156,21 @@ function flows(ctx: Ctx, a: Record<string, unknown>): ToolResult {
 
 function patterns(ctx: Ctx, a: Record<string, unknown>): ToolResult {
   const drop = [3, 5, 7].includes(Number(a.minDrop)) ? Number(a.minDrop) : 5;
-  const res = selectReversals(ctx.days, drop);
-  const list = res.filter((m) => inMarket(m.market, a.market as Market)).flatMap((m) => m.rows).filter((r) => mlFilter(ctx, r.code, a.ml as string));
+  const list = selectReversals(ctx.days, drop)
+    .filter((m) => inMarket(m.market, a.market))
+    .flatMap((m) => m.rows)
+    .filter((r) => mlOk(ctx, r.code, a.ml));
   const top = list.slice(0, clampLimit(a.limit));
   return {
     data: {
-      basDd: ctx.days.at(-1)?.basDd,
+      basDd: latest(ctx),
       condition: `반등 패턴(종가선): ① 전일 대비 -${drop}% 이상 하락 → ② 더 작은 하락 → ③ 상승하며 ①의 종가 위 마감`,
-      total: list.length,
-      items: top.map((r) => ({ name: r.name, market: r.market, days: r.candles.map((c) => c.changePct), close: r.close, ml: gradeOf(ctx, r.code) })),
+      stats: groupStats(ctx, list),
+      history: null, // 종가선 정의의 과거 성과는 아직 미측정 (연구는 이전 정의로 20일 뒤 약세였음 — 단정 금지)
+      top: table(
+        ["종목", "시장", "①%", "②%", "③%", "①종가대비%", "ML"],
+        top.map((r) => [r.name, r.market, r.candles[0].changePct, r.candles[1].changePct, r.candles[2].changePct, r1(r.recoverPct), gradeOf(ctx, r.code)])
+      ),
     },
     cards: {
       title: `반등 패턴 -${drop}% (${list.length}종목)`,
@@ -120,38 +179,58 @@ function patterns(ctx: Ctx, a: Record<string, unknown>): ToolResult {
   };
 }
 
-function findRow(ctx: Ctx, query: string): KrxDailyRow | null {
+function findRow(rows: KrxDailyRow[], query: string): KrxDailyRow | null {
   const q = query.replace(/\s+/g, "").toUpperCase();
-  const rows = ctx.days.at(-1)?.rows ?? [];
+  if (!q) return null;
+  const norm = (s: string) => s.replace(/\s+/g, "").toUpperCase();
   return (
     rows.find((r) => r.code === q) ??
-    rows.find((r) => r.name.replace(/\s+/g, "").toUpperCase() === q) ??
-    rows.filter((r) => isIndividualStock(r) && r.name.replace(/\s+/g, "").toUpperCase().includes(q)).sort((a, b) => (b.tradeValue ?? 0) - (a.tradeValue ?? 0))[0] ??
+    rows.find((r) => norm(r.name) === q) ??
+    rows.filter((r) => isIndividualStock(r) && norm(r.name).includes(q)).sort((x, y) => (y.tradeValue ?? 0) - (x.tradeValue ?? 0))[0] ??
     null
   );
 }
 
-function stock(ctx: Ctx, a: Record<string, unknown>): ToolResult {
-  const row = findRow(ctx, String(a.query ?? ""));
+const signStreak = (vals: number[]) => {
+  const s = Math.sign(vals.at(-1) ?? 0);
+  if (!s) return 0;
+  let n = 0;
+  for (let i = vals.length - 1; i >= 0 && Math.sign(vals[i]) === s; i--) n++;
+  return s * n;
+};
+
+async function stock(ctx: Ctx, a: Record<string, unknown>): Promise<ToolResult> {
+  const row = findRow(ctx.days.at(-1)?.rows ?? [], String(a.query ?? ""));
   if (!row) return { data: { error: "종목을 찾지 못했어요 (이름이나 6자리 코드로 다시)" } };
-  const history = ctx.days.map((d) => {
-    const r = d.rows.find((x) => x.code === row.code);
-    return r ? { date: d.basDd, close: r.close, changePct: r.changePct } : null;
-  });
-  const flowDays = ctx.flows.map((f) => {
-    const r = f.rows.find((x) => x.code === row.code);
-    return { date: f.basDd, 개인: r?.individual ? eok(r.individual[0]) : "0억", 외국인: r?.foreign ? eok(r.foreign[0]) : "0억", 기관: r?.institution ? eok(r.institution[0]) : "0억" };
-  });
+  const long = ctx.longDays ? await ctx.longDays() : ctx.days;
+  const series = long.map((d) => ({ dd: d.basDd, r: d.rows.find((x) => x.code === row.code) })).filter((e) => e.r) as { dd: string; r: KrxDailyRow }[];
+  const rets = series.map((e) => e.r.changePct);
+  const closes = series.map((e) => e.r.close);
+  const last20 = rets.slice(-20);
+  const mean = last20.reduce((s, v) => s + v, 0) / (last20.length || 1);
+  const vol20 = Math.sqrt(last20.reduce((s, v) => s + (v - mean) ** 2, 0) / Math.max(1, last20.length - 1));
+  const values = series.map((e) => e.r.tradeValue ?? 0);
+  const prevVals = values.slice(-21, -1).sort((x, y) => x - y);
+  const medVal = prevVals.length ? prevVals[Math.floor(prevVals.length / 2)] : 0;
+  const ma = (k: number) => (closes.length >= k ? closes.slice(-k).reduce((s, v) => s + v, 0) / k : null);
+  const flowOf = (key: "individual" | "foreign" | "institution") =>
+    ctx.flows.map((f) => f.rows.find((x) => x.code === row.code)?.[key]?.[0] ?? 0);
+  const inv = { 개인: flowOf("individual"), 외국인: flowOf("foreign"), 기관: flowOf("institution") };
+  const reversal = selectReversals(ctx.days, 3).some((m) => m.rows.some((r) => r.code === row.code));
   return {
     data: {
       name: row.name,
       market: row.market,
-      basDd: ctx.days.at(-1)?.basDd,
-      close: row.close,
-      changePct: row.changePct,
-      tradeValue: row.tradeValue ? eok(row.tradeValue).replace("+", "") : null,
-      recentDays: history.filter(Boolean),
-      investorNetBuy: flowDays,
+      basDd: latest(ctx),
+      today: { close: row.close, changePct: row.changePct, tradeValueEok: eokNum(row.tradeValue ?? 0), vsAvgTradeValue: medVal ? `${r1((row.tradeValue ?? 0) / medVal)}배 (직전 20일 중앙값 대비)` : null },
+      priceStreak: signStreak(rets), // +면 연속 상승 일수, −면 연속 하락 일수
+      returns: { "5일%": closes.length > 5 ? r1((row.close / closes.at(-6)! - 1) * 100) : null, "20일%": closes.length > 20 ? r1((row.close / closes.at(-21)! - 1) * 100) : null },
+      vsMovingAvg: { "5일선%": ma(5) ? r1((row.close / ma(5)! - 1) * 100) : null, "20일선%": ma(20) ? r1((row.close / ma(20)! - 1) * 100) : null },
+      volatility20dPct: r2(vol20),
+      recentDays: table(["날짜", "종가", "등락%"], series.slice(-6).map((e) => [e.dd, e.r.close, e.r.changePct])),
+      investorNetBuyEok: table(["날짜", "개인", "외국인", "기관"], ctx.flows.map((f, i) => [f.basDd, eokNum(inv.개인[i]), eokNum(inv.외국인[i]), eokNum(inv.기관[i])])),
+      investorStreak: { 개인: signStreak(inv.개인), 외국인: signStreak(inv.외국인), 기관: signStreak(inv.기관) }, // +순매수/−순매도 연속 일수 (최근 6일 안)
+      reversalPattern3: reversal,
       mlGrade: gradeOf(ctx, row.code) ?? "등급 없음(보통이거나 거래대금 10억 미만)",
     },
     cards: { title: row.name, items: [{ code: row.code, name: row.name, market: row.market, sub: `${row.close.toLocaleString("ko-KR")}원 ${pct(row.changePct, 2)}` }] },
@@ -160,64 +239,125 @@ function stock(ctx: Ctx, a: Record<string, unknown>): ToolResult {
 
 function summary(ctx: Ctx): ToolResult {
   const rows = ctx.days.map((d) => d.rows);
-  const streak: Record<string, unknown> = {};
+  const last = (ctx.days.at(-1)?.rows ?? []).filter(isIndividualStock);
+  const byMarket = (m: KrxMarket) => {
+    const xs = last.filter((r) => r.market === m);
+    return {
+      상승: xs.filter((r) => r.changePct > 0).length,
+      하락: xs.filter((r) => r.changePct < 0).length,
+      평균등락: r2(xs.reduce((s, r) => s + r.changePct, 0) / (xs.length || 1)),
+      거래대금합억: eokNum(xs.reduce((s, r) => s + (r.tradeValue ?? 0), 0)),
+    };
+  };
+  const streaks: Record<string, unknown> = {};
   for (const n of [2, 3, 4, 5]) {
     const r = selectMovers(rows, { enabled: true, streakDays: n, markets: { KOSPI: true, KOSDAQ: true } });
-    streak[`${n}일`] = Object.fromEntries(r.map((m) => [m.market, { 상승: m.up.length, 하락: m.down.length }]));
+    streaks[`${n}일`] = Object.fromEntries(r.map((m) => [m.market === "KOSPI" ? "코스피" : "코스닥", { 상승: m.up.length, 하락: m.down.length }]));
   }
   const flowCount = (s: FlowSubject) =>
-    Object.fromEntries(selectFlowStreaks(ctx.flows, s, 3, ctx.days.at(-1)?.rows).map((m) => [m.market, { 순매수: m.buy.length, 순매도: m.sell.length }]));
-  const last = ctx.days.at(-1)?.rows.filter(isIndividualStock) ?? [];
-  const up = last.filter((r) => r.changePct > 0).length;
-  const down = last.filter((r) => r.changePct < 0).length;
+    Object.fromEntries(selectFlowStreaks(ctx.flows, s, 3, ctx.days.at(-1)?.rows).map((m) => [m.market === "KOSPI" ? "코스피" : "코스닥", { 순매수: m.buy.length, 순매도: m.sell.length }]));
+  const topValue = [...last].sort((a, b) => (b.tradeValue ?? 0) - (a.tradeValue ?? 0)).slice(0, 5);
+  const gainers = [...last].filter((r) => (r.tradeValue ?? 0) >= 1e9).sort((a, b) => b.changePct - a.changePct).slice(0, 5);
+  const losers = [...last].filter((r) => (r.tradeValue ?? 0) >= 1e9).sort((a, b) => a.changePct - b.changePct).slice(0, 5);
   return {
     data: {
-      basDd: ctx.days.at(-1)?.basDd,
-      breadth: { 상승종목: up, 하락종목: down },
-      streaks: streak,
-      flows3days: { 외국인: flowCount("foreign"), 기관: flowCount("institution"), 외국인기관동시: flowCount("foreignInst") },
-      reversal5: selectReversals(ctx.days, 5).map((m) => ({ market: m.market, count: m.rows.length })),
+      basDd: latest(ctx),
+      market: { 코스피: byMarket("KOSPI"), 코스닥: byMarket("KOSDAQ") },
+      tradeValueTop5: table(["종목", "등락%", "거래대금억"], topValue.map((r) => [r.name, r.changePct, eokNum(r.tradeValue ?? 0)])),
+      gainersTop5_value10억이상: table(["종목", "등락%"], gainers.map((r) => [r.name, r.changePct])),
+      losersTop5_value10억이상: table(["종목", "등락%"], losers.map((r) => [r.name, r.changePct])),
+      priceStreaks: streaks,
+      investorStreaks3days: { 외국인: flowCount("foreign"), 기관: flowCount("institution"), 외국인기관동시: flowCount("foreignInst") },
+      reversalPattern5: Object.fromEntries(selectReversals(ctx.days, 5).map((m) => [m.market === "KOSPI" ? "코스피" : "코스닥", m.rows.length])),
       ml: ctx.ml ? { basDd: ctx.ml.basDd, 상위: ctx.ml.rows.filter((r) => r.g === 1).length, 주의: ctx.ml.rows.filter((r) => r.g === -1).length } : null,
     },
   };
 }
 
-export const TOOL_IMPL: Record<string, (ctx: Ctx, args: Record<string, unknown>) => ToolResult> = {
+/** 여러 조건을 겹쳐 거르는 만능 검색 (모든 조건 AND) */
+function screen(ctx: Ctx, a: Record<string, unknown>): ToolResult {
+  const last = (ctx.days.at(-1)?.rows ?? []).filter(isIndividualStock);
+  let codes = new Set(last.filter((r) => inMarket(r.market, a.market) && mlOk(ctx, r.code, a.ml)).map((r) => r.code));
+  const conds: string[] = [];
+  const keep = (set: Set<string>) => (codes = new Set([...codes].filter((c) => set.has(c))));
+  if (a.priceDirection && a.priceDays) {
+    const n = clampDays(a.priceDays);
+    const dir = a.priceDirection === "down" ? "down" : "up";
+    const r = selectMovers(ctx.days.map((d) => d.rows), { enabled: true, streakDays: n, markets: { KOSPI: true, KOSDAQ: true } });
+    keep(new Set(r.flatMap((m) => (dir === "up" ? m.up : m.down)).map((x) => x.code)));
+    conds.push(`${n}일 연속 ${dir === "up" ? "상승" : "하락"}`);
+  }
+  if (a.investor && a.investorSide && a.investorDays) {
+    const n = clampDays(a.investorDays);
+    const subject = a.investor as FlowSubject;
+    const side = a.investorSide === "sell" ? "sell" : "buy";
+    const r = selectFlowStreaks(ctx.flows, subject, n, ctx.days.at(-1)?.rows);
+    keep(new Set(r.flatMap((m) => (side === "buy" ? m.buy : m.sell)).map((x) => x.code)));
+    conds.push(`${SUBJECT_LABEL[subject] ?? subject} ${n}일 연속 ${side === "buy" ? "순매수" : "순매도"}`);
+  }
+  if (a.reversalMinDrop) {
+    const r = selectReversals(ctx.days, [3, 5, 7].includes(Number(a.reversalMinDrop)) ? Number(a.reversalMinDrop) : 5);
+    keep(new Set(r.flatMap((m) => m.rows).map((x) => x.code)));
+    conds.push(`반등 패턴 -${a.reversalMinDrop}%`);
+  }
+  if (a.minTradeValueEok) {
+    const min = Number(a.minTradeValueEok) * 1e8;
+    keep(new Set(last.filter((r) => (r.tradeValue ?? 0) >= min).map((r) => r.code)));
+    conds.push(`거래대금 ${a.minTradeValueEok}억 이상`);
+  }
+  if (a.todayChange === "up" || a.todayChange === "down") {
+    keep(new Set(last.filter((r) => (a.todayChange === "up" ? r.changePct > 0 : r.changePct < 0)).map((r) => r.code)));
+    conds.push(`오늘 ${a.todayChange === "up" ? "상승" : "하락"}`);
+  }
+  const sortBy = a.sortBy === "tradeValue" ? "tradeValue" : a.sortBy === "changeAsc" ? "changeAsc" : "changeDesc";
+  const list = last
+    .filter((r) => codes.has(r.code))
+    .sort((x, y) => (sortBy === "tradeValue" ? (y.tradeValue ?? 0) - (x.tradeValue ?? 0) : sortBy === "changeAsc" ? x.changePct - y.changePct : y.changePct - x.changePct));
+  const top = list.slice(0, clampLimit(a.limit));
+  return {
+    data: {
+      basDd: latest(ctx),
+      conditions: conds.length ? conds : ["조건 없음 (전체)"],
+      stats: groupStats(ctx, list),
+      top: table(["종목", "시장", "종가", "오늘%", "거래대금억", "ML"], top.map((r) => [r.name, r.market, r.close, r.changePct, eokNum(r.tradeValue ?? 0), gradeOf(ctx, r.code)])),
+    },
+    cards: {
+      title: `${conds.join(" + ") || "전체"} (${list.length}종목)`,
+      items: top.map((r) => ({ code: r.code, name: r.name, market: r.market, sub: `${pct(r.changePct, 2)}${gradeOf(ctx, r.code) ? ` · ML ${gradeOf(ctx, r.code)}` : ""}` })),
+    },
+  };
+}
+
+type Impl = (ctx: Ctx, args: Record<string, unknown>) => ToolResult | Promise<ToolResult>;
+export const TOOL_IMPL: Record<string, Impl> = {
   find_streak_movers: movers,
   find_investor_streaks: flows,
   find_reversal_patterns: patterns,
+  screen_stocks: screen,
   get_stock: stock,
   market_summary: (ctx) => summary(ctx),
 };
 
+// ───────── Gemini function declarations ─────────
 const S = (type: string, description: string, extra: Record<string, unknown> = {}) => ({ type, description, ...extra });
 const MARKET = S("STRING", "시장 (기본 ALL)", { enum: ["KOSPI", "KOSDAQ", "ALL"] });
 const ML = S("STRING", "ML 등급 필터: top=ML 상위 10%, caution=ML 주의 하위 10%, any=전체 (기본)", { enum: ["top", "caution", "any"] });
 const DAYS = S("INTEGER", "정확히 며칠 연속인지 (2~5)");
-const LIMIT = S("INTEGER", "보여줄 최대 종목 수 (기본 10, 최대 20)");
+const LIMIT = S("INTEGER", "표에 담을 최대 종목 수 (기본 10, 최대 20). 통계는 전체 기준");
+const INVESTOR = S("STRING", "individual=개인, foreign=외국인, institution=기관, foreignInst=외국인+기관 동시", {
+  enum: ["individual", "foreign", "institution", "foreignInst"],
+});
 
-/** Gemini function declarations */
 export const TOOL_DECLS = [
   {
     name: "find_streak_movers",
-    description: "국장 개별주 중 '정확히 N거래일 연속' 상승 또는 하락한 종목 (종가 기준 등락률)",
+    description: "국장 개별주 중 '정확히 N거래일 연속' 상승/하락 종목. 묶음 통계(시장별 수, 오늘 평균 등락, 하락 비중, ML 분포)와 과거 같은 신호 뒤 성과(history) 포함",
     parameters: { type: "OBJECT", properties: { direction: S("STRING", "up=연속 상승, down=연속 하락", { enum: ["up", "down"] }), days: DAYS, market: MARKET, ml: ML, limit: LIMIT }, required: ["direction", "days"] },
   },
   {
     name: "find_investor_streaks",
-    description: "투자자별 '정확히 N거래일 연속' 순매수 또는 순매도 종목 (금액 기준). foreignInst는 외국인·기관이 매일 둘 다 같은 방향",
-    parameters: {
-      type: "OBJECT",
-      properties: {
-        investor: S("STRING", "individual=개인, foreign=외국인, institution=기관, foreignInst=외국인+기관 동시", { enum: ["individual", "foreign", "institution", "foreignInst"] }),
-        side: S("STRING", "buy=순매수, sell=순매도", { enum: ["buy", "sell"] }),
-        days: DAYS,
-        market: MARKET,
-        ml: ML,
-        limit: LIMIT,
-      },
-      required: ["investor", "side", "days"],
-    },
+    description: "투자자별 '정확히 N거래일 연속' 순매수/순매도 종목 (금액 기준). 묶음 통계·누적 순매수 합·과거 성과(3·5일, 개별 투자자만) 포함",
+    parameters: { type: "OBJECT", properties: { investor: INVESTOR, side: S("STRING", "buy=순매수, sell=순매도", { enum: ["buy", "sell"] }), days: DAYS, market: MARKET, ml: ML, limit: LIMIT }, required: ["investor", "side", "days"] },
   },
   {
     name: "find_reversal_patterns",
@@ -225,13 +365,35 @@ export const TOOL_DECLS = [
     parameters: { type: "OBJECT", properties: { minDrop: S("INTEGER", "①의 최소 하락폭 % (3, 5, 7 중)", { enum: [3, 5, 7] }), market: MARKET, ml: ML, limit: LIMIT }, required: [] },
   },
   {
+    name: "screen_stocks",
+    description: "여러 조건을 동시에(AND) 만족하는 종목 검색. 예: 외국인 3일 연속 순매수 + 가격 3일 연속 상승 + 거래대금 100억 이상. 쓰지 않는 조건은 비워 둬",
+    parameters: {
+      type: "OBJECT",
+      properties: {
+        priceDirection: S("STRING", "가격 연속 방향", { enum: ["up", "down"] }),
+        priceDays: S("INTEGER", "가격 정확히 N일 연속 (2~5)"),
+        investor: INVESTOR,
+        investorSide: S("STRING", "buy=순매수, sell=순매도", { enum: ["buy", "sell"] }),
+        investorDays: S("INTEGER", "수급 정확히 N일 연속 (2~5)"),
+        reversalMinDrop: S("INTEGER", "반등 패턴 ① 최소 하락폭 (3, 5, 7)", { enum: [3, 5, 7] }),
+        minTradeValueEok: S("INTEGER", "오늘 거래대금 최소 (억원)"),
+        todayChange: S("STRING", "오늘 상승/하락만", { enum: ["up", "down"] }),
+        market: MARKET,
+        ml: ML,
+        sortBy: S("STRING", "정렬: changeDesc=오늘 상승률 높은 순(기본), changeAsc=하락률 큰 순, tradeValue=거래대금 순", { enum: ["changeDesc", "changeAsc", "tradeValue"] }),
+        limit: LIMIT,
+      },
+      required: [],
+    },
+  },
+  {
     name: "get_stock",
-    description: "한 종목의 최근 6거래일 종가·등락률, 최근 6거래일 개인·외국인·기관 순매수 금액, ML 등급",
+    description: "한 종목 깊이 보기: 오늘 시세·평소 대비 거래대금, 가격 연속일수, 5·20일 수익률, 5·20일선 이격, 20일 변동성, 최근 6일 종가·투자자별 순매수(억), 투자자별 연속일수, 반등 패턴 여부, ML 등급",
     parameters: { type: "OBJECT", properties: { query: S("STRING", "종목명 또는 6자리 종목코드") }, required: ["query"] },
   },
   {
     name: "market_summary",
-    description: "오늘(마지막 거래일) 장 요약: 상승·하락 종목 수, 2~5일 연속 상승·하락 수, 3일 연속 수급 수, 반등 패턴 수, ML 상위·주의 수",
+    description: "오늘(마지막 거래일) 장 요약: 시장별 상승·하락 수·평균 등락·거래대금, 거래대금 상위 5, 상승·하락 상위 5, 2~5일 연속 수, 3일 연속 수급 수, 반등 패턴 수, ML 상위·주의 수",
     parameters: { type: "OBJECT", properties: {}, required: [] },
   },
 ];
