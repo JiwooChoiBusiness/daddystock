@@ -46,6 +46,22 @@ async function modelChain(): Promise<string[]> {
 
 export const __test = { rankModel };
 
+/** 관리자용: 이 키로 쓸 수 있는 generateContent 모델 이름 전체 (모델 순서 정할 때 확인용) */
+export async function listAvailableModels(): Promise<{ id: string; displayName?: string }[]> {
+  for (const key of apiKeys()) {
+    const res = await fetch(`${BASE}?pageSize=200`, { headers: { "x-goog-api-key": key }, signal: AbortSignal.timeout(10_000) });
+    if (!res.ok) continue;
+    const body = (await res.json()) as { models?: { name: string; displayName?: string; supportedGenerationMethods?: string[] }[] };
+    return (body.models ?? [])
+      .filter((m) => m.supportedGenerationMethods?.includes("generateContent"))
+      .map((m) => ({ id: m.name.replace(/^models\//, ""), displayName: m.displayName }));
+  }
+  throw new Error("모델 목록을 가져오지 못했어요");
+}
+
+/** 지금 쓰는 모델 순서 */
+export const currentModelChain = () => modelChain();
+
 const SYSTEM = `너는 'daddystock' 국장 대시보드의 데이터 비서야. 사용자는 한국 주식을 보는 아버지와 아들이야.
 규칙:
 - 숫자·종목은 반드시 도구 결과에서만 말해. 도구에 없는 시세·뉴스·전망은 지어내지 마. 모르면 "데이터에 없어요"라고 해.
@@ -85,8 +101,8 @@ async function call(model: string, key: string, contents: Content[]) {
     }),
     signal: AbortSignal.timeout(25_000),
   });
-  // 한도(429)·과부하(503)·없는 모델(404, 이름 변경) → 다음 모델로
-  if (res.status === 429 || res.status === 503 || res.status === 404) throw new RateLimited(`${model} ${res.status}`);
+  // 한도(429)·서버 오류(500/502/503/504)·없는 모델(404, 이름 변경) → 다음 모델로
+  if ([404, 429, 500, 502, 503, 504].includes(res.status)) throw new RateLimited(`${model} ${res.status}`);
   const body = (await res.json().catch(() => ({}))) as {
     candidates?: { content?: Content }[];
     usageMetadata?: { totalTokenCount?: number };

@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { ask, assistantConfigured, RateLimited, type ChatTurn } from "@/lib/assistant/gemini";
+import { ask, assistantConfigured, currentModelChain, listAvailableModels, RateLimited, type ChatTurn } from "@/lib/assistant/gemini";
 import { hitCounter, storeEnabled } from "@/lib/server/objectStore";
 
 // 데이터 비서 (Gemini 함수 호출). body: { history: ChatTurn[] } — 마지막이 이번 질문.
@@ -54,7 +54,16 @@ export async function POST(req: NextRequest) {
   }
 }
 
-/** 화면이 버튼을 보여줄지 판단 (키 설정 여부만) */
-export async function GET() {
+/** 화면이 버튼을 보여줄지 판단 (키 설정 여부만). 관리자(Bearer CRON_SECRET) + ?models=1 이면 모델 목록·현재 순서 */
+export async function GET(req: NextRequest) {
+  const admin = !!process.env.CRON_SECRET && req.headers.get("authorization") === `Bearer ${process.env.CRON_SECRET}`;
+  if (admin && req.nextUrl.searchParams.get("models") === "1" && assistantConfigured()) {
+    try {
+      const [available, chain] = await Promise.all([listAvailableModels(), currentModelChain()]);
+      return NextResponse.json({ chain, available });
+    } catch (e) {
+      return NextResponse.json({ error: String(e) }, { status: 502 });
+    }
+  }
   return NextResponse.json({ configured: assistantConfigured() });
 }
