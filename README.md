@@ -50,24 +50,11 @@ components/       차트·검색·관심종목·설정 UI
 data/krx.json     KRX 전 종목 한글 인덱스 (생성 파일)
 ```
 
-## 푸시 알림 (설정 방법)
+## 알림·예약 작업
 
-목표가/손절가 도달(장중 10분 간격)과 골든/데드크로스 확정(장 마감 후)을 휴대폰 푸시로 알려준다.
-GitHub Actions 스케줄러(`.github/workflows/alerts.yml`) → `/api/cron/scan` → web-push 발송 구조.
-
-최초 1회 설정:
-
-1. **Vercel Blob**: Vercel 대시보드 → daddystock 프로젝트 → Storage → Create Database → Blob →
-   생성 후 Connect (BLOB_READ_WRITE_TOKEN이 자동 주입됨)
-2. **환경변수**: Vercel → Settings → Environment Variables에 아래 5개 추가 후 Redeploy
-   (`.env.local`에 생성해 둔 값 사용 — 이 파일은 커밋되지 않음):
-   `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`, `CRON_SECRET`, `NEXT_PUBLIC_VAPID_PUBLIC_KEY`
-3. **GitHub 시크릿**: 저장소 → Settings → Secrets and variables → Actions → New repository secret →
-   이름 `CRON_SECRET`, 값은 2번과 동일
-4. 휴대폰에서 사이트 접속 (아이폰은 **홈 화면에 추가 후 그 아이콘으로 열기** — iOS 정책상 필수) →
-   설정 → 알림 켜기 → "테스트 알림 보내기"로 확인
-
-로컬 개발: `.env.local`만 있으면 됨 — 기기 저장소는 `.push-store/` 파일 폴백 사용.
+- 알림은 **카카오톡 저녁 알림** 하나 (웹 푸시는 2026-12에 없앰 — `public/sw.js`는 예전 기기의 서비스 워커를 스스로 해제하는 용도로만 남김)
+- 예약 실행은 모두 **Vercel Cron** (`vercel.json`) — GitHub Actions 워크플로는 수동 실행 전용
+- 서버 저장소: Upstash Redis (`lib/server/objectStore.ts`, 환경변수 `KV_REST_API_URL`/`KV_REST_API_TOKEN`)
 
 ## 로드맵
 

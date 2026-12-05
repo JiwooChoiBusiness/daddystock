@@ -5,9 +5,8 @@
 # 필요 시크릿: CRON_SECRET
 name: evening
 
+# 예약 실행은 Vercel Cron(vercel.json)이 맡는다 — 여기는 수동 실행 전용 (중복 호출 방지)
 on:
-  schedule:
-    - cron: "10 7 * * 1-5" # 07:10 UTC 월~금 = 16:10 KST
   workflow_dispatch:
     inputs:
       force:

@@ -2,7 +2,6 @@ import type { Metadata, Viewport } from "next";
 import "./globals.css";
 import BottomTabBar from "@/components/ui/BottomTabBar";
 import ThemeApplier from "@/components/ui/ThemeApplier";
-import PushSync from "@/components/ui/PushSync";
 
 export const metadata: Metadata = {
   title: "추세 대시보드",
@@ -38,7 +37,6 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       </head>
       <body className="mx-auto min-h-dvh max-w-3xl pb-24 pt-[env(safe-area-inset-top)]">
         <ThemeApplier />
-        <PushSync />
         {children}
         <BottomTabBar />
       </body>

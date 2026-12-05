@@ -23,15 +23,6 @@ import {
 } from "@/lib/storage/signalOverrides";
 import { MAX_MA_LINES } from "@/lib/presets";
 import type { MaConfig } from "@/lib/types";
-import {
-  EMPTY_PUSH,
-  PUSH_KEY,
-  disablePush,
-  enablePush,
-  pushSupported,
-  sendTestPush,
-  type PushState,
-} from "@/lib/push/client";
 
 // 가져오기 페이로드 정화: 잘못된 JSON이 localStorage에 영속돼 앱 전역이 깨지는 것을 방지
 function sanitizeLevels(raw: unknown): LevelsMap | null {
@@ -200,36 +191,6 @@ export default function SettingsPage() {
   const stored = useStorageValue<Partial<DashSettings>>(SETTINGS_KEY, EMPTY_STORED_SETTINGS);
   const settings = mergeSettings(stored);
   const [toast, setToast] = useState<string | null>(null);
-  const push = useStorageValue<PushState>(PUSH_KEY, EMPTY_PUSH);
-  const [pushBusy, setPushBusy] = useState(false);
-
-  async function onTogglePush() {
-    if (pushBusy) return;
-    setPushBusy(true);
-    try {
-      if (push.enabled) {
-        await disablePush();
-        showToast("알림을 껐어요");
-      } else {
-        const result = await enablePush();
-        showToast(result.ok ? "알림을 켰어요" : result.reason);
-      }
-    } finally {
-      setPushBusy(false);
-    }
-  }
-
-  async function onTestPush() {
-    if (pushBusy) return;
-    setPushBusy(true);
-    try {
-      const ok = await sendTestPush();
-      showToast(ok ? "테스트 알림을 보냈어요 — 잠시 후 도착해요" : "발송에 실패했어요");
-    } finally {
-      setPushBusy(false);
-    }
-  }
-
   function update(patch: Partial<DashSettings>) {
     saveSettings({ ...settings, ...patch });
   }
@@ -336,44 +297,10 @@ export default function SettingsPage() {
         </div>
       </section>
 
-      {/* 푸시 알림 */}
+      {/* 알림 (카카오톡) */}
       <section className="mt-6">
         <h2 className="text-[13px] font-medium text-secondary">알림</h2>
         <KakaoSection onToast={showToast} />
-        <div className="mt-2 rounded-2xl bg-surface p-4">
-          <div className="flex items-center justify-between">
-            <div>
-              <div className="text-[15px]">푸시 알림</div>
-              <p className="mt-0.5 text-[12px] text-tertiary">
-                목표가·손절가 도달과 골든/데드크로스 확정을 알려드려요
-              </p>
-            </div>
-            <button
-              onClick={onTogglePush}
-              disabled={pushBusy}
-              className={`h-9 shrink-0 rounded-full px-4 text-[13px] font-semibold disabled:opacity-50 ${
-                push.enabled ? "bg-accent text-white" : "bg-fill text-primary"
-              }`}
-            >
-              {push.enabled ? "켜짐" : "켜기"}
-            </button>
-          </div>
-          {push.enabled && (
-            <button
-              onClick={onTestPush}
-              disabled={pushBusy}
-              className="mt-3 h-10 w-full rounded-xl bg-base text-[13px] font-semibold text-secondary disabled:opacity-50"
-            >
-              테스트 알림 보내기
-            </button>
-          )}
-          {!pushSupported() && (
-            <p className="mt-3 border-t border-subtle pt-3 text-[12px] text-tertiary">
-              아이폰은 사파리에서 <b>공유 → 홈 화면에 추가</b> 후, 홈 화면 아이콘으로 열어야 알림을
-              켤 수 있어요
-            </p>
-          )}
-        </div>
       </section>
 
       {/* 신호 감지 */}
