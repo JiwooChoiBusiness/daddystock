@@ -1,12 +1,14 @@
 // Gemini 함수 호출(도구 사용) 루프 (서버 전용).
-// 키 1개 · 모델 체인: 한도(429)·과부하(503)면 같은 키로 다음(가벼운) 모델로 넘어간다.
-// 환경변수: GEMINI_API_KEY (필수), GEMINI_MODELS (선택, 쉼표 구분·앞이 우선).
+// 키 체인 × 모델 체인: 좋은 모델부터, 그 모델을 키 순서대로 시도. 한도(429)·과부하(503)·없는 모델(404)·키 오류면 다음으로.
+// 환경변수: GEMINI_API_KEY (필수, 여러 개면 쉼표로 이어서 — 앞이 우선), GEMINI_MODELS (선택, 쉼표 구분·앞이 우선).
 // GEMINI_MODELS가 없으면 모델 목록 API로 쓸 수 있는 Flash 계열을 찾아 최신순 체인을 만든다 (모델 이름이 자주 바뀌어서).
 import { loadCtx, TOOL_DECLS, TOOL_IMPL, type ToolResult } from "./tools";
 
 const BASE = "https://generativelanguage.googleapis.com/v1beta/models";
 
-export const assistantConfigured = () => !!process.env.GEMINI_API_KEY;
+const apiKeys = () => (process.env.GEMINI_API_KEY ?? "").split(",").map((k) => k.trim()).filter(Boolean);
+
+export const assistantConfigured = () => apiKeys().length > 0;
 
 let modelCache: { at: number; list: string[] } | null = null;
 
@@ -20,11 +22,12 @@ async function modelChain(): Promise<string[]> {
   const fixed = (process.env.GEMINI_MODELS ?? "").split(",").map((m) => m.trim()).filter(Boolean);
   if (fixed.length) return fixed;
   if (modelCache && Date.now() - modelCache.at < 6 * 3600_000) return modelCache.list;
-  const res = await fetch(`${BASE}?pageSize=200`, {
-    headers: { "x-goog-api-key": process.env.GEMINI_API_KEY! },
-    signal: AbortSignal.timeout(10_000),
-  });
-  if (!res.ok) throw new Error(`gemini models ${res.status}`);
+  let res: Response | null = null;
+  for (const key of apiKeys()) {
+    res = await fetch(`${BASE}?pageSize=200`, { headers: { "x-goog-api-key": key }, signal: AbortSignal.timeout(10_000) });
+    if (res.ok) break;
+  }
+  if (!res?.ok) throw new Error(`gemini models ${res?.status}`);
   const body = (await res.json()) as { models?: { name: string; supportedGenerationMethods?: string[] }[] };
   const list = (body.models ?? [])
     .filter((m) => m.supportedGenerationMethods?.includes("generateContent"))
@@ -69,10 +72,10 @@ type Content = { role: "user" | "model"; parts: Part[] };
 
 class RateLimited extends Error {}
 
-async function call(model: string, contents: Content[]) {
+async function call(model: string, key: string, contents: Content[]) {
   const res = await fetch(`${BASE}/${encodeURIComponent(model)}:generateContent`, {
     method: "POST",
-    headers: { "x-goog-api-key": process.env.GEMINI_API_KEY!, "Content-Type": "application/json" },
+    headers: { "x-goog-api-key": key, "Content-Type": "application/json" },
     body: JSON.stringify({
       systemInstruction: { parts: [{ text: SYSTEM }] },
       contents,
@@ -88,6 +91,9 @@ async function call(model: string, contents: Content[]) {
     usageMetadata?: { totalTokenCount?: number };
     error?: { message?: string };
   };
+  // 키 문제(만료·삭제·권한) → 다음 키로
+  if (res.status === 401 || res.status === 403 || (res.status === 400 && /api key/i.test(body.error?.message ?? "")))
+    throw new RateLimited(`key ${res.status}`);
   if (!res.ok) throw new Error(`gemini ${res.status}: ${body.error?.message?.slice(0, 160) ?? ""}`);
   return { content: body.candidates?.[0]?.content ?? { role: "model" as const, parts: [] }, tokens: body.usageMetadata?.totalTokenCount ?? 0 };
 }
@@ -109,8 +115,9 @@ export async function ask(history: ChatTurn[]): Promise<AssistantReply> {
     parts: [{ text: t.role === "assistant" && t.lastQuery ? `${t.text}\n[직전 조회: ${t.lastQuery}]` : t.text }],
   }));
 
+  const tries = models.flatMap((model) => apiKeys().map((key) => ({ model, key })));
   let lastErr: unknown;
-  for (const model of models) {
+  for (const { model, key } of tries) {
     try {
       const ctx = await loadCtx();
       const convo = [...contents];
@@ -118,7 +125,7 @@ export async function ask(history: ChatTurn[]): Promise<AssistantReply> {
       let lastQuery: string | undefined;
       let tokens = 0;
       for (let step = 0; step < 4; step++) {
-        const { content, tokens: t } = await call(model, convo);
+        const { content, tokens: t } = await call(model, key, convo);
         tokens += t;
         const calls = content.parts.filter((p) => p.functionCall);
         if (calls.length === 0) {
@@ -140,7 +147,7 @@ export async function ask(history: ChatTurn[]): Promise<AssistantReply> {
       return { text: "조회가 너무 길어졌어요. 질문을 조금 좁혀 주세요.", cards, lastQuery, model, tokens };
     } catch (e) {
       lastErr = e;
-      if (e instanceof RateLimited) continue; // 같은 키로 다음 모델
+      if (e instanceof RateLimited) continue; // 다음 키 → 다음 모델
       throw e;
     }
   }

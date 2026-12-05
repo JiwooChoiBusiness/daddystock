@@ -79,5 +79,5 @@ describe.skipIf(!has)("ML 피처·점수 Python ↔ TypeScript 대조", () => {
     expect(compared).toBeGreaterThan(1000);
     expect(feats.size).toBe(parity.rows.length);
     expect(scoreMismatch / compared).toBeLessThan(0.01);
-  });
+  }, 30_000); // 1,600여 종목 × 130일 계산 — 기기 부하에 따라 5초를 넘길 수 있음
 });
