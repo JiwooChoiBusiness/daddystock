@@ -490,7 +490,7 @@ export const TOOL_DECLS = [
 ];
 
 // ───────── 생각 과정 표시용: 도구 호출을 사람이 읽는 한 줄로 ─────────
-const TOOL_TITLE: Record<string, string> = {
+export const TOOL_TITLE: Record<string, string> = {
   find_streak_movers: "연속 상승·하락 종목 찾기",
   find_investor_streaks: "투자자 연속 수급 찾기",
   find_reversal_patterns: "반등 패턴 찾기",

@@ -2,7 +2,7 @@
 // 키 체인 × 모델 체인: 좋은 모델부터, 그 모델을 키 순서대로 시도. 한도(429)·과부하(503)·없는 모델(404)·키 오류면 다음으로.
 // 환경변수: GEMINI_API_KEY (필수, 여러 개면 쉼표로 이어서 — 앞이 우선), GEMINI_MODELS (선택, 쉼표 구분·앞이 우선).
 // GEMINI_MODELS가 없으면 모델 목록 API로 쓸 수 있는 Flash 계열을 찾아 최신순 체인을 만든다 (모델 이름이 자주 바뀌어서).
-import { describeToolStep, loadCtx, TOOL_DECLS, TOOL_IMPL, type ToolResult, type ToolStep } from "./tools";
+import { describeToolStep, loadCtx, TOOL_DECLS, TOOL_IMPL, TOOL_TITLE, type ToolResult, type ToolStep } from "./tools";
 
 const BASE = "https://generativelanguage.googleapis.com/v1beta/models";
 
@@ -90,23 +90,36 @@ type Content = { role: "user" | "model"; parts: Part[] };
 
 class RateLimited extends Error {}
 
-/** 생각 요약(thought summary)을 지원하지 않는 모델 — 한 번 거절되면 그 모델은 생각 요약 없이 */
+/** 생각 설정을 거절한 모델 — 생각 강도(low) 거절 → 강도 없이, 생각 요약 거절 → 요약 없이 */
+const noLevel = new Set<string>();
 const noThoughts = new Set<string>();
 
-async function call(model: string, key: string, contents: Content[]): Promise<{ content: Content; tokens: number }> {
+async function call(model: string, key: string, contents: Content[], timeoutMs = 30_000): Promise<{ content: Content; tokens: number }> {
   const thoughts = !noThoughts.has(model);
-  const res = await fetch(`${BASE}/${encodeURIComponent(model)}:generateContent`, {
-    method: "POST",
-    headers: { "x-goog-api-key": key, "Content-Type": "application/json" },
-    body: JSON.stringify({
-      systemInstruction: { parts: [{ text: SYSTEM }] },
-      contents,
-      tools: [{ functionDeclarations: TOOL_DECLS }],
-      // 생각 토큰도 출력 한도에 포함되는 모델이 있어 넉넉히
-      generationConfig: { temperature: 0.2, maxOutputTokens: 4096, ...(thoughts ? { thinkingConfig: { includeThoughts: true } } : {}) },
-    }),
-    signal: AbortSignal.timeout(30_000),
-  });
+  const level = thoughts && !noLevel.has(model);
+  let res: Response;
+  try {
+    res = await fetch(`${BASE}/${encodeURIComponent(model)}:generateContent`, {
+      method: "POST",
+      headers: { "x-goog-api-key": key, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: SYSTEM }] },
+        contents,
+        tools: [{ functionDeclarations: TOOL_DECLS }],
+        // 생각은 짧게(low) — 길게 생각하면 30초를 넘김. 생각 토큰이 출력 한도에 들어가는 모델이 있어 여유 있게
+        generationConfig: {
+          temperature: 0.2,
+          maxOutputTokens: 2048,
+          ...(thoughts ? { thinkingConfig: { includeThoughts: true, ...(level ? { thinkingLevel: "low" } : {}) } } : {}),
+        },
+      }),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+  } catch (e) {
+    // 시간 초과 → 다음 모델로
+    if ((e as Error).name === "TimeoutError" || (e as Error).name === "AbortError") throw new RateLimited(`${model} timeout`);
+    throw e;
+  }
   // 한도(429)·서버 오류(500/502/503/504)·없는 모델(404, 이름 변경) → 다음 모델로
   if ([404, 429, 500, 502, 503, 504].includes(res.status)) throw new RateLimited(`${model} ${res.status}`);
   const body = (await res.json().catch(() => ({}))) as {
@@ -118,8 +131,9 @@ async function call(model: string, key: string, contents: Content[]): Promise<{ 
   if (res.status === 401 || res.status === 403 || (res.status === 400 && /api key/i.test(body.error?.message ?? "")))
     throw new RateLimited(`key ${res.status}`);
   if (res.status === 400 && thoughts && /think/i.test(body.error?.message ?? "")) {
-    noThoughts.add(model);
-    return call(model, key, contents);
+    if (level) noLevel.add(model);
+    else noThoughts.add(model);
+    return call(model, key, contents, timeoutMs);
   }
   if (!res.ok) throw new Error(`gemini ${res.status}: ${body.error?.message?.slice(0, 160) ?? ""}`);
   return { content: body.candidates?.[0]?.content ?? { role: "model" as const, parts: [] }, tokens: body.usageMetadata?.totalTokenCount ?? 0 };
@@ -143,18 +157,61 @@ export interface AssistantReply {
 
 const failNote = (e: unknown) => {
   const m = /(\d{3})/.exec(String(e))?.[1];
+  if (/timeout/.test(String(e))) return "시간 초과";
   return m === "429" ? "사용 한도" : m === "404" ? "모델 없음" : m && m.startsWith("5") ? "서버 오류" : m === "401" || m === "403" ? "키 오류" : "응답 실패";
 };
+
+const HANGUL = /[가-힣]/g;
+
+/** 생각 요약(대개 영어)을 한국어로 — 도구 이름은 우리말로 먼저 바꾸고, 실패하면 원문 */
+async function toKorean(text: string, model: string, key: string): Promise<string> {
+  let t = text;
+  for (const [name, title] of Object.entries(TOOL_TITLE)) t = t.split(`\`${name}\``).join(`'${title}'`).split(name).join(`'${title}'`);
+  if ((t.match(HANGUL)?.length ?? 0) > t.length * 0.2) return t;
+  try {
+    const res = await fetch(`${BASE}/${encodeURIComponent(model)}:generateContent`, {
+      method: "POST",
+      headers: { "x-goog-api-key": key, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        systemInstruction: {
+          parts: [
+            {
+              text: "아래는 한국 주식 데이터 비서 AI의 내부 생각 요약이야. 자연스러운 한국어로 옮겨. 영어 매개변수 이름(investorDays, minAvgTradeValueEok 등)은 쉬운 우리말로 풀어 써. **굵은 소제목**과 문단은 유지하고, 번역문만 출력해.",
+            },
+          ],
+        },
+        contents: [{ role: "user", parts: [{ text: t }] }],
+        generationConfig: { temperature: 0, maxOutputTokens: 1500 },
+      }),
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) return t;
+    const body = (await res.json()) as { candidates?: { content?: Content }[] };
+    const out = (body.candidates?.[0]?.content?.parts ?? []).filter((p) => !p.thought).map((p) => p.text ?? "").join("").trim();
+    return out || t;
+  } catch {
+    return t;
+  }
+}
 
 /** history: 최근 대화 (오래된 → 최근), 마지막이 이번 질문 */
 export async function ask(history: ChatTurn[], opts: { model?: string; onStep?: (s: Step) => void } = {}): Promise<AssistantReply> {
   const started = Date.now();
+  const deadline = started + 55_000; // 서버 함수 제한(60초) 안에 끝내기
   const steps: Step[] = [];
-  const emit = (s: Step) => {
-    steps.push(s);
-    opts.onStep?.(s);
+  // 단계는 순서대로 내보낸다 (생각 번역을 기다리는 동안에도 조회·다음 호출은 계속 진행)
+  let chain: Promise<void> = Promise.resolve();
+  const later = (make: () => Step | Promise<Step>) => {
+    chain = chain
+      .then(async () => {
+        const s = await make();
+        steps.push(s);
+        opts.onStep?.(s);
+      })
+      .catch(() => {});
   };
   const models = opts.model ? [opts.model] : await modelChain();
+  const translator = models[models.length - 1]; // 가장 가벼운 모델로 번역
   const turns = history.slice(-8); // 오래된 턴은 잘라서 토큰 일정하게
   const contents: Content[] = turns.map((t) => ({
     role: t.role === "user" ? "user" : "model",
@@ -165,7 +222,10 @@ export async function ask(history: ChatTurn[], opts: { model?: string; onStep?: 
   let lastErr: unknown;
   let prevModel: string | null = null;
   for (const { model, key } of tries) {
-    if (model !== prevModel) emit({ type: "model", model, ...(prevModel ? { note: `${prevModel} ${failNote(lastErr)} → 다음 모델로` } : {}) });
+    if (model !== prevModel) {
+      const note = prevModel ? `${prevModel} ${failNote(lastErr)} → 다음 모델로` : undefined;
+      later(() => ({ type: "model", model, ...(note ? { note } : {}) }));
+    }
     prevModel = model;
     try {
       const ctx = await loadCtx();
@@ -175,9 +235,15 @@ export async function ask(history: ChatTurn[], opts: { model?: string; onStep?: 
       let tokens = 0;
       let listSeen = false;
       for (let step = 0; step < 4; step++) {
-        const { content, tokens: t } = await call(model, key, convo);
+        const remaining = deadline - Date.now();
+        if (remaining < 6_000) throw new Error("시간 초과");
+        const { content, tokens: t } = await call(model, key, convo, Math.min(30_000, remaining));
         tokens += t;
-        for (const p of content.parts) if (p.thought && p.text?.trim()) emit({ type: "thought", text: p.text.trim() });
+        for (const p of content.parts) {
+          if (!p.thought || !p.text?.trim()) continue;
+          const ko = toKorean(p.text.trim(), translator, key); // 바로 시작해 두고 순서만 맞춰 내보냄
+          later(async () => ({ type: "thought", text: await ko }));
+        }
         const calls = content.parts.filter((p) => p.functionCall);
         if (calls.length === 0) {
           // 생각 요약은 빼고, 대화 기록의 내부 메모를 흉내 내 붙이는 경우도 잘라낸다
@@ -187,6 +253,7 @@ export async function ask(history: ChatTurn[], opts: { model?: string; onStep?: 
             .join("")
             .replace(/\s*\[직전 조회:[\s\S]*$/, "")
             .trim();
+          await chain;
           return { text: text || "답을 만들지 못했어요. 다르게 물어봐 주세요.", cards, lastQuery, model, tokens, steps, elapsedMs: Date.now() - started };
         }
         convo.push(content); // 모델 응답 그대로 (서명 등 포함)
@@ -195,7 +262,8 @@ export async function ask(history: ChatTurn[], opts: { model?: string; onStep?: 
           const { name, args = {} } = p.functionCall!;
           const impl = TOOL_IMPL[name];
           const result = impl ? await impl(ctx, args) : { data: { error: `알 수 없는 도구 ${name}` } };
-          emit({ type: "tool", ...describeToolStep(name, args, result.data) });
+          const toolStep = describeToolStep(name, args, result.data);
+          later(() => ({ type: "tool", ...toolStep }));
           // 목록 조회가 있었으면 그 카드·조건을 유지 (같은 턴에 get_stock으로 한 종목을 자세히 봐도 "그중 …"이 목록을 가리키게)
           const isList = name !== "get_stock";
           if (isList || !listSeen) {
@@ -207,6 +275,7 @@ export async function ask(history: ChatTurn[], opts: { model?: string; onStep?: 
         }
         convo.push({ role: "user", parts: responses });
       }
+      await chain;
       return { text: "조회가 너무 길어졌어요. 질문을 조금 좁혀 주세요.", cards, lastQuery, model, tokens, steps, elapsedMs: Date.now() - started };
     } catch (e) {
       lastErr = e;
