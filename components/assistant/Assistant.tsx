@@ -66,6 +66,14 @@ function RichText({ text }: { text: string }) {
     </>
   );
 }
+/** 생각 중 지금 무엇을 하는지 (Gemini는 생각을 한 덩어리로 늦게 보내서, 조용한 구간에 진행 단계를 알려줌) */
+function phaseOf(steps: Step[]): string {
+  const last = steps[steps.length - 1];
+  if (!last || last.type === "model") return "질문을 읽고 어떤 데이터를 찾을지 정하는 중…";
+  if (last.type === "tool") return "찾은 결과를 읽고 답을 정리하는 중…";
+  return "생각을 이어가는 중…";
+}
+
 /** 생각 과정: 모델 시작·전환, AI 생각 요약, 실제 조회(조건 → 결과) */
 function StepsView({ steps }: { steps: Step[] }) {
   return (
@@ -236,6 +244,7 @@ export default function Assistant() {
                         <div className="overflow-hidden">
                           <div className="pt-1.5">
                             <StepsView steps={m.steps ?? []} />
+                            {m.pending && <div className="mt-2 animate-pulse pl-1 text-[12px] text-tertiary">{phaseOf(m.steps ?? [])}</div>}
                           </div>
                         </div>
                       </div>

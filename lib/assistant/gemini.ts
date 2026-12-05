@@ -204,7 +204,6 @@ async function call(
         throw new RateLimited(`${model} ${code || 500} stream`, "model");
       }
       const add = chunk.candidates?.[0]?.content?.parts ?? [];
-      console.info(`[gemini-chunk] ${model} +${Date.now() - t0}ms ${add.map((x) => (x.functionCall ? "call" : x.thought ? `thought:${(x.text ?? "").length}:${JSON.stringify((x.text ?? "").slice(0, 25))}` : `text:${(x.text ?? "").length}`)).join(",")}`);
       for (const p of add) {
         if (p.thought && p.text) {
           if (thoughtBuf.trim() && /^\s*\*\*/.test(p.text)) flushThought(); // 새 소제목 → 앞 단락 마감
@@ -286,8 +285,12 @@ async function toKorean(text: string, models: string[], key: string): Promise<st
   return null;
 }
 
+/** 번역에서 '생각 최소화' 설정을 거절한 모델 */
+const noMinimal = new Set<string>();
+
 async function translateOnce(t: string, model: string, key: string): Promise<string | null> {
   const t0 = Date.now();
+  const minimal = !noMinimal.has(model);
   try {
     const res = await fetch(`${BASE}/${encodeURIComponent(model)}:generateContent`, {
       method: "POST",
@@ -301,16 +304,22 @@ async function translateOnce(t: string, model: string, key: string): Promise<str
           ],
         },
         contents: [{ role: "user", parts: [{ text: t }] }],
-        generationConfig: { temperature: 0, maxOutputTokens: 1500 },
+        // 번역은 생각할 필요가 없어 최소로 — 생각하면 5초, 안 하면 1~2초
+        generationConfig: { temperature: 0, maxOutputTokens: 1500, ...(minimal ? { thinkingConfig: { thinkingLevel: "minimal" } } : {}) },
       }),
       signal: AbortSignal.timeout(8_000),
     });
+    if (res.status === 400 && minimal) {
+      noMinimal.add(model);
+      return translateOnce(t, model, key);
+    }
     if (!res.ok) {
       console.info(`[gemini] translate ${model} ${res.status} ${Date.now() - t0}ms`);
       return null;
     }
     const body = (await res.json()) as { candidates?: { content?: Content }[] };
     const out = (body.candidates?.[0]?.content?.parts ?? []).filter((p) => !p.thought).map((p) => p.text ?? "").join("").trim();
+    console.info(`[gemini] translate ${model} ok ${Date.now() - t0}ms minimal=${minimal}`);
     return out || null;
   } catch (e) {
     console.info(`[gemini] translate ${model} ${(e as Error).name} ${Date.now() - t0}ms`);
