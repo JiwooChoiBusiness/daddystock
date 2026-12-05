@@ -204,6 +204,7 @@ async function call(
         throw new RateLimited(`${model} ${code || 500} stream`, "model");
       }
       const add = chunk.candidates?.[0]?.content?.parts ?? [];
+      console.info(`[gemini-chunk] ${model} +${Date.now() - t0}ms ${add.map((x) => (x.functionCall ? "call" : x.thought ? `thought:${(x.text ?? "").length}:${JSON.stringify((x.text ?? "").slice(0, 25))}` : `text:${(x.text ?? "").length}`)).join(",")}`);
       for (const p of add) {
         if (p.thought && p.text) {
           if (thoughtBuf.trim() && /^\s*\*\*/.test(p.text)) flushThought(); // 새 소제목 → 앞 단락 마감
