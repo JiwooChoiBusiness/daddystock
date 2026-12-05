@@ -107,8 +107,8 @@ export interface AssistantReply {
 }
 
 /** history: 최근 대화 (오래된 → 최근), 마지막이 이번 질문 */
-export async function ask(history: ChatTurn[]): Promise<AssistantReply> {
-  const models = await modelChain();
+export async function ask(history: ChatTurn[], opts: { model?: string } = {}): Promise<AssistantReply> {
+  const models = opts.model ? [opts.model] : await modelChain();
   const turns = history.slice(-8); // 오래된 턴은 잘라서 토큰 일정하게
   const contents: Content[] = turns.map((t) => ({
     role: t.role === "user" ? "user" : "model",

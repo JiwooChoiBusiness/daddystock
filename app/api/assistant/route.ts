@@ -4,6 +4,7 @@ import { hitCounter, storeEnabled } from "@/lib/server/objectStore";
 
 // 데이터 비서 (Gemini 함수 호출). body: { history: ChatTurn[] } — 마지막이 이번 질문.
 // 무료 키 보호: 접속(IP)당 시간당 30회, 전체 하루 300회.
+// 관리자 시험: Authorization: Bearer CRON_SECRET + x-test-model 헤더면 그 모델만 써서 답한다 (모델 비교용, 오류 내용도 반환).
 export const maxDuration = 60;
 
 const PER_IP_HOUR = 30;
@@ -37,14 +38,18 @@ export async function POST(req: NextRequest) {
     }
   }
 
+  const admin = !!process.env.CRON_SECRET && req.headers.get("authorization") === `Bearer ${process.env.CRON_SECRET}`;
+  const testModel = admin ? req.headers.get("x-test-model")?.trim() || undefined : undefined;
+
   try {
-    const reply = await ask(history);
+    const reply = await ask(history, { model: testModel });
     return NextResponse.json(reply);
   } catch (e) {
     if (e instanceof RateLimited) {
       return NextResponse.json({ error: { code: "AI_BUSY", message: "AI가 지금 바빠요. 잠시 후 다시 물어봐 주세요." } }, { status: 503 });
     }
     console.error("[assistant]", e);
+    if (testModel) return NextResponse.json({ error: { code: "AI_ERROR", message: String(e) } }, { status: 502 });
     return NextResponse.json({ error: { code: "AI_ERROR", message: "답을 가져오지 못했어요. 잠시 후 다시 시도해 주세요." } }, { status: 502 });
   }
 }
