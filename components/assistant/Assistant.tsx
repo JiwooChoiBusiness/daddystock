@@ -20,6 +20,10 @@ type Msg = {
   steps?: Step[];
   model?: string;
   elapsedMs?: number;
+  /** 생각 중 (답 아직 없음) */
+  pending?: boolean;
+  /** 생각 과정 펼침 — 생각 중엔 펼치고, 답이 오면 접는다 */
+  open?: boolean;
 };
 
 /** "gemini-3.6-flash" → "Gemini 3.6 Flash" */
@@ -95,7 +99,7 @@ export default function Assistant() {
   const [msgs, setMsgs] = useState<Msg[]>([]);
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
-  const [live, setLive] = useState<{ steps: Step[]; startedAt: number; now: number } | null>(null);
+  const [clock, setClock] = useState<{ startedAt: number; now: number } | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
   const [enabled, setEnabled] = useState(false);
 
@@ -112,21 +116,27 @@ export default function Assistant() {
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ block: "end" });
-  }, [msgs, busy, live?.steps.length]);
+  }, [msgs]);
+
+  /** 마지막(진행 중) 답 메시지를 그 자리에서 고친다 */
+  const patchLast = (patch: Partial<Msg>) => setMsgs((m) => m.map((x, i) => (i === m.length - 1 ? { ...x, ...patch } : x)));
+  const toggle = (idx: number) => setMsgs((m) => m.map((x, i) => (i === idx ? { ...x, open: !x.open } : x)));
 
   async function send(text: string) {
     const q = text.trim();
     if (!q || busy) return;
-    const next = [...msgs, { role: "user" as const, text: q }];
-    setMsgs(next);
+    const history = [...msgs, { role: "user" as const, text: q }]
+      .filter((m) => !m.error && !m.pending)
+      .map(({ role, text, lastQuery }) => ({ role, text, lastQuery }));
+    // 질문 + 생각 중인 답 자리 (생각 과정이 여기서 펼쳐졌다가 답이 오면 접힘)
+    setMsgs((m) => [...m, { role: "user", text: q }, { role: "assistant", text: "", pending: true, open: true, steps: [] }]);
     setInput("");
     setBusy(true);
     const startedAt = Date.now();
     const steps: Step[] = [];
-    setLive({ steps: [], startedAt, now: startedAt });
-    const timer = setInterval(() => setLive((l) => (l ? { ...l, now: Date.now() } : l)), 500);
+    setClock({ startedAt, now: startedAt });
+    const timer = setInterval(() => setClock((c) => (c ? { ...c, now: Date.now() } : c)), 500);
     try {
-      const history = next.filter((m) => !m.error).map(({ role, text, lastQuery }) => ({ role, text, lastQuery }));
       const res = await fetch("/api/assistant", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -153,7 +163,7 @@ export default function Assistant() {
           const ev = JSON.parse(line) as { type: string; step?: Step; reply?: Reply; message?: string };
           if (ev.type === "step" && ev.step) {
             steps.push(ev.step);
-            setLive((l) => (l ? { ...l, steps: [...steps] } : l));
+            patchLast({ steps: [...steps] });
           } else if (ev.type === "done") done = ev.reply ?? null;
           else if (ev.type === "error") throw new Error(ev.message ?? "답을 가져오지 못했어요");
         }
@@ -161,12 +171,12 @@ export default function Assistant() {
       }
       if (!done) throw new Error("답을 가져오지 못했어요");
       const d: Reply = done;
-      setMsgs((m) => [...m, { role: "assistant", text: d.text, lastQuery: d.lastQuery, cards: d.cards, steps, model: d.model, elapsedMs: Date.now() - startedAt }]);
+      patchLast({ text: d.text, lastQuery: d.lastQuery, cards: d.cards, model: d.model, steps, elapsedMs: Date.now() - startedAt, pending: false, open: false });
     } catch (e) {
-      setMsgs((m) => [...m, { role: "assistant", text: (e as Error).message, error: true, steps, elapsedMs: Date.now() - startedAt }]);
+      patchLast({ text: (e as Error).message, error: true, steps, elapsedMs: Date.now() - startedAt, pending: false, open: false });
     } finally {
       clearInterval(timer);
-      setLive(null);
+      setClock(null);
       setBusy(false);
     }
   }
@@ -210,19 +220,32 @@ export default function Assistant() {
                 </div>
               ) : (
                 <div key={i} className="mt-3">
-                  {m.steps && m.steps.length > 0 && (
-                    <details className="mb-1.5 max-w-[92%]">
-                      <summary className="cursor-pointer pl-1 text-[12px] font-semibold text-secondary">
-                        생각 과정 보기 · {m.steps.filter((x) => x.type !== "model").length}단계
-                      </summary>
-                      <div className="mt-1.5">
-                        <StepsView steps={m.steps} />
+                  {(m.pending || (m.steps && m.steps.length > 0)) && (
+                    <div className="mb-1.5 max-w-[92%]">
+                      {m.pending ? (
+                        <div className="animate-pulse pl-1 text-[12px] font-semibold text-tertiary">
+                          생각하는 중… {clock ? secs(clock.now - clock.startedAt) : ""}
+                        </div>
+                      ) : (
+                        <button onClick={() => toggle(i)} className="pl-1 text-[12px] font-semibold text-secondary">
+                          {m.open ? "▾ 생각 과정 접기" : "▸ 생각 과정 보기"} · {(m.steps ?? []).filter((x) => x.type !== "model").length}단계
+                        </button>
+                      )}
+                      {/* 같은 블록이 그 자리에서 접힌다 (높이 애니메이션) */}
+                      <div className={`grid transition-[grid-template-rows] duration-500 ease-out ${m.open ? "grid-rows-[1fr]" : "grid-rows-[0fr]"}`}>
+                        <div className="overflow-hidden">
+                          <div className="pt-1.5">
+                            <StepsView steps={m.steps ?? []} />
+                          </div>
+                        </div>
                       </div>
-                    </details>
+                    </div>
                   )}
-                  <div className={`max-w-[92%] break-words rounded-2xl rounded-bl-md bg-surface px-3.5 py-2.5 text-[14px] leading-relaxed ${m.error ? "text-down" : ""}`}>
-                    <RichText text={m.text} />
-                  </div>
+                  {!m.pending && (
+                    <div className={`max-w-[92%] break-words rounded-2xl rounded-bl-md bg-surface px-3.5 py-2.5 text-[14px] leading-relaxed ${m.error ? "text-down" : ""}`}>
+                      <RichText text={m.text} />
+                    </div>
+                  )}
                   {(m.model || m.elapsedMs != null) && (
                     <div className="mt-1 pl-1 text-[11px] text-tertiary">
                       {m.model ? modelLabel(m.model) : ""}
@@ -247,14 +270,6 @@ export default function Assistant() {
                   )}
                 </div>
               )
-            )}
-            {busy && live && (
-              <div className="mt-3 max-w-[92%]">
-                <div className="mb-1.5 inline-block animate-pulse rounded-2xl bg-surface px-3.5 py-2 text-[14px] text-tertiary">
-                  생각하는 중… {secs(live.now - live.startedAt)}
-                </div>
-                {live.steps.length > 0 && <StepsView steps={live.steps} />}
-              </div>
             )}
             <div ref={endRef} />
           </div>
