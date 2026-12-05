@@ -88,7 +88,12 @@ export interface ChatTurn {
 type Part = { text?: string; thought?: boolean; functionCall?: { name: string; args?: Record<string, unknown> }; functionResponse?: unknown; [k: string]: unknown };
 type Content = { role: "user" | "model"; parts: Part[] };
 
-class RateLimited extends Error {}
+class RateLimited extends Error {
+  /** key: 한도·키 오류 → 같은 모델 다음 키 / model: 시간 초과·서버 오류·없는 모델 → 키 바꿔도 소용없어 다음 모델 */
+  constructor(message: string, readonly scope: "key" | "model" = "model") {
+    super(message);
+  }
+}
 class OutOfTime extends Error {}
 
 /** 생각 설정을 거절한 모델 — 생각 강도(low) 거절 → 강도 없이, 생각 요약 거절 → 요약 없이 */
@@ -125,8 +130,9 @@ async function call(model: string, key: string, contents: Content[], timeoutMs =
     }
     throw e;
   }
-  // 한도(429)·서버 오류(500/502/503/504)·없는 모델(404, 이름 변경) → 다음 모델로
-  if ([404, 429, 500, 502, 503, 504].includes(res.status)) throw new RateLimited(`${model} ${res.status}`);
+  // 한도(429)는 키(프로젝트)별 → 다음 키. 서버 오류(5xx)·없는 모델(404) → 다음 모델
+  if (res.status === 429) throw new RateLimited(`${model} 429`, "key");
+  if ([404, 500, 502, 503, 504].includes(res.status)) throw new RateLimited(`${model} ${res.status}`, "model");
   const body = (await res.json().catch(() => ({}))) as {
     candidates?: { content?: Content }[];
     usageMetadata?: { totalTokenCount?: number; thoughtsTokenCount?: number };
@@ -137,7 +143,7 @@ async function call(model: string, key: string, contents: Content[], timeoutMs =
   );
   // 키 문제(만료·삭제·권한) → 다음 키로
   if (res.status === 401 || res.status === 403 || (res.status === 400 && /api key/i.test(body.error?.message ?? "")))
-    throw new RateLimited(`key ${res.status}`);
+    throw new RateLimited(`key ${res.status}`, "key");
   if (res.status === 400 && thoughts && /think/i.test(body.error?.message ?? "")) {
     if (level) noLevel.add(model);
     else noThoughts.add(model);
@@ -250,7 +256,9 @@ export async function ask(history: ChatTurn[], opts: { model?: string; onStep?: 
   let bestCards: ToolResult["cards"];
   let bestQuery: string | undefined;
   const results = new Map<string, ToolResult>(); // 같은 조회 재사용 (모델이 바뀌어도)
+  const skip = new Set<string>(); // 이번 질문에서 포기한 모델
   for (const { model, key } of tries) {
+    if (skip.has(model)) continue;
     if (model !== prevModel) {
       const note = prevModel ? `${prevModel} ${failNote(lastErr)} → 다음 모델로` : undefined;
       later(() => ({ type: "model", model, ...(note ? { note } : {}) }));
@@ -315,7 +323,10 @@ export async function ask(history: ChatTurn[], opts: { model?: string; onStep?: 
     } catch (e) {
       lastErr = e;
       if (e instanceof OutOfTime) break;
-      if (e instanceof RateLimited) continue; // 다음 키 → 다음 모델
+      if (e instanceof RateLimited) {
+        if (e.scope === "model") skip.add(model); // 다른 키로 같은 모델을 또 기다리지 않음
+        continue;
+      }
       throw e;
     }
   }
