@@ -170,11 +170,24 @@ const failNote = (e: unknown) => {
 
 const HANGUL = /[가-힣]/g;
 
-/** 생각 요약(대개 영어)을 한국어로 — 도구 이름은 우리말로 먼저 바꾸고, 실패하면 원문 */
-async function toKorean(text: string, model: string, key: string): Promise<string> {
-  let t = text;
+/** 생각 요약(대개 영어)을 한국어로 — 도구 이름은 우리말로 먼저 바꾸고, 번역 모델들을 차례로 시도, 다 실패하면 원문 */
+async function toKorean(text: string, models: string[], key: string): Promise<string> {
+  let t = text
+    .split("\n")
+    .filter((line, i) => !(i < 2 && /^\s*(here'?s|here is|okay, here'?s)\b.*:\s*$/i.test(line))) // "Here's my take…:" 같은 머리말 제거
+    .join("\n")
+    .trim();
   for (const [name, title] of Object.entries(TOOL_TITLE)) t = t.split(`\`${name}\``).join(`'${title}'`).split(name).join(`'${title}'`);
   if ((t.match(HANGUL)?.length ?? 0) > t.length * 0.2) return t;
+  for (const model of models) {
+    const out = await translateOnce(t, model, key);
+    if (out) return out;
+  }
+  return t;
+}
+
+async function translateOnce(t: string, model: string, key: string): Promise<string | null> {
+  const t0 = Date.now();
   try {
     const res = await fetch(`${BASE}/${encodeURIComponent(model)}:generateContent`, {
       method: "POST",
@@ -190,14 +203,18 @@ async function toKorean(text: string, model: string, key: string): Promise<strin
         contents: [{ role: "user", parts: [{ text: t }] }],
         generationConfig: { temperature: 0, maxOutputTokens: 1500 },
       }),
-      signal: AbortSignal.timeout(12_000),
+      signal: AbortSignal.timeout(8_000),
     });
-    if (!res.ok) return t;
+    if (!res.ok) {
+      console.info(`[gemini] translate ${model} ${res.status} ${Date.now() - t0}ms`);
+      return null;
+    }
     const body = (await res.json()) as { candidates?: { content?: Content }[] };
     const out = (body.candidates?.[0]?.content?.parts ?? []).filter((p) => !p.thought).map((p) => p.text ?? "").join("").trim();
-    return out || t;
-  } catch {
-    return t;
+    return out || null;
+  } catch (e) {
+    console.info(`[gemini] translate ${model} ${(e as Error).name} ${Date.now() - t0}ms`);
+    return null;
   }
 }
 
@@ -218,7 +235,8 @@ export async function ask(history: ChatTurn[], opts: { model?: string; onStep?: 
       .catch(() => {});
   };
   const models = opts.model ? [opts.model] : await modelChain();
-  const translator = models[models.length - 1]; // 가장 가벼운 모델로 번역
+  // 번역: 가장 가벼운 모델 먼저, 안 되면 첫 모델
+  const translators = [...new Set([models[models.length - 1], models[0]])];
   const turns = history.slice(-8); // 오래된 턴은 잘라서 토큰 일정하게
   const contents: Content[] = turns.map((t) => ({
     role: t.role === "user" ? "user" : "model",
@@ -241,6 +259,7 @@ export async function ask(history: ChatTurn[], opts: { model?: string; onStep?: 
       let lastQuery: string | undefined;
       let tokens = 0;
       let listSeen = false;
+      const done = new Map<string, ToolResult>(); // 같은 턴에 같은 조회를 또 부르면 재사용 (화면에도 한 번만)
       for (let step = 0; step < 4; step++) {
         const remaining = deadline - Date.now();
         if (remaining < 6_000) throw new Error("시간 초과");
@@ -248,7 +267,7 @@ export async function ask(history: ChatTurn[], opts: { model?: string; onStep?: 
         tokens += t;
         for (const p of content.parts) {
           if (!p.thought || !p.text?.trim()) continue;
-          const ko = toKorean(p.text.trim(), translator, key); // 바로 시작해 두고 순서만 맞춰 내보냄
+          const ko = toKorean(p.text.trim(), translators, key); // 바로 시작해 두고 순서만 맞춰 내보냄
           later(async () => ({ type: "thought", text: await ko }));
         }
         const calls = content.parts.filter((p) => p.functionCall);
@@ -268,9 +287,14 @@ export async function ask(history: ChatTurn[], opts: { model?: string; onStep?: 
         for (const p of calls) {
           const { name, args = {} } = p.functionCall!;
           const impl = TOOL_IMPL[name];
-          const result = impl ? await impl(ctx, args) : { data: { error: `알 수 없는 도구 ${name}` } };
-          const toolStep = describeToolStep(name, args, result.data);
-          later(() => ({ type: "tool", ...toolStep }));
+          const sig = `${name} ${JSON.stringify(args, Object.keys(args).sort())}`;
+          const again = done.get(sig);
+          const result = again ?? (impl ? await impl(ctx, args) : { data: { error: `알 수 없는 도구 ${name}` } });
+          if (!again) {
+            done.set(sig, result);
+            const toolStep = describeToolStep(name, args, result.data);
+            later(() => ({ type: "tool", ...toolStep }));
+          }
           // 목록 조회가 있었으면 그 카드·조건을 유지 (같은 턴에 get_stock으로 한 종목을 자세히 봐도 "그중 …"이 목록을 가리키게)
           const isList = name !== "get_stock";
           if (isList || !listSeen) {
