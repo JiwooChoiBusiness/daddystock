@@ -259,6 +259,8 @@ export interface AssistantReply {
   tokens: number;
   steps: Step[];
   elapsedMs: number;
+  /** 답에 쓴 데이터 기준일 (YYYYMMDD) */
+  basDd?: string;
 }
 
 const failNote = (e: unknown) => {
@@ -396,7 +398,7 @@ export async function ask(history: ChatTurn[], opts: { model?: string; onStep?: 
             .replace(/\s*\[직전 조회:[\s\S]*$/, "")
             .trim();
           await chain;
-          return { text: text || "답을 만들지 못했어요. 다르게 물어봐 주세요.", cards, lastQuery, model, tokens, steps, elapsedMs: Date.now() - started };
+          return { text: text || "답을 만들지 못했어요. 다르게 물어봐 주세요.", cards, lastQuery, model, tokens, steps, elapsedMs: Date.now() - started, basDd: ctx.days.at(-1)?.basDd };
         }
         convo.push(content); // 모델 응답 그대로 (서명 등 포함)
         const responses: Part[] = [];
@@ -423,7 +425,7 @@ export async function ask(history: ChatTurn[], opts: { model?: string; onStep?: 
         convo.push({ role: "user", parts: responses });
       }
       await chain;
-      return { text: "조회가 너무 길어졌어요. 질문을 조금 좁혀 주세요.", cards, lastQuery, model, tokens, steps, elapsedMs: Date.now() - started };
+      return { text: "조회가 너무 길어졌어요. 질문을 조금 좁혀 주세요.", cards, lastQuery, model, tokens, steps, elapsedMs: Date.now() - started, basDd: ctx.days.at(-1)?.basDd };
     } catch (e) {
       lastErr = e;
       if (e instanceof OutOfTime) break;
