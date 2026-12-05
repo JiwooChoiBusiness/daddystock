@@ -69,16 +69,16 @@ function StepsView({ steps }: { steps: Step[] }) {
       {steps.map((st, i) =>
         st.type === "model" ? (
           <li key={i} className="text-[12px] text-tertiary">
-            {st.note && <div className="text-down">⚠ {st.note}</div>}🤖 {modelLabel(st.model)}로 생각 시작
+            {st.note && <div className="text-down">⚠ {st.note}</div>}{modelLabel(st.model)}로 생각 시작
           </li>
         ) : st.type === "thought" ? (
           <li key={i} className="rounded-xl bg-base px-3 py-2 text-[12.5px] leading-relaxed text-secondary">
-            <div className="mb-0.5 text-[11px] font-semibold text-tertiary">💭 생각</div>
+            <div className="mb-0.5 text-[11px] font-semibold text-tertiary">생각</div>
             <RichText text={st.text} />
           </li>
         ) : (
           <li key={i} className="rounded-xl border border-subtle px-3 py-2 text-[12.5px] leading-relaxed">
-            <div className="font-semibold">🔎 {st.title}</div>
+            <div className="font-semibold">{st.title}</div>
             {st.detail && <div className="text-tertiary">조건: {st.detail}</div>}
             <div className="text-secondary">→ {st.result}</div>
           </li>
@@ -210,6 +210,16 @@ export default function Assistant() {
                 </div>
               ) : (
                 <div key={i} className="mt-3">
+                  {m.steps && m.steps.length > 0 && (
+                    <details className="mb-1.5 max-w-[92%]">
+                      <summary className="cursor-pointer pl-1 text-[12px] font-semibold text-secondary">
+                        생각 과정 보기 · {m.steps.filter((x) => x.type !== "model").length}단계
+                      </summary>
+                      <div className="mt-1.5">
+                        <StepsView steps={m.steps} />
+                      </div>
+                    </details>
+                  )}
                   <div className={`max-w-[92%] break-words rounded-2xl rounded-bl-md bg-surface px-3.5 py-2.5 text-[14px] leading-relaxed ${m.error ? "text-down" : ""}`}>
                     <RichText text={m.text} />
                   </div>
@@ -219,16 +229,6 @@ export default function Assistant() {
                       {m.model && m.elapsedMs != null ? " · " : ""}
                       {m.elapsedMs != null ? secs(m.elapsedMs) : ""}
                     </div>
-                  )}
-                  {m.steps && m.steps.length > 0 && (
-                    <details className="mt-1 max-w-[92%]">
-                      <summary className="cursor-pointer pl-1 text-[12px] font-semibold text-secondary">
-                        생각 과정 보기 · {m.steps.filter((x) => x.type !== "model").length}단계
-                      </summary>
-                      <div className="mt-1.5">
-                        <StepsView steps={m.steps} />
-                      </div>
-                    </details>
                   )}
                   {m.cards && m.cards.items.length > 0 && (
                     <div className="mt-1.5 max-w-[92%] rounded-2xl border border-subtle px-3.5 py-2">
