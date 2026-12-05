@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { KrxDailyRow } from "@/lib/krx/openapi";
 import type { FlowSnapshot } from "@/lib/krx/flows";
-import { TOOL_DECLS, TOOL_IMPL, type Ctx } from "./tools";
+import { describeToolStep, TOOL_DECLS, TOOL_IMPL, type Ctx } from "./tools";
 
 const row = (code: string, name: string, changePct: number, close = 10000): KrxDailyRow => ({
   market: "KOSPI", code, name, close, change: 0, changePct, sector: "", open: close, high: close, low: close, tradeValue: 5e9,
@@ -73,6 +73,18 @@ describe("데이터 비서 도구", () => {
     expect(d.top.rows[1][3]).toBeCloseTo((1.01 ** 7 - 1) * 100, 0); // 분할로 종가가 떨어져도 +7.2%
     const down = (await TOOL_IMPL.rank_period_returns(lctx, { days: 7, direction: "down" })).data as Data;
     expect(down.top.rows[0][0]).toBe("분할종목");
+  });
+
+  it("생각 과정: 조회를 사람이 읽는 조건 → 결과 한 줄로", async () => {
+    const args = { direction: "up", days: 3 };
+    const step = describeToolStep("find_streak_movers", args, (await TOOL_IMPL.find_streak_movers(ctx, args)).data);
+    expect(step.title).toBe("연속 상승·하락 종목 찾기");
+    expect(step.detail).toContain("정확히 3거래일 연속 상승");
+    expect(step.detail).toContain("11월 30일 마감 기준");
+    expect(step.result).toContain("1종목");
+    expect(step.result).toContain("맨 위 삼성전자");
+    const s2 = describeToolStep("get_stock", { query: "하이닉스" }, (await TOOL_IMPL.get_stock(ctx, { query: "하이닉스" })).data);
+    expect(s2.result).toContain("SK하이닉스 찾음");
   });
 
   it("도구 선언과 구현 이름이 일치", () => {

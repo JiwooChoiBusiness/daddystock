@@ -7,7 +7,24 @@ import BottomSheet from "@/components/ui/BottomSheet";
 // 데이터 비서: 우리 데이터(연속·수급·반등 패턴·ML 등급·종목 시세)를 조회해 짧게 답한다. 이어지는 질문 가능.
 
 type Card = { code: string; name: string; market: "KOSPI" | "KOSDAQ"; sub: string };
-type Msg = { role: "user" | "assistant"; text: string; lastQuery?: string; cards?: { title: string; items: Card[] }; error?: boolean };
+type Step =
+  | { type: "model"; model: string; note?: string }
+  | { type: "thought"; text: string }
+  | { type: "tool"; title: string; detail: string; result: string };
+type Msg = {
+  role: "user" | "assistant";
+  text: string;
+  lastQuery?: string;
+  cards?: { title: string; items: Card[] };
+  error?: boolean;
+  steps?: Step[];
+  model?: string;
+  elapsedMs?: number;
+};
+
+/** "gemini-3.6-flash" → "Gemini 3.6 Flash" */
+const modelLabel = (id: string) => id.split("-").map((w) => (w ? w[0].toUpperCase() + w.slice(1) : w)).join(" ");
+const secs = (ms: number) => `${(ms / 1000).toFixed(1)}초`;
 
 const SUFFIX = { KOSPI: ".KS", KOSDAQ: ".KQ" } as const;
 
@@ -45,6 +62,32 @@ function RichText({ text }: { text: string }) {
     </>
   );
 }
+/** 생각 과정: 모델 시작·전환, AI 생각 요약, 실제 조회(조건 → 결과) */
+function StepsView({ steps }: { steps: Step[] }) {
+  return (
+    <ol className="space-y-2">
+      {steps.map((st, i) =>
+        st.type === "model" ? (
+          <li key={i} className="text-[12px] text-tertiary">
+            {st.note && <div className="text-down">⚠ {st.note}</div>}🤖 {modelLabel(st.model)}로 생각 시작
+          </li>
+        ) : st.type === "thought" ? (
+          <li key={i} className="rounded-xl bg-base px-3 py-2 text-[12.5px] leading-relaxed text-secondary">
+            <div className="mb-0.5 text-[11px] font-semibold text-tertiary">💭 생각</div>
+            <RichText text={st.text} />
+          </li>
+        ) : (
+          <li key={i} className="rounded-xl border border-subtle px-3 py-2 text-[12.5px] leading-relaxed">
+            <div className="font-semibold">🔎 {st.title}</div>
+            {st.detail && <div className="text-tertiary">조건: {st.detail}</div>}
+            <div className="text-secondary">→ {st.result}</div>
+          </li>
+        )
+      )}
+    </ol>
+  );
+}
+
 const EXAMPLES = ["오늘 장 요약해줘", "외국인이 3일 연속 산 종목 중 ML 상위", "삼성전자 수급 어때?", "3개월간 많이 오른 종목 (거래대금 100억+)", "반등 패턴 종목 알려줘"];
 
 export default function Assistant() {
@@ -52,6 +95,7 @@ export default function Assistant() {
   const [msgs, setMsgs] = useState<Msg[]>([]);
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
+  const [live, setLive] = useState<{ steps: Step[]; startedAt: number; now: number } | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
   const [enabled, setEnabled] = useState(false);
 
@@ -68,7 +112,7 @@ export default function Assistant() {
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ block: "end" });
-  }, [msgs, busy]);
+  }, [msgs, busy, live?.steps.length]);
 
   async function send(text: string) {
     const q = text.trim();
@@ -77,15 +121,52 @@ export default function Assistant() {
     setMsgs(next);
     setInput("");
     setBusy(true);
+    const startedAt = Date.now();
+    const steps: Step[] = [];
+    setLive({ steps: [], startedAt, now: startedAt });
+    const timer = setInterval(() => setLive((l) => (l ? { ...l, now: Date.now() } : l)), 500);
     try {
       const history = next.filter((m) => !m.error).map(({ role, text, lastQuery }) => ({ role, text, lastQuery }));
-      const res = await fetch("/api/assistant", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ history }) });
-      const body = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(body?.error?.message ?? "답을 가져오지 못했어요");
-      setMsgs((m) => [...m, { role: "assistant", text: body.text, lastQuery: body.lastQuery, cards: body.cards }]);
+      const res = await fetch("/api/assistant", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ history, stream: true }),
+      });
+      if (!res.ok || !res.body) {
+        const body = await res.json().catch(() => ({}));
+        throw new Error(body?.error?.message ?? "답을 가져오지 못했어요");
+      }
+      // 줄 단위 JSON: step(생각 과정) … done(답) | error
+      const reader = res.body.getReader();
+      const dec = new TextDecoder();
+      let buf = "";
+      type Reply = { text: string; lastQuery?: string; cards?: Msg["cards"]; model: string };
+      let done = null as Reply | null;
+      for (;;) {
+        const { value, done: end } = await reader.read();
+        if (value) buf += dec.decode(value, { stream: true });
+        let nl: number;
+        while ((nl = buf.indexOf("\n")) >= 0) {
+          const line = buf.slice(0, nl).trim();
+          buf = buf.slice(nl + 1);
+          if (!line) continue;
+          const ev = JSON.parse(line) as { type: string; step?: Step; reply?: Reply; message?: string };
+          if (ev.type === "step" && ev.step) {
+            steps.push(ev.step);
+            setLive((l) => (l ? { ...l, steps: [...steps] } : l));
+          } else if (ev.type === "done") done = ev.reply ?? null;
+          else if (ev.type === "error") throw new Error(ev.message ?? "답을 가져오지 못했어요");
+        }
+        if (end) break;
+      }
+      if (!done) throw new Error("답을 가져오지 못했어요");
+      const d: Reply = done;
+      setMsgs((m) => [...m, { role: "assistant", text: d.text, lastQuery: d.lastQuery, cards: d.cards, steps, model: d.model, elapsedMs: Date.now() - startedAt }]);
     } catch (e) {
-      setMsgs((m) => [...m, { role: "assistant", text: (e as Error).message, error: true }]);
+      setMsgs((m) => [...m, { role: "assistant", text: (e as Error).message, error: true, steps, elapsedMs: Date.now() - startedAt }]);
     } finally {
+      clearInterval(timer);
+      setLive(null);
       setBusy(false);
     }
   }
@@ -132,6 +213,23 @@ export default function Assistant() {
                   <div className={`max-w-[92%] break-words rounded-2xl rounded-bl-md bg-surface px-3.5 py-2.5 text-[14px] leading-relaxed ${m.error ? "text-down" : ""}`}>
                     <RichText text={m.text} />
                   </div>
+                  {(m.model || m.elapsedMs != null) && (
+                    <div className="mt-1 pl-1 text-[11px] text-tertiary">
+                      {m.model ? modelLabel(m.model) : ""}
+                      {m.model && m.elapsedMs != null ? " · " : ""}
+                      {m.elapsedMs != null ? secs(m.elapsedMs) : ""}
+                    </div>
+                  )}
+                  {m.steps && m.steps.length > 0 && (
+                    <details className="mt-1 max-w-[92%]">
+                      <summary className="cursor-pointer pl-1 text-[12px] font-semibold text-secondary">
+                        생각 과정 보기 · {m.steps.filter((x) => x.type !== "model").length}단계
+                      </summary>
+                      <div className="mt-1.5">
+                        <StepsView steps={m.steps} />
+                      </div>
+                    </details>
+                  )}
                   {m.cards && m.cards.items.length > 0 && (
                     <div className="mt-1.5 max-w-[92%] rounded-2xl border border-subtle px-3.5 py-2">
                       <div className="text-[12px] font-semibold text-tertiary">{m.cards.title}</div>
@@ -150,7 +248,14 @@ export default function Assistant() {
                 </div>
               )
             )}
-            {busy && <div className="mt-3 inline-block animate-pulse rounded-2xl bg-surface px-3.5 py-2 text-[14px] text-tertiary">찾는 중…</div>}
+            {busy && live && (
+              <div className="mt-3 max-w-[92%]">
+                <div className="mb-1.5 inline-block animate-pulse rounded-2xl bg-surface px-3.5 py-2 text-[14px] text-tertiary">
+                  생각하는 중… {secs(live.now - live.startedAt)}
+                </div>
+                {live.steps.length > 0 && <StepsView steps={live.steps} />}
+              </div>
+            )}
             <div ref={endRef} />
           </div>
 

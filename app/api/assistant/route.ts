@@ -2,7 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { ask, assistantConfigured, currentModelChain, listAvailableModels, RateLimited, type ChatTurn } from "@/lib/assistant/gemini";
 import { hitCounter, storeEnabled } from "@/lib/server/objectStore";
 
-// 데이터 비서 (Gemini 함수 호출). body: { history: ChatTurn[] } — 마지막이 이번 질문.
+// 데이터 비서 (Gemini 함수 호출). body: { history: ChatTurn[], stream?: boolean } — 마지막이 이번 질문.
+// stream: true면 생각 과정을 줄 단위 JSON(NDJSON)으로 실시간 전송: {type:"step",step} … {type:"done",reply} | {type:"error",code,message}
 // 무료 키 보호: 접속(IP)당 시간당 30회, 전체 하루 300회.
 // 관리자 시험: Authorization: Bearer CRON_SECRET + x-test-model 헤더면 그 모델만 써서 답한다 (모델 비교용, 오류 내용도 반환).
 export const maxDuration = 60;
@@ -25,7 +26,7 @@ function sanitize(raw: unknown): ChatTurn[] | null {
 
 export async function POST(req: NextRequest) {
   if (!assistantConfigured()) return NextResponse.json({ error: { code: "NOT_CONFIGURED" } }, { status: 503 });
-  const body = (await req.json().catch(() => ({}))) as { history?: unknown };
+  const body = (await req.json().catch(() => ({}))) as { history?: unknown; stream?: unknown };
   const history = sanitize(body.history);
   if (!history) return NextResponse.json({ error: { code: "BAD_REQUEST" } }, { status: 400 });
 
@@ -41,16 +42,37 @@ export async function POST(req: NextRequest) {
   const admin = !!process.env.CRON_SECRET && req.headers.get("authorization") === `Bearer ${process.env.CRON_SECRET}`;
   const testModel = admin ? req.headers.get("x-test-model")?.trim() || undefined : undefined;
 
+  const failure = (e: unknown) => {
+    if (e instanceof RateLimited) return { status: 503, code: "AI_BUSY", message: "AI가 지금 바빠요. 잠시 후 다시 물어봐 주세요." };
+    console.error("[assistant]", e);
+    return { status: 502, code: "AI_ERROR", message: testModel ? String(e) : "답을 가져오지 못했어요. 잠시 후 다시 시도해 주세요." };
+  };
+
+  if (body.stream === true) {
+    const enc = new TextEncoder();
+    const stream = new ReadableStream({
+      async start(controller) {
+        const send = (o: unknown) => controller.enqueue(enc.encode(JSON.stringify(o) + "\n"));
+        try {
+          const reply = await ask(history, { model: testModel, onStep: (step) => send({ type: "step", step }) });
+          send({ type: "done", reply });
+        } catch (e) {
+          const f = failure(e);
+          send({ type: "error", code: f.code, message: f.message });
+        } finally {
+          controller.close();
+        }
+      },
+    });
+    return new Response(stream, { headers: { "Content-Type": "application/x-ndjson; charset=utf-8", "Cache-Control": "no-store", "X-Accel-Buffering": "no" } });
+  }
+
   try {
     const reply = await ask(history, { model: testModel });
     return NextResponse.json(reply);
   } catch (e) {
-    if (e instanceof RateLimited) {
-      return NextResponse.json({ error: { code: "AI_BUSY", message: "AI가 지금 바빠요. 잠시 후 다시 물어봐 주세요." } }, { status: 503 });
-    }
-    console.error("[assistant]", e);
-    if (testModel) return NextResponse.json({ error: { code: "AI_ERROR", message: String(e) } }, { status: 502 });
-    return NextResponse.json({ error: { code: "AI_ERROR", message: "답을 가져오지 못했어요. 잠시 후 다시 시도해 주세요." } }, { status: 502 });
+    const f = failure(e);
+    return NextResponse.json({ error: { code: f.code, message: f.message } }, { status: f.status });
   }
 }
 

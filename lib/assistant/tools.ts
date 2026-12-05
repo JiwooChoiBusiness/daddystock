@@ -488,3 +488,49 @@ export const TOOL_DECLS = [
     parameters: { type: "OBJECT", properties: {}, required: [] },
   },
 ];
+
+// ───────── 생각 과정 표시용: 도구 호출을 사람이 읽는 한 줄로 ─────────
+const TOOL_TITLE: Record<string, string> = {
+  find_streak_movers: "연속 상승·하락 종목 찾기",
+  find_investor_streaks: "투자자 연속 수급 찾기",
+  find_reversal_patterns: "반등 패턴 찾기",
+  screen_stocks: "여러 조건 겹쳐 찾기",
+  get_stock: "종목 자세히 보기",
+  market_summary: "오늘 장 전체 보기",
+  rank_period_returns: "기간 수익률 순위 보기",
+};
+
+export interface ToolStep {
+  title: string; // 무엇을 했는지
+  detail: string; // 어떤 조건으로
+  result: string; // 무엇을 얻었는지
+}
+
+export function describeToolStep(name: string, args: Record<string, unknown>, data: unknown): ToolStep {
+  const d = (data ?? {}) as Record<string, unknown>;
+  const title = TOOL_TITLE[name] ?? name;
+  let detail: string;
+  if (typeof d.condition === "string") detail = d.condition;
+  else if (Array.isArray(d.conditions)) detail = d.conditions.join(" · ");
+  else if (name === "get_stock") detail = `"${String(args.query ?? "")}" 검색`;
+  else if (name === "market_summary") detail = "코스피·코스닥 전 종목";
+  else detail = "";
+  if (d.basDd && typeof d.basDd === "string") detail += `${detail ? " · " : ""}${d.basDd.slice(4, 6)}월 ${Number(d.basDd.slice(6, 8))}일 마감 기준`;
+
+  let result: string;
+  if (typeof d.error === "string") result = `못 찾음 — ${d.error}`;
+  else if (name === "get_stock" && typeof d.name === "string") {
+    const t = d.today as { close?: number; changePct?: number } | undefined;
+    result = `${d.name} 찾음${t?.close ? ` · 종가 ${t.close.toLocaleString("ko-KR")}원 (${pct(t.changePct ?? 0, 2)})` : ""} · 30일 시세·수급·ML 등급 확인`;
+  } else if (d.stats && typeof d.stats === "object" && "count" in (d.stats as object)) {
+    const s = d.stats as { count: number; byMarket?: Record<string, number> };
+    const parts = [`${s.count.toLocaleString("ko-KR")}종목`];
+    if (s.byMarket) parts.push(`코스피 ${s.byMarket.코스피 ?? 0} · 코스닥 ${s.byMarket.코스닥 ?? 0}`);
+    const top = d.top as { rows?: (string | number | null)[][] } | undefined;
+    if (top?.rows?.[0]?.[0]) parts.push(`맨 위 ${top.rows[0][0]}`);
+    if (d.history) parts.push("과거 같은 신호 뒤 성과 통계 포함");
+    result = parts.join(" · ");
+  } else if (name === "market_summary") result = "상승·하락 수, 거래대금 상위, 연속·수급·반등 패턴·ML 개수 확인";
+  else result = "확인";
+  return { title, detail, result };
+}
