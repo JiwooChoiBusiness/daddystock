@@ -97,6 +97,7 @@ const noThoughts = new Set<string>();
 async function call(model: string, key: string, contents: Content[], timeoutMs = 30_000): Promise<{ content: Content; tokens: number }> {
   const thoughts = !noThoughts.has(model);
   const level = thoughts && !noLevel.has(model);
+  const t0 = Date.now();
   let res: Response;
   try {
     res = await fetch(`${BASE}/${encodeURIComponent(model)}:generateContent`, {
@@ -117,16 +118,22 @@ async function call(model: string, key: string, contents: Content[], timeoutMs =
     });
   } catch (e) {
     // 시간 초과 → 다음 모델로
-    if ((e as Error).name === "TimeoutError" || (e as Error).name === "AbortError") throw new RateLimited(`${model} timeout`);
+    if ((e as Error).name === "TimeoutError" || (e as Error).name === "AbortError") {
+      console.info(`[gemini] ${model} timeout ${Date.now() - t0}ms`);
+      throw new RateLimited(`${model} timeout`);
+    }
     throw e;
   }
   // 한도(429)·서버 오류(500/502/503/504)·없는 모델(404, 이름 변경) → 다음 모델로
   if ([404, 429, 500, 502, 503, 504].includes(res.status)) throw new RateLimited(`${model} ${res.status}`);
   const body = (await res.json().catch(() => ({}))) as {
     candidates?: { content?: Content }[];
-    usageMetadata?: { totalTokenCount?: number };
+    usageMetadata?: { totalTokenCount?: number; thoughtsTokenCount?: number };
     error?: { message?: string };
   };
+  console.info(
+    `[gemini] ${model} ${res.status} ${Date.now() - t0}ms thoughts=${body.usageMetadata?.thoughtsTokenCount ?? "-"} level=${level} ${res.ok ? "" : (body.error?.message ?? "").slice(0, 120)}`
+  );
   // 키 문제(만료·삭제·권한) → 다음 키로
   if (res.status === 401 || res.status === 403 || (res.status === 400 && /api key/i.test(body.error?.message ?? "")))
     throw new RateLimited(`key ${res.status}`);
