@@ -108,7 +108,8 @@ export default function Assistant() {
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
   const [clock, setClock] = useState<{ startedAt: number; now: number } | null>(null);
-  const endRef = useRef<HTMLDivElement>(null);
+  const listRef = useRef<HTMLDivElement>(null); // 스크롤되는 곳은 대화 목록 하나뿐
+  const lastRef = useRef<HTMLDivElement>(null); // 마지막 답 메시지
   const [enabled, setEnabled] = useState(false);
 
   useEffect(() => {
@@ -122,9 +123,21 @@ export default function Assistant() {
     };
   }, []);
 
+  // 자동 스크롤: 생각하는 동안은 맨 아래(새 단계 보이게), 답이 오면 그 답의 시작이 보이게.
+  // 생각 과정 펼치기·접기로는 움직이지 않는다 (키에 펼침 상태가 없음)
+  const tail = msgs[msgs.length - 1];
+  const scrollKey = `${msgs.length}|${tail?.steps?.length ?? 0}|${tail?.pending ? "p" : "d"}`;
   useEffect(() => {
-    endRef.current?.scrollIntoView({ block: "end" });
-  }, [msgs]);
+    const list = listRef.current;
+    if (!list) return;
+    const last = msgs[msgs.length - 1];
+    if (last?.role === "assistant" && !last.pending && lastRef.current) {
+      list.scrollTop += lastRef.current.getBoundingClientRect().top - list.getBoundingClientRect().top - 8;
+    } else {
+      list.scrollTop = list.scrollHeight;
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- scrollKey가 바뀔 때만
+  }, [scrollKey]);
 
   /** 마지막(진행 중) 답 메시지를 그 자리에서 고친다 */
   const patchLast = (patch: Partial<Msg>) => setMsgs((m) => m.map((x, i) => (i === m.length - 1 ? { ...x, ...patch } : x)));
@@ -205,8 +218,8 @@ export default function Assistant() {
       </button>
 
       <BottomSheet open={open} onClose={() => setOpen(false)} title="데이터 비서">
-        <div className="flex max-h-[70vh] flex-col px-5 pb-3">
-          <div className="min-h-[220px] flex-1 overflow-y-auto pb-2">
+        <div className="flex h-[calc(75dvh-84px)] flex-col px-5 pb-1">
+          <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto overscroll-contain pb-2">
             {msgs.length === 0 && (
               <div>
                 <p className="text-[13px] leading-relaxed text-secondary">
@@ -227,7 +240,7 @@ export default function Assistant() {
                   <div className="max-w-[85%] rounded-2xl rounded-br-md bg-accent px-3.5 py-2 text-[14px] text-white">{m.text}</div>
                 </div>
               ) : (
-                <div key={i} className="mt-3">
+                <div key={i} ref={i === msgs.length - 1 ? lastRef : undefined} className="mt-3">
                   {(m.pending || (m.steps && m.steps.length > 0)) && (
                     <div className="mb-1.5 max-w-[92%]">
                       {m.pending ? (
@@ -242,8 +255,8 @@ export default function Assistant() {
                       {/* 같은 블록이 그 자리에서 접힌다 (높이 애니메이션) */}
                       <div className={`grid transition-[grid-template-rows] duration-500 ease-out ${m.open ? "grid-rows-[1fr]" : "grid-rows-[0fr]"}`}>
                         <div className="overflow-hidden">
-                          {/* 왼쪽 세로줄 안이 생각 과정 — 답(말풍선)과 구분. 펼쳐 봐도 화면 절반 안에서 스크롤 */}
-                          <div className={`ml-1.5 mt-1.5 border-l-2 border-subtle pl-3 ${m.pending ? "" : "max-h-[40vh] overflow-y-auto"}`}>
+                          {/* 왼쪽 세로줄 안이 생각 과정 — 답(말풍선)과 구분 */}
+                          <div className="ml-1.5 mt-1.5 border-l-2 border-subtle pl-3">
                             <StepsView steps={m.steps ?? []} />
                             {m.pending && <div className="mt-2.5 animate-pulse text-[12px] text-tertiary">{phaseOf(m.steps ?? [])}</div>}
                             {!m.pending && (
@@ -287,7 +300,6 @@ export default function Assistant() {
                 </div>
               )
             )}
-            <div ref={endRef} />
           </div>
 
           <form
