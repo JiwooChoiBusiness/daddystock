@@ -56,4 +56,16 @@ describe("데이터 비서 도구", () => {
   it("도구 선언과 구현 이름이 일치", () => {
     expect(TOOL_DECLS.map((d) => d.name).sort()).toEqual(Object.keys(TOOL_IMPL).sort());
   });
+
+  it("Gemini 규칙: enum은 문자열(STRING) 매개변수에만, 값도 문자열", () => {
+    const bad: string[] = [];
+    const walk = (node: unknown, path: string) => {
+      if (!node || typeof node !== "object") return;
+      const n = node as Record<string, unknown>;
+      if (Array.isArray(n.enum) && (n.type !== "STRING" || n.enum.some((v) => typeof v !== "string"))) bad.push(path);
+      for (const [k, v] of Object.entries(n)) walk(v, `${path}.${k}`);
+    };
+    TOOL_DECLS.forEach((d) => walk(d, d.name));
+    expect(bad).toEqual([]);
+  });
 });

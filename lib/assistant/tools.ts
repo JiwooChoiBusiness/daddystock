@@ -362,7 +362,7 @@ export const TOOL_DECLS = [
   {
     name: "find_reversal_patterns",
     description: "최근 3거래일 반등 패턴(종가선): ① -N% 이상 하락 → ② 더 작은 하락 → ③ 상승하며 ①의 종가 위 마감",
-    parameters: { type: "OBJECT", properties: { minDrop: S("INTEGER", "①의 최소 하락폭 % (3, 5, 7 중)", { enum: [3, 5, 7] }), market: MARKET, ml: ML, limit: LIMIT }, required: [] },
+    parameters: { type: "OBJECT", properties: { minDrop: S("INTEGER", "①의 최소 하락폭 % (3, 5, 7 중)"), market: MARKET, ml: ML, limit: LIMIT }, required: [] },
   },
   {
     name: "screen_stocks",
@@ -375,7 +375,7 @@ export const TOOL_DECLS = [
         investor: INVESTOR,
         investorSide: S("STRING", "buy=순매수, sell=순매도", { enum: ["buy", "sell"] }),
         investorDays: S("INTEGER", "수급 정확히 N일 연속 (2~5)"),
-        reversalMinDrop: S("INTEGER", "반등 패턴 ① 최소 하락폭 (3, 5, 7)", { enum: [3, 5, 7] }),
+        reversalMinDrop: S("INTEGER", "반등 패턴 ① 최소 하락폭 (3, 5, 7)"),
         minTradeValueEok: S("INTEGER", "오늘 거래대금 최소 (억원)"),
         todayChange: S("STRING", "오늘 상승/하락만", { enum: ["up", "down"] }),
         market: MARKET,
