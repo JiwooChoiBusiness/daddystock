@@ -87,6 +87,34 @@ describe("데이터 비서 도구", () => {
     expect(s2.result).toContain("SK하이닉스 찾음");
   });
 
+  it("만능 검색: 외국인 3일 연속 순매수 AND 7거래일 수익률 10% 이상을 한 번에, 기간 수익률 순", async () => {
+    const dd8 = ["20261120", "20261123", "20261124", "20261125", "20261126", "20261127", "20261130", "20261201"];
+    const long = dd8.map((basDd, i) => ({
+      basDd,
+      savedAt: 0,
+      rows: [row("005930", "삼성전자", i === 0 ? 0 : 5), row("000660", "SK하이닉스", i === 0 ? 0 : 1), row("035420", "NAVER", i === 0 ? 0 : 3)],
+    }));
+    // 외국인: 삼성·NAVER 3일 연속 순매수, 하이닉스는 2일
+    const f3 = long.slice(-3).map((d, i) => ({
+      basDd: d.basDd,
+      savedAt: 0,
+      rows: [
+        { market: "KOSPI" as const, code: "005930", name: "삼성전자", foreign: [1e9, 1] as [number, number] },
+        { market: "KOSPI" as const, code: "000660", name: "SK하이닉스", foreign: [i === 0 ? -1e9 : 1e9, 1] as [number, number] },
+        { market: "KOSPI" as const, code: "035420", name: "NAVER", foreign: [3e9, 1] as [number, number] },
+      ],
+    }));
+    const sctx: Ctx = { ...ctx, days: long.slice(-6), flows: f3, longDays: async (n = 30) => long.slice(-n) };
+    const r = (await TOOL_IMPL.screen_stocks(sctx, {
+      investor: "foreign", investorSide: "buy", investorDays: 3, periodDays: 7, minPeriodReturnPct: 10, sortBy: "periodDesc",
+    })).data as Data & { conditions: string[] };
+    expect(r.top.rows.map((x) => x[0])).toEqual(["삼성전자", "NAVER"]); // 하이닉스: 수급 2일 + 수익률 7%로 제외
+    expect(r.top.columns).toContain("7일수익률%");
+    expect(r.conditions.join(" ")).toContain("수익률 10% 이상");
+    const byNet = (await TOOL_IMPL.screen_stocks(sctx, { investor: "foreign", investorSide: "buy", investorDays: 3, sortBy: "investorNet" })).data as Data;
+    expect(byNet.top.rows[0][0]).toBe("NAVER"); // 누적 순매수 90억 > 30억
+  });
+
   it("도구 선언과 구현 이름이 일치", () => {
     expect(TOOL_DECLS.map((d) => d.name).sort()).toEqual(Object.keys(TOOL_IMPL).sort());
   });
