@@ -1,0 +1,55 @@
+import { NextRequest, NextResponse } from "next/server";
+import { ask, assistantConfigured, RateLimited, type ChatTurn } from "@/lib/assistant/gemini";
+import { hitCounter, storeEnabled } from "@/lib/server/objectStore";
+
+// 데이터 비서 (Gemini 함수 호출). body: { history: ChatTurn[] } — 마지막이 이번 질문.
+// 무료 키 보호: 접속(IP)당 시간당 30회, 전체 하루 300회.
+export const maxDuration = 60;
+
+const PER_IP_HOUR = 30;
+const PER_DAY = 300;
+
+function sanitize(raw: unknown): ChatTurn[] | null {
+  if (!Array.isArray(raw)) return null;
+  const turns = raw
+    .filter((t): t is Record<string, unknown> => !!t && typeof t === "object")
+    .map((t) => ({
+      role: t.role === "assistant" ? ("assistant" as const) : ("user" as const),
+      text: typeof t.text === "string" ? t.text.slice(0, 600) : "",
+      lastQuery: typeof t.lastQuery === "string" ? t.lastQuery.slice(0, 300) : undefined,
+    }))
+    .filter((t) => t.text);
+  return turns.length && turns[turns.length - 1].role === "user" ? turns.slice(-8) : null;
+}
+
+export async function POST(req: NextRequest) {
+  if (!assistantConfigured()) return NextResponse.json({ error: { code: "NOT_CONFIGURED" } }, { status: 503 });
+  const body = (await req.json().catch(() => ({}))) as { history?: unknown };
+  const history = sanitize(body.history);
+  if (!history) return NextResponse.json({ error: { code: "BAD_REQUEST" } }, { status: 400 });
+
+  if (storeEnabled()) {
+    const ip = (req.headers.get("x-forwarded-for") ?? "").split(",")[0].trim() || "unknown";
+    const hour = new Date().toISOString().slice(0, 13);
+    const [perIp, perDay] = await Promise.all([hitCounter(`rl:assist:${ip}:${hour}`, 3600), hitCounter(`rl:assist:day:${hour.slice(0, 10)}`, 86400)]);
+    if (perIp > PER_IP_HOUR || perDay > PER_DAY) {
+      return NextResponse.json({ error: { code: "TOO_MANY", message: "질문이 많아서 잠시 쉬어요. 조금 뒤에 다시 물어봐 주세요." } }, { status: 429 });
+    }
+  }
+
+  try {
+    const reply = await ask(history);
+    return NextResponse.json(reply);
+  } catch (e) {
+    if (e instanceof RateLimited) {
+      return NextResponse.json({ error: { code: "AI_BUSY", message: "AI가 지금 바빠요. 잠시 후 다시 물어봐 주세요." } }, { status: 503 });
+    }
+    console.error("[assistant]", e);
+    return NextResponse.json({ error: { code: "AI_ERROR", message: "답을 가져오지 못했어요. 잠시 후 다시 시도해 주세요." } }, { status: 502 });
+  }
+}
+
+/** 화면이 버튼을 보여줄지 판단 (키 설정 여부만) */
+export async function GET() {
+  return NextResponse.json({ configured: assistantConfigured() });
+}

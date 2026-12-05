@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import Assistant from "@/components/assistant/Assistant";
 import FlowsView from "./FlowsView";
 import PatternView from "./PatternView";
 import { ViewToggle, type MoversView } from "./MoversHeader";
@@ -19,7 +20,18 @@ interface Props {
 export default function MoversClient({ basDd, streakDays, markets, view: initialView }: Props) {
   const [view, setView] = useState<MoversView>(initialView);
   const toggle = <ViewToggle view={view} onChange={setView} />;
-  if (view === "flow") return <FlowsView basDd={basDd} initialDays={streakDays} toggle={toggle} />;
-  if (view === "pattern") return <PatternView basDd={basDd} toggle={toggle} />;
-  return <PriceView basDd={basDd} streakDays={streakDays} markets={markets} toggle={toggle} />;
+  const body =
+    view === "flow" ? (
+      <FlowsView basDd={basDd} initialDays={streakDays} toggle={toggle} />
+    ) : view === "pattern" ? (
+      <PatternView basDd={basDd} toggle={toggle} />
+    ) : (
+      <PriceView basDd={basDd} streakDays={streakDays} markets={markets} toggle={toggle} />
+    );
+  return (
+    <>
+      {body}
+      <Assistant />
+    </>
+  );
 }

@@ -1,0 +1,152 @@
+"use client";
+
+import Link from "next/link";
+import { useEffect, useRef, useState } from "react";
+import BottomSheet from "@/components/ui/BottomSheet";
+
+// 데이터 비서: 우리 데이터(연속·수급·반등 패턴·ML 등급·종목 시세)를 조회해 짧게 답한다. 이어지는 질문 가능.
+
+type Card = { code: string; name: string; market: "KOSPI" | "KOSDAQ"; sub: string };
+type Msg = { role: "user" | "assistant"; text: string; lastQuery?: string; cards?: { title: string; items: Card[] }; error?: boolean };
+
+const SUFFIX = { KOSPI: ".KS", KOSDAQ: ".KQ" } as const;
+const EXAMPLES = ["오늘 장 요약해줘", "외국인이 3일 연속 산 종목 중 ML 상위", "삼성전자 수급 어때?", "반등 패턴 종목 알려줘"];
+
+export default function Assistant() {
+  const [open, setOpen] = useState(false);
+  const [msgs, setMsgs] = useState<Msg[]>([]);
+  const [input, setInput] = useState("");
+  const [busy, setBusy] = useState(false);
+  const endRef = useRef<HTMLDivElement>(null);
+  const [enabled, setEnabled] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch("/api/assistant")
+      .then((r) => r.json())
+      .then((b: { configured?: boolean }) => !cancelled && setEnabled(!!b.configured))
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    endRef.current?.scrollIntoView({ block: "end" });
+  }, [msgs, busy]);
+
+  async function send(text: string) {
+    const q = text.trim();
+    if (!q || busy) return;
+    const next = [...msgs, { role: "user" as const, text: q }];
+    setMsgs(next);
+    setInput("");
+    setBusy(true);
+    try {
+      const history = next.filter((m) => !m.error).map(({ role, text, lastQuery }) => ({ role, text, lastQuery }));
+      const res = await fetch("/api/assistant", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ history }) });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(body?.error?.message ?? "답을 가져오지 못했어요");
+      setMsgs((m) => [...m, { role: "assistant", text: body.text, lastQuery: body.lastQuery, cards: body.cards }]);
+    } catch (e) {
+      setMsgs((m) => [...m, { role: "assistant", text: (e as Error).message, error: true }]);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (!enabled) return null; // 키 미설정이면 버튼 숨김
+
+  return (
+    <>
+      <button
+        onClick={() => setOpen(true)}
+        aria-label="데이터 비서에게 물어보기"
+        className="fixed bottom-[calc(72px+env(safe-area-inset-bottom))] right-4 z-30 flex h-12 items-center gap-1.5 rounded-full bg-accent px-4 text-[14px] font-bold text-white shadow-lg"
+      >
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+        </svg>
+        물어보기
+      </button>
+
+      <BottomSheet open={open} onClose={() => setOpen(false)} title="데이터 비서">
+        <div className="flex max-h-[70vh] flex-col px-5 pb-3">
+          <div className="min-h-[220px] flex-1 overflow-y-auto pb-2">
+            {msgs.length === 0 && (
+              <div>
+                <p className="text-[13px] leading-relaxed text-secondary">
+                  연속 상승·하락, 수급, 반등 패턴, ML 등급, 종목 시세를 찾아서 요약해 드려요. 이어서 &ldquo;그중 코스닥만&rdquo;처럼 물어봐도 돼요.
+                </p>
+                <div className="mt-3 flex flex-wrap gap-1.5">
+                  {EXAMPLES.map((e) => (
+                    <button key={e} onClick={() => send(e)} className="rounded-full bg-surface px-3 py-1.5 text-[13px] text-secondary">
+                      {e}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+            {msgs.map((m, i) =>
+              m.role === "user" ? (
+                <div key={i} className="mt-3 flex justify-end">
+                  <div className="max-w-[85%] rounded-2xl rounded-br-md bg-accent px-3.5 py-2 text-[14px] text-white">{m.text}</div>
+                </div>
+              ) : (
+                <div key={i} className="mt-3">
+                  <div className={`max-w-[92%] whitespace-pre-wrap rounded-2xl rounded-bl-md bg-surface px-3.5 py-2.5 text-[14px] leading-relaxed ${m.error ? "text-down" : ""}`}>
+                    {m.text}
+                  </div>
+                  {m.cards && m.cards.items.length > 0 && (
+                    <div className="mt-1.5 max-w-[92%] rounded-2xl border border-subtle px-3.5 py-2">
+                      <div className="text-[12px] font-semibold text-tertiary">{m.cards.title}</div>
+                      <ul className="divide-y divide-subtle">
+                        {m.cards.items.map((c) => (
+                          <li key={c.code}>
+                            <Link href={`/stock/${c.code}${SUFFIX[c.market]}`} onClick={() => setOpen(false)} className="flex items-center justify-between gap-2 py-2">
+                              <span className="truncate text-[14px] font-semibold">{c.name}</span>
+                              <span className="tabular shrink-0 text-[12px] text-tertiary">{c.sub}</span>
+                            </Link>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                </div>
+              )
+            )}
+            {busy && <div className="mt-3 inline-block animate-pulse rounded-2xl bg-surface px-3.5 py-2 text-[14px] text-tertiary">찾는 중…</div>}
+            <div ref={endRef} />
+          </div>
+
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              send(input);
+            }}
+            className="mt-2 flex gap-2"
+          >
+            <input
+              value={input}
+              onChange={(e) => setInput(e.target.value)}
+              placeholder="예: 기관이 연속으로 판 종목은?"
+              maxLength={300}
+              className="h-11 min-w-0 flex-1 rounded-xl bg-surface px-3.5 text-[14px] outline-none placeholder:text-tertiary"
+            />
+            <button type="submit" disabled={busy || !input.trim()} className="h-11 shrink-0 rounded-xl bg-accent px-4 text-[14px] font-bold text-white disabled:opacity-40">
+              보내기
+            </button>
+          </form>
+          <p className="mt-1.5 text-[11px] text-tertiary">
+            저장된 KRX 데이터로 찾아 요약해요. AI가 틀릴 수 있고, 투자 판단은 직접 해주세요.
+            {msgs.length > 0 && (
+              <button onClick={() => setMsgs([])} className="ml-2 underline">
+                새 대화
+              </button>
+            )}
+          </p>
+        </div>
+      </BottomSheet>
+    </>
+  );
+}

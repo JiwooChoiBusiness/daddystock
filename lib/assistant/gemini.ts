@@ -1,0 +1,109 @@
+// Gemini 함수 호출(도구 사용) 루프 (서버 전용).
+// 키 1개 · 모델 체인: 한도(429)·과부하(503)면 같은 키로 다음(가벼운) 모델로 넘어간다.
+// 환경변수: GEMINI_API_KEY, GEMINI_MODELS (쉼표 구분, 앞이 우선) — 무료 등급 모델은 자주 바뀌어 코드에 박지 않는다.
+import { loadCtx, TOOL_DECLS, TOOL_IMPL, type ToolResult } from "./tools";
+
+const BASE = "https://generativelanguage.googleapis.com/v1beta/models";
+
+export const assistantConfigured = () => !!process.env.GEMINI_API_KEY && !!process.env.GEMINI_MODELS;
+
+const SYSTEM = `너는 'daddystock' 국장 대시보드의 데이터 비서야. 사용자는 한국 주식을 보는 아버지와 아들이야.
+규칙:
+- 숫자·종목은 반드시 도구 결과에서만 말해. 도구에 없는 시세·뉴스·전망은 지어내지 마. 모르면 "데이터에 없어요"라고 해.
+- 매수·매도 추천, 목표가, "사도 돼요" 같은 판단은 하지 마. 데이터가 보여주는 사실만 요약해.
+- 한국어 존댓말, 2~4문장으로 짧게. 종목 목록은 화면에 카드로 따로 보여주니 다 나열하지 말고 특징만 짚어.
+- 기준일(basDd)을 'M월 D일 마감 기준'처럼 한 번 밝혀.
+- '연속'은 정확히 그 일수만큼 이어진 종목이야 (3일 이상 이어진 종목은 2일 결과에 없음).
+- ML 상위/주의는 5거래일 뒤 시장 대비 상위/하위 10% 예상 등급이고 참고용이라고 필요할 때 짧게 덧붙여.
+- 이어지는 질문("그중 코스닥만", "4일로")은 [직전 조회]의 조건을 바꿔 다시 도구를 불러.`;
+
+export interface ChatTurn {
+  role: "user" | "assistant";
+  text: string;
+  /** 직전 조회 조건 (연속 질의용) — 예: find_investor_streaks {"investor":"foreign",...} */
+  lastQuery?: string;
+}
+
+type Part = { text?: string; functionCall?: { name: string; args?: Record<string, unknown> }; functionResponse?: unknown; [k: string]: unknown };
+type Content = { role: "user" | "model"; parts: Part[] };
+
+class RateLimited extends Error {}
+
+async function call(model: string, contents: Content[]) {
+  const res = await fetch(`${BASE}/${encodeURIComponent(model)}:generateContent`, {
+    method: "POST",
+    headers: { "x-goog-api-key": process.env.GEMINI_API_KEY!, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      systemInstruction: { parts: [{ text: SYSTEM }] },
+      contents,
+      tools: [{ functionDeclarations: TOOL_DECLS }],
+      generationConfig: { temperature: 0.2, maxOutputTokens: 600 },
+    }),
+    signal: AbortSignal.timeout(25_000),
+  });
+  if (res.status === 429 || res.status === 503) throw new RateLimited(`${model} ${res.status}`);
+  const body = (await res.json().catch(() => ({}))) as {
+    candidates?: { content?: Content }[];
+    usageMetadata?: { totalTokenCount?: number };
+    error?: { message?: string };
+  };
+  if (!res.ok) throw new Error(`gemini ${res.status}: ${body.error?.message?.slice(0, 160) ?? ""}`);
+  return { content: body.candidates?.[0]?.content ?? { role: "model" as const, parts: [] }, tokens: body.usageMetadata?.totalTokenCount ?? 0 };
+}
+
+export interface AssistantReply {
+  text: string;
+  cards?: ToolResult["cards"];
+  lastQuery?: string;
+  model: string;
+  tokens: number;
+}
+
+/** history: 최근 대화 (오래된 → 최근), 마지막이 이번 질문 */
+export async function ask(history: ChatTurn[]): Promise<AssistantReply> {
+  const models = (process.env.GEMINI_MODELS ?? "").split(",").map((m) => m.trim()).filter(Boolean);
+  const turns = history.slice(-8); // 오래된 턴은 잘라서 토큰 일정하게
+  const contents: Content[] = turns.map((t) => ({
+    role: t.role === "user" ? "user" : "model",
+    parts: [{ text: t.role === "assistant" && t.lastQuery ? `${t.text}\n[직전 조회: ${t.lastQuery}]` : t.text }],
+  }));
+
+  let lastErr: unknown;
+  for (const model of models) {
+    try {
+      const ctx = await loadCtx();
+      const convo = [...contents];
+      let cards: ToolResult["cards"];
+      let lastQuery: string | undefined;
+      let tokens = 0;
+      for (let step = 0; step < 4; step++) {
+        const { content, tokens: t } = await call(model, convo);
+        tokens += t;
+        const calls = content.parts.filter((p) => p.functionCall);
+        if (calls.length === 0) {
+          const text = content.parts.map((p) => p.text ?? "").join("").trim();
+          return { text: text || "답을 만들지 못했어요. 다르게 물어봐 주세요.", cards, lastQuery, model, tokens };
+        }
+        convo.push(content); // 모델 응답 그대로 (서명 등 포함)
+        const responses: Part[] = [];
+        for (const p of calls) {
+          const { name, args = {} } = p.functionCall!;
+          const impl = TOOL_IMPL[name];
+          const result = impl ? impl(ctx, args) : { data: { error: `알 수 없는 도구 ${name}` } };
+          if (result.cards) cards = result.cards;
+          lastQuery = `${name} ${JSON.stringify(args)}`;
+          responses.push({ functionResponse: { name, response: { result: result.data } } });
+        }
+        convo.push({ role: "user", parts: responses });
+      }
+      return { text: "조회가 너무 길어졌어요. 질문을 조금 좁혀 주세요.", cards, lastQuery, model, tokens };
+    } catch (e) {
+      lastErr = e;
+      if (e instanceof RateLimited) continue; // 같은 키로 다음 모델
+      throw e;
+    }
+  }
+  throw lastErr instanceof RateLimited ? new RateLimited("all models limited") : lastErr;
+}
+
+export { RateLimited };

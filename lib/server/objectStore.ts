@@ -69,3 +69,12 @@ export async function deleteKeys(keys: string[]): Promise<void> {
   if (keys.length === 0) return;
   await pipeline([["DEL", ...keys], ...keys.map((k) => ["SREM", indexKey(k), k] as Cmd)]);
 }
+
+/** 고정 창 카운터: key를 1 올리고 처음이면 ttl초 뒤 만료. 현재 값 반환 (요청 제한용) */
+export async function hitCounter(key: string, ttlSec: number): Promise<number> {
+  const [count] = await pipeline([
+    ["INCR", key],
+    ["EXPIRE", key, ttlSec, "NX"],
+  ]);
+  return Number(count);
+}
