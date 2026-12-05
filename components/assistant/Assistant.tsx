@@ -119,8 +119,7 @@ export default function Assistant() {
   }, [msgs]);
 
   /** 마지막(진행 중) 답 메시지를 그 자리에서 고친다 */
-  const patchLast = (patch: Partial<Msg> | ((x: Msg) => Partial<Msg>)) =>
-    setMsgs((m) => m.map((x, i) => (i === m.length - 1 ? { ...x, ...(typeof patch === "function" ? patch(x) : patch) } : x)));
+  const patchLast = (patch: Partial<Msg>) => setMsgs((m) => m.map((x, i) => (i === m.length - 1 ? { ...x, ...patch } : x)));
   const toggle = (idx: number) => setMsgs((m) => m.map((x, i) => (i === idx ? { ...x, open: !x.open } : x)));
 
   async function send(text: string) {
@@ -161,15 +160,11 @@ export default function Assistant() {
           const line = buf.slice(0, nl).trim();
           buf = buf.slice(nl + 1);
           if (!line) continue;
-          const ev = JSON.parse(line) as { type: string; step?: Step; reply?: Reply; message?: string; text?: string };
+          const ev = JSON.parse(line) as { type: string; step?: Step; reply?: Reply; message?: string };
           if (ev.type === "step" && ev.step) {
             steps.push(ev.step);
             patchLast({ steps: [...steps] });
-          } else if (ev.type === "delta" && ev.text) {
-            const d = ev.text;
-            patchLast((x) => ({ text: x.text + d, open: false })); // 첫 글자가 오면 생각 과정 접힘
-          } else if (ev.type === "reset") patchLast({ text: "", open: true });
-          else if (ev.type === "done") done = ev.reply ?? null;
+          } else if (ev.type === "done") done = ev.reply ?? null;
           else if (ev.type === "error") throw new Error(ev.message ?? "답을 가져오지 못했어요");
         }
         if (end) break;
@@ -227,7 +222,7 @@ export default function Assistant() {
                 <div key={i} className="mt-3">
                   {(m.pending || (m.steps && m.steps.length > 0)) && (
                     <div className="mb-1.5 max-w-[92%]">
-                      {m.pending && !m.text ? (
+                      {m.pending ? (
                         <div className="animate-pulse pl-1 text-[12px] font-semibold text-tertiary">
                           생각하는 중… {clock ? secs(clock.now - clock.startedAt) : ""}
                         </div>
@@ -246,10 +241,9 @@ export default function Assistant() {
                       </div>
                     </div>
                   )}
-                  {(!m.pending || m.text) && (
+                  {!m.pending && (
                     <div className={`max-w-[92%] break-words rounded-2xl rounded-bl-md bg-surface px-3.5 py-2.5 text-[14px] leading-relaxed ${m.error ? "text-down" : ""}`}>
-                      <RichText text={m.pending ? m.text.replace(/\s*\[직전 조회[\s\S]*$/, "") : m.text} />
-                      {m.pending && <span className="ml-0.5 inline-block h-[1em] w-[2px] translate-y-[2px] animate-pulse bg-secondary align-baseline" />}
+                      <RichText text={m.text} />
                     </div>
                   )}
                   {(m.model || m.elapsedMs != null) && (
