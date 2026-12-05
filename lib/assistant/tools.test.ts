@@ -53,6 +53,28 @@ describe("데이터 비서 도구", () => {
     expect(d.stats.count).toBe(60);
   });
 
+  it("기간 수익률: 등락률을 이어 곱하고, 기간 중 상장·거래대금 미달 종목은 뺀다", async () => {
+    const dd8 = ["20261120", "20261123", "20261124", "20261125", "20261126", "20261127", "20261130", "20261201"];
+    const long = dd8.map((basDd, i) => ({
+      basDd,
+      savedAt: 0,
+      rows: [
+        row("111111", "꾸준상승", i === 0 ? 0 : 10),
+        // 액면분할: 종가는 1/5로 떨어져도 등락률은 0 → 수익률 왜곡 없음
+        { ...row("222222", "분할종목", i === 0 ? 0 : 1, i < 4 ? 50000 : 10000) },
+        ...(i >= 3 ? [row("333333", "신규상장", 30)] : []),
+        { ...row("444444", "거래적음", 20), tradeValue: 1e8 },
+      ],
+    }));
+    const lctx: Ctx = { ...ctx, days: long.slice(-6), longDays: async (n = 30) => long.slice(-n) };
+    const d = (await TOOL_IMPL.rank_period_returns(lctx, { days: 7, minAvgTradeValueEok: 10 })).data as Data & { stats: { allStocksMedianPeriodPct: number } };
+    expect(d.top.rows.map((r) => r[0])).toEqual(["꾸준상승", "분할종목"]); // 신규상장 제외, 거래적음(평균 1억) 제외
+    expect(d.top.rows[0][3]).toBeCloseTo((1.1 ** 7 - 1) * 100, 0); // +94.9%
+    expect(d.top.rows[1][3]).toBeCloseTo((1.01 ** 7 - 1) * 100, 0); // 분할로 종가가 떨어져도 +7.2%
+    const down = (await TOOL_IMPL.rank_period_returns(lctx, { days: 7, direction: "down" })).data as Data;
+    expect(down.top.rows[0][0]).toBe("분할종목");
+  });
+
   it("도구 선언과 구현 이름이 일치", () => {
     expect(TOOL_DECLS.map((d) => d.name).sort()).toEqual(Object.keys(TOOL_IMPL).sort());
   });

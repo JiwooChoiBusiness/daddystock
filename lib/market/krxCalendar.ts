@@ -59,6 +59,18 @@ export function previousKrxTradingDays(n: number, now: Date = new Date()): strin
   return out;
 }
 
+/** from~to(둘 다 포함, "YYYY-MM-DD") 사이 개장일 수 — 휴장일 목록 기준 (저장 데이터 빠짐 확인용) */
+export function countKrxTradingDays(from: string, to: string): number {
+  let n = 0;
+  const d = new Date(`${from}T00:00:00Z`);
+  const end = new Date(`${to}T00:00:00Z`);
+  while (d <= end) {
+    if (isOpenDate(d.toISOString().slice(0, 10))) n++;
+    d.setUTCDate(d.getUTCDate() + 1);
+  }
+  return n;
+}
+
 /** 오늘(KST) 이전의 가장 최근 개장일 "YYYY-MM-DD" */
 export function previousKrxTradingDay(now: Date = new Date()): string {
   return previousKrxTradingDays(1, now)[0];

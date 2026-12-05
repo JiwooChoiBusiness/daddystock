@@ -45,7 +45,7 @@ function RichText({ text }: { text: string }) {
     </>
   );
 }
-const EXAMPLES = ["오늘 장 요약해줘", "외국인이 3일 연속 산 종목 중 ML 상위", "삼성전자 수급 어때?", "반등 패턴 종목 알려줘"];
+const EXAMPLES = ["오늘 장 요약해줘", "외국인이 3일 연속 산 종목 중 ML 상위", "삼성전자 수급 어때?", "3개월간 많이 오른 종목 (거래대금 100억+)", "반등 패턴 종목 알려줘"];
 
 export default function Assistant() {
   const [open, setOpen] = useState(false);
@@ -111,7 +111,7 @@ export default function Assistant() {
             {msgs.length === 0 && (
               <div>
                 <p className="text-[13px] leading-relaxed text-secondary">
-                  연속 상승·하락, 수급, 반등 패턴, ML 등급, 종목 시세를 찾아서 요약해 드려요. 이어서 &ldquo;그중 코스닥만&rdquo;처럼 물어봐도 돼요.
+                  연속 상승·하락, 수급, 기간 수익률(최대 6개월), 반등 패턴, ML 등급, 종목 시세를 찾아서 요약해 드려요. 이어서 &ldquo;그중 코스닥만&rdquo;처럼 물어봐도 돼요.
                 </p>
                 <div className="mt-3 flex flex-wrap gap-1.5">
                   {EXAMPLES.map((e) => (
