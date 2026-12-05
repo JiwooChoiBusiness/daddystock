@@ -58,7 +58,7 @@ const SYSTEM = `너는 'daddystock' 국장 대시보드의 데이터 비서야. 
 - 기준일(basDd)을 'M월 D일 마감 기준'처럼 한 번 밝혀.
 - '연속'은 정확히 그 일수만큼 이어진 종목이야 (3일 이상 이어진 종목은 2일 결과에 없음).
 - ML 상위/주의는 5거래일 뒤 시장 대비 상위/하위 10% 예상 등급이고 참고용이라고 필요할 때 짧게 덧붙여.
-- 이어지는 질문("그중 코스닥만", "4일로")은 [직전 조회]의 조건을 바꿔 다시 도구를 불러.`;
+- 이어지는 질문("그중 코스닥만", "4일로")은 [직전 조회]의 조건을 바꿔 다시 도구를 불러. [직전 조회]는 내부 메모라 답변에 절대 적지 마.`;
 
 export interface ChatTurn {
   role: "user" | "assistant";
@@ -124,12 +124,14 @@ export async function ask(history: ChatTurn[]): Promise<AssistantReply> {
       let cards: ToolResult["cards"];
       let lastQuery: string | undefined;
       let tokens = 0;
+      let listSeen = false;
       for (let step = 0; step < 4; step++) {
         const { content, tokens: t } = await call(model, key, convo);
         tokens += t;
         const calls = content.parts.filter((p) => p.functionCall);
         if (calls.length === 0) {
-          const text = content.parts.map((p) => p.text ?? "").join("").trim();
+          // 대화 기록의 내부 메모를 흉내 내 붙이는 경우가 있어 잘라낸다
+          const text = content.parts.map((p) => p.text ?? "").join("").replace(/\s*\[직전 조회:[\s\S]*$/, "").trim();
           return { text: text || "답을 만들지 못했어요. 다르게 물어봐 주세요.", cards, lastQuery, model, tokens };
         }
         convo.push(content); // 모델 응답 그대로 (서명 등 포함)
@@ -138,8 +140,13 @@ export async function ask(history: ChatTurn[]): Promise<AssistantReply> {
           const { name, args = {} } = p.functionCall!;
           const impl = TOOL_IMPL[name];
           const result = impl ? await impl(ctx, args) : { data: { error: `알 수 없는 도구 ${name}` } };
-          if (result.cards) cards = result.cards;
-          lastQuery = `${name} ${JSON.stringify(args)}`;
+          // 목록 조회가 있었으면 그 카드·조건을 유지 (같은 턴에 get_stock으로 한 종목을 자세히 봐도 "그중 …"이 목록을 가리키게)
+          const isList = name !== "get_stock";
+          if (isList || !listSeen) {
+            if (result.cards) cards = result.cards;
+            lastQuery = `${name} ${JSON.stringify(args)}`;
+          }
+          if (isList) listSeen = true;
           responses.push({ functionResponse: { name, response: { result: result.data } } });
         }
         convo.push({ role: "user", parts: responses });
