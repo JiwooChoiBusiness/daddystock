@@ -69,7 +69,7 @@ function StepsView({ steps }: { steps: Step[] }) {
       {steps.map((st, i) =>
         st.type === "model" ? (
           <li key={i} className="text-[12px] text-tertiary">
-            {st.note && <div className="text-down">⚠ {st.note}</div>}{modelLabel(st.model)}로 생각 시작
+            {st.note && <div className="text-down">⚠ {st.note.replace(/gemini-[\w.-]+/g, (id) => modelLabel(id))}</div>}{modelLabel(st.model)}로 생각 시작
           </li>
         ) : st.type === "thought" ? (
           <li key={i} className="rounded-xl bg-base px-3 py-2 text-[12.5px] leading-relaxed text-secondary">
