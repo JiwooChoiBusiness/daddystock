@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useScrollRestore, useSessionState } from "@/lib/hooks/useSessionState";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import type { KrxDailyRow, KrxMarket } from "@/lib/krx/openapi";
 import { MAX_STREAK, MIN_STREAK } from "@/lib/krx/movers";
@@ -66,13 +67,15 @@ function Row({ r, direction, ml }: { r: FlowStreakRow; direction: Direction; ml?
 export default function FlowsView({ basDd, initialDays, toggle }: { basDd?: string; initialDays: number; toggle: ReactNode }) {
   const [data, setData] = useState<{ days: FlowSnapshot[]; prices: KrxDailyRow[] | null } | null>(null);
   const [error, setError] = useState<"none" | "empty" | null>(null);
-  const [investor, setInvestor] = useState<FlowSubject>("foreign");
-  const [streakDays, setStreakDays] = useState(initialDays);
-  const [market, setMarket] = useState<KrxMarket>("KOSPI");
-  const [direction, setDirection] = useState<Direction>("buy");
-  const [sort, setSort] = useState<SortKey>("last");
-  const [query, setQuery] = useState("");
-  const [limit, setLimit] = useState(PAGE);
+  // 고른 값은 이 탭에 기억 — 종목을 보고 뒤로 와도 그대로
+  const [investor, setInvestor] = useSessionState<FlowSubject>("flow.investor", "foreign");
+  const [streakDays, setStreakDays] = useSessionState("flow.streakDays", initialDays);
+  const [market, setMarket] = useSessionState<KrxMarket>("flow.market", "KOSPI");
+  const [direction, setDirection] = useSessionState<Direction>("flow.direction", "buy");
+  const [sort, setSort] = useSessionState<SortKey>("flow.sort", "last");
+  const [query, setQuery] = useSessionState("flow.query", "");
+  const [limit, setLimit] = useSessionState("flow.limit", PAGE);
+  useScrollRestore("flow", !!data);
   const [exportOpen, setExportOpen] = useState(false);
   const [exportInvestor, setExportInvestor] = useState<FlowSubject>("foreign");
 

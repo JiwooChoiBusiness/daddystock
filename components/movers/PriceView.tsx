@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useScrollRestore, useSessionState } from "@/lib/hooks/useSessionState";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import type { KrxMarket } from "@/lib/krx/openapi";
 import type { KrxSnapshot } from "@/lib/krx/snapshot";
@@ -69,14 +70,17 @@ function Row({ r, direction, ml }: { r: StreakRow; direction: Direction; ml?: Ml
 export default function PriceView({ basDd, streakDays: initialDays, markets, toggle }: Props) {
   const [days, setDays] = useState<KrxSnapshot[] | null>(null);
   const [error, setError] = useState(false);
-  const [streakDays, setStreakDays] = useState(initialDays);
+  // 고른 값은 이 탭에 기억 — 종목을 보고 뒤로 와도 그대로
+  const [streakDays, setStreakDays] = useSessionState("price.streakDays", initialDays);
   const initialMarket: KrxMarket = markets.KOSPI ? "KOSPI" : "KOSDAQ";
-  const [market, setMarket] = useState<KrxMarket>(initialMarket);
-  const [direction, setDirection] = useState<Direction>("up");
-  const [sort, setSort] = useState<SortKey>("today");
-  const [query, setQuery] = useState("");
-  const [limit, setLimit] = useState(PAGE);
+  const [market, setMarket] = useSessionState<KrxMarket>("price.market", initialMarket);
+  const [direction, setDirection] = useSessionState<Direction>("price.direction", "up");
+  const [sort, setSort] = useSessionState<SortKey>("price.sort", "today");
+  const [query, setQuery] = useSessionState("price.query", "");
+  const [limit, setLimit] = useSessionState("price.limit", PAGE);
   const [exportOpen, setExportOpen] = useState(false);
+
+  useScrollRestore("price", !!days);
 
   useEffect(() => {
     let cancelled = false;

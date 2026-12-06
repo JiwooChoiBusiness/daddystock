@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useSessionState } from "@/lib/hooks/useSessionState";
 import Assistant from "@/components/assistant/Assistant";
 import FlowsView from "./FlowsView";
 import PatternView from "./PatternView";
@@ -18,7 +18,7 @@ interface Props {
 }
 
 export default function MoversClient({ basDd, streakDays, markets, view: initialView }: Props) {
-  const [view, setView] = useState<MoversView>(initialView);
+  const [view, setView] = useSessionState<MoversView>("view", initialView); // 가격/수급/반등 패턴 탭도 기억
   const toggle = <ViewToggle view={view} onChange={setView} />;
   const body =
     view === "flow" ? (

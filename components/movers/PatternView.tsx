@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useScrollRestore, useSessionState } from "@/lib/hooks/useSessionState";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import type { KrxMarket } from "@/lib/krx/openapi";
 import type { KrxSnapshot } from "@/lib/krx/snapshot";
@@ -76,11 +77,13 @@ function Row({ r, ml }: { r: PatternRow; ml?: MlGrade }) {
 export default function PatternView({ basDd, toggle }: { basDd?: string; toggle: ReactNode }) {
   const [days, setDays] = useState<KrxSnapshot[] | null>(null);
   const [error, setError] = useState(false);
-  const [bigBody, setBigBody] = useState<number>(DEFAULT_BIG_BODY_PCT);
-  const [market, setMarket] = useState<KrxMarket>("KOSPI");
-  const [sort, setSort] = useState<SortKey>("today");
-  const [query, setQuery] = useState("");
-  const [limit, setLimit] = useState(PAGE);
+  // 고른 값은 이 탭에 기억 — 종목을 보고 뒤로 와도 그대로
+  const [bigBody, setBigBody] = useSessionState<number>("pattern.bigBody", DEFAULT_BIG_BODY_PCT);
+  const [market, setMarket] = useSessionState<KrxMarket>("pattern.market", "KOSPI");
+  const [sort, setSort] = useSessionState<SortKey>("pattern.sort", "today");
+  const [query, setQuery] = useSessionState("pattern.query", "");
+  const [limit, setLimit] = useSessionState("pattern.limit", PAGE);
+  useScrollRestore("pattern", !!days);
   const [exportOpen, setExportOpen] = useState(false);
 
   useEffect(() => {
