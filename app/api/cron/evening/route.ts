@@ -12,13 +12,18 @@ import { notifyAdmins, sendMoversAlerts } from "@/lib/alerts/movers";
 // GitHub Actions(evening.yml)는 예비. Bearer CRON_SECRET.
 // ?force=1: 휴장일·마감 전 시각이어도 실행 (테스트용, 이미 보낸 날도 다시 보내지는 않음), ?d=YYYYMMDD: 날짜 지정, ?nosend=1: 수집만
 // ?test=1&to=닉네임: 그 사람에게만 테스트 발송 (이미 보낸 날이어도 보내고, '보낸 기준일' 기록은 남기지 않음)
+// ?refresh=1: 저장된 당일 데이터가 아직 확정 전(16~18시 수집)이면 다시 받아 덮어씀 (18:10 이후에만 확정으로 표시)
+// 16시대 수집분은 시간외 단일가가 반영된 '임시 종가'일 수 있어, 18시대 재시도(retry=1)도 확정 전이면 자동으로 다시 받는다.
 export const maxDuration = 60;
 
-/** 정규장 마감(15:30) 뒤 동시호가·지연 반영 여유를 두고 16:00 이후만 */
-function afterClose(now = new Date()): boolean {
+const kstMinutes = (now = new Date()) => {
   const kst = new Date(now.getTime() + 9 * 3600_000);
-  return kst.getUTCHours() * 60 + kst.getUTCMinutes() >= 16 * 60;
-}
+  return kst.getUTCHours() * 60 + kst.getUTCMinutes();
+};
+/** 정규장 마감(15:30) 뒤 동시호가·지연 반영 여유를 두고 16:00 이후만 */
+const afterClose = (now = new Date()) => kstMinutes(now) >= 16 * 60;
+/** 시간외 단일가(16:00~18:00)가 끝나 정보데이터시스템 '종가'가 정규장 종가로 확정된 뒤 (18:10~) */
+const afterFinal = (now = new Date()) => kstMinutes(now) >= 18 * 60 + 10;
 
 export async function POST(req: NextRequest) {
   if (!process.env.CRON_SECRET || req.headers.get("authorization") !== `Bearer ${process.env.CRON_SECRET}`) {
@@ -51,12 +56,15 @@ export async function POST(req: NextRequest) {
   let prices = 0;
   let flows = 0;
   const existing = await loadSnapshot(basDd);
-  if (!existing || force) {
+  const isPast = basDd < today.date.replace(/-/g, "");
+  const finalNow = isPast || afterFinal(); // 지난 날짜는 이미 확정
+  const refresh = (req.nextUrl.searchParams.get("refresh") === "1" || retry) && !!existing && existing.source === "portal" && !existing.final && finalNow;
+  if (!existing || force || refresh) {
     try {
       const session = await KrxPortalSession.login();
       const rows = await session.dailyPrices(basDd);
       if (rows.length === 0) return fail("KRX 당일 데이터가 아직 공개되지 않음", 202, { ok: false, notReady: true });
-      await saveSnapshot({ basDd, rows, savedAt: Date.now(), source: "portal" });
+      await saveSnapshot({ basDd, rows, savedAt: Date.now(), source: "portal", final: finalNow });
       prices = rows.length;
       const f = await session.dailyFlows(basDd);
       if (f.length > 0) await saveFlowSnapshot({ basDd, rows: f, savedAt: Date.now() });
@@ -67,7 +75,7 @@ export async function POST(req: NextRequest) {
   } else {
     prices = existing.rows.length;
   }
-  if (nosend || !kakaoConfigured()) return NextResponse.json({ ok: true, basDd, prices, flows, sent: "skipped" });
+  if (nosend || !kakaoConfigured()) return NextResponse.json({ ok: true, basDd, prices, flows, refreshed: refresh, sent: "skipped" });
 
   // 2) 알림 발송 (사람별로 같은 날짜는 한 번만)
   const days = await loadRecentSnapshots(HISTORY_DAYS, basDd);

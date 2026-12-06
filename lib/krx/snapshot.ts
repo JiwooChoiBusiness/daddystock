@@ -8,8 +8,14 @@ export interface KrxSnapshot {
   basDd: string; // "YYYYMMDD"
   rows: KrxDailyRow[];
   savedAt: number;
-  /** openapi: 공식 API(다음 날 08:00) / portal: 정보데이터시스템 당일 마감 직후 — 다음 날 아침 공식 데이터로 교체 */
+  /** openapi: 공식 API(다음 영업일 08:00) / portal: 정보데이터시스템 당일 수집 */
   source?: "openapi" | "portal";
+  /**
+   * portal 수집분이 확정값인지. 정보데이터시스템은 16:00~18:00 시간외 단일가 동안 당일 '종가'를 계속 바꿔 보여주다가
+   * 18시 이후에 정규장 종가로 확정한다 (2026-12-04 삼성전자: 16시대 190,100 → 확정 188,800). 18:10 이후 수집분만 true.
+   * false면 18시대 재시도·20시대 점검에서 다시 받아 덮어쓴다.
+   */
+  final?: boolean;
 }
 
 /** 날짜별 JSON 저장소 (prefix/YYYYMMDD.json). keep: 최근 몇 개만 남기고 오래된 날은 지움 (저장소 용량) */

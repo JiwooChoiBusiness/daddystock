@@ -47,12 +47,9 @@ export function applyKrxOverlay(data: ChartResponse, symbol: string, snaps: KrxS
   if (lastDd !== latest.basDd) return { ...data, candles }; // 야후가 더 최신(장중 등) — 현재가는 야후 유지
   // 15:30 KST 마감 시각
   const closeTime = Date.UTC(Number(latest.basDd.slice(0, 4)), Number(latest.basDd.slice(4, 6)) - 1, Number(latest.basDd.slice(6, 8)), 6, 30) / 1000;
-  // 야후 현재가가 KRX 마감일과 같은 날(또는 더 예전)이면 KRX 정규장 종가가 기준.
-  // (야후는 마감 직후 종가 확정 전 가격을 15:30:03 같은 시각으로 주는 경우가 있어 '시각 비교'만으로는 못 거름 — 2026-12-04 삼성전자 188,800 vs KRX 190,100)
-  const metaDd = ymd(data.meta.regularMarketTime, gmtoffset);
-  const useKrx = metaDd <= latest.basDd;
+  const newer = closeTime > data.meta.regularMarketTime;
   return {
-    meta: useKrx ? { ...data.meta, regularMarketPrice: latest.close, regularMarketTime: closeTime } : data.meta,
+    meta: newer ? { ...data.meta, regularMarketPrice: latest.close, regularMarketTime: closeTime } : data.meta,
     candles,
   };
 }
