@@ -261,6 +261,8 @@ export interface AssistantReply {
   elapsedMs: number;
   /** 답에 쓴 데이터 기준일 (YYYYMMDD) */
   basDd?: string;
+  /** AI가 부른 도구와 조건 (질문 기록용 — 화면엔 안 씀) */
+  calls?: { name: string; args: unknown }[];
 }
 
 const failNote = (e: unknown) => {
@@ -361,6 +363,7 @@ export async function ask(history: ChatTurn[], opts: { model?: string; onStep?: 
   let bestCards: ToolResult["cards"];
   let bestQuery: string | undefined;
   const results = new Map<string, ToolResult>(); // 같은 조회 재사용 (모델이 바뀌어도)
+  const callLog: { name: string; args: unknown }[] = []; // 질문 기록용
   const skip = new Set<string>(); // 이번 질문에서 포기한 모델
   for (const { model, key } of tries) {
     if (skip.has(model)) continue;
@@ -398,13 +401,14 @@ export async function ask(history: ChatTurn[], opts: { model?: string; onStep?: 
             .replace(/\s*\[직전 조회:[\s\S]*$/, "")
             .trim();
           await chain;
-          return { text: text || "답을 만들지 못했어요. 다르게 물어봐 주세요.", cards, lastQuery, model, tokens, steps, elapsedMs: Date.now() - started, basDd: ctx.days.at(-1)?.basDd };
+          return { text: text || "답을 만들지 못했어요. 다르게 물어봐 주세요.", cards, lastQuery, model, tokens, steps, elapsedMs: Date.now() - started, basDd: ctx.days.at(-1)?.basDd, calls: callLog };
         }
         convo.push(content); // 모델 응답 그대로 (서명 등 포함)
         const responses: Part[] = [];
         for (const p of calls) {
           const { name, args = {} } = p.functionCall!;
           const impl = TOOL_IMPL[name];
+          callLog.push({ name, args });
           const sig = `${name} ${JSON.stringify(args, Object.keys(args).sort())}`;
           const again = results.get(sig);
           const result = again ?? (impl ? await impl(ctx, args) : { data: { error: `알 수 없는 도구 ${name}` } });
@@ -425,7 +429,7 @@ export async function ask(history: ChatTurn[], opts: { model?: string; onStep?: 
         convo.push({ role: "user", parts: responses });
       }
       await chain;
-      return { text: "조회가 너무 길어졌어요. 질문을 조금 좁혀 주세요.", cards, lastQuery, model, tokens, steps, elapsedMs: Date.now() - started, basDd: ctx.days.at(-1)?.basDd };
+      return { text: "조회가 너무 길어졌어요. 질문을 조금 좁혀 주세요.", cards, lastQuery, model, tokens, steps, elapsedMs: Date.now() - started, basDd: ctx.days.at(-1)?.basDd, calls: callLog };
     } catch (e) {
       lastErr = e;
       if (e instanceof OutOfTime) break;
@@ -447,6 +451,7 @@ export async function ask(history: ChatTurn[], opts: { model?: string; onStep?: 
       tokens: 0,
       steps,
       elapsedMs: Date.now() - started,
+      calls: callLog,
     };
   }
   if (lastErr instanceof OutOfTime) throw new RateLimited("time budget");

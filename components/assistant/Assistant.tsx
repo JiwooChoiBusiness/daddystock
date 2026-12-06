@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { deleteChat, getCurrentChatId, listChats, newChatId, saveChat, setCurrentChat, type StoredChat } from "@/lib/storage/chats";
+import { storageGet, storageSet } from "@/lib/storage/store";
 
 // 데이터 비서: 우리 데이터(연속·수급·반등 패턴·ML 등급·종목 시세)를 조회해 짧게 답한다. 이어지는 질문 가능.
 // 폰은 전체 화면 + 왼쪽 서랍(지난 대화), 태블릿·PC는 큰 창 + 접히는 사이드바. 대화는 이 기기 IndexedDB에만 저장(lib/storage/chats).
@@ -22,6 +23,10 @@ type Msg = {
   elapsedMs?: number;
   /** 답의 데이터 기준일 (YYYYMMDD) */
   basDd?: string;
+  /** 서버 질문 기록 번호 ("이상해요" 표시용) */
+  logId?: string;
+  logDay?: string;
+  flagged?: boolean;
   /** 생각 중 (답 아직 없음) */
   pending?: boolean;
   /** 생각 과정 펼침 — 생각 중엔 펼치고, 답이 오면 접는다 */
@@ -111,6 +116,16 @@ const whenLabel = (t: number) => {
   const d = new Date(t);
   return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 };
+/** 이 기기 번호 (질문 기록에서 어느 폰인지 구분용, 무작위) */
+function deviceId(): string {
+  let id = storageGet<string>("deviceId", "");
+  if (!id) {
+    id = `d${Math.random().toString(36).slice(2, 10)}${Date.now().toString(36)}`;
+    storageSet("deviceId", id);
+  }
+  return id;
+}
+
 const isWide = () => typeof window !== "undefined" && window.matchMedia("(min-width: 768px)").matches;
 
 const PER_PAGE = 10;
@@ -354,6 +369,18 @@ export default function Assistant() {
   const patchLast = (patch: Partial<Msg>) => setMsgs((m) => m.map((x, i) => (i === m.length - 1 ? { ...x, ...patch } : x)));
   const toggle = (idx: number) => setMsgs((m) => m.map((x, i) => (i === idx ? { ...x, open: !x.open } : x)));
 
+  /** "이상해요" — 이 답의 질문 기록에 표시 */
+  function flag(idx: number) {
+    const m = msgs[idx];
+    if (!m?.logId || m.flagged) return;
+    setMsgs((all) => all.map((x, i) => (i === idx ? { ...x, flagged: true } : x)));
+    void fetch("/api/assistant/feedback", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id: m.logId, day: m.logDay }),
+    }).catch(() => {});
+  }
+
   function newChat() {
     if (busy) return;
     touched.current = true;
@@ -414,7 +441,7 @@ export default function Assistant() {
       const res = await fetch("/api/assistant", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ history, stream: true }),
+        body: JSON.stringify({ history, stream: true, device: deviceId() }),
       });
       if (!res.ok || !res.body) {
         const body = await res.json().catch(() => ({}));
@@ -424,7 +451,7 @@ export default function Assistant() {
       const reader = res.body.getReader();
       const dec = new TextDecoder();
       let buf = "";
-      type Reply = { text: string; lastQuery?: string; cards?: Msg["cards"]; model: string; basDd?: string };
+      type Reply = { text: string; lastQuery?: string; cards?: Msg["cards"]; model: string; basDd?: string; logId?: string; logDay?: string };
       let done = null as Reply | null;
       for (;;) {
         const { value, done: end } = await reader.read();
@@ -445,7 +472,7 @@ export default function Assistant() {
       }
       if (!done) throw new Error("답을 가져오지 못했어요");
       const d: Reply = done;
-      patchLast({ text: d.text, lastQuery: d.lastQuery, cards: d.cards, model: d.model, basDd: d.basDd, steps, elapsedMs: Date.now() - startedAt, pending: false, open: false });
+      patchLast({ text: d.text, lastQuery: d.lastQuery, cards: d.cards, model: d.model, basDd: d.basDd, logId: d.logId, logDay: d.logDay, steps, elapsedMs: Date.now() - startedAt, pending: false, open: false });
     } catch (e) {
       patchLast({ text: (e as Error).message, error: true, steps, elapsedMs: Date.now() - startedAt, pending: false, open: false });
     } finally {
@@ -597,8 +624,13 @@ export default function Assistant() {
                         </div>
                       )}
                       {(m.model || m.elapsedMs != null) && (
-                        <div className="mt-1 pl-1 text-[11px] text-tertiary">
-                          {[m.model ? modelLabel(m.model) : "", m.elapsedMs != null ? secs(m.elapsedMs) : "", m.basDd ? `${ddLabel(m.basDd)} 마감 기준` : ""].filter(Boolean).join(" · ")}
+                        <div className="mt-1 flex max-w-[92%] items-center justify-between gap-2 pl-1 text-[11px] text-tertiary">
+                          <span>{[m.model ? modelLabel(m.model) : "", m.elapsedMs != null ? secs(m.elapsedMs) : "", m.basDd ? `${ddLabel(m.basDd)} 마감 기준` : ""].filter(Boolean).join(" · ")}</span>
+                          {m.logId && !m.pending && (
+                            <button onClick={() => flag(i)} disabled={m.flagged} className={`shrink-0 rounded-full px-2 py-0.5 ${m.flagged ? "text-accent" : "underline"}`}>
+                              {m.flagged ? "알려줘서 고마워요" : "이상해요"}
+                            </button>
+                          )}
                         </div>
                       )}
                       {m.cards && m.cards.items.length > 0 && <CardList cards={m.cards} onPick={openStock} />}

@@ -1,6 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { ask, assistantConfigured, currentModelChain, listAvailableModels, RateLimited, type ChatTurn } from "@/lib/assistant/gemini";
 import { hitCounter, storeEnabled } from "@/lib/server/objectStore";
+import { currentAccount } from "@/lib/auth/current";
+import { kstDay, newLogId, uaSummary, writeQLog, type QLogEntry } from "@/lib/assistant/qlog";
+import type { AssistantReply, Step } from "@/lib/assistant/gemini";
 
 // 데이터 비서 (Gemini 함수 호출). body: { history: ChatTurn[], stream?: boolean } — 마지막이 이번 질문.
 // stream: true면 생각 과정을 줄 단위 JSON(NDJSON)으로 실시간 전송: {type:"step",step} … {type:"done",reply} | {type:"error",code,message}
@@ -26,7 +29,7 @@ function sanitize(raw: unknown): ChatTurn[] | null {
 
 export async function POST(req: NextRequest) {
   if (!assistantConfigured()) return NextResponse.json({ error: { code: "NOT_CONFIGURED" } }, { status: 503 });
-  const body = (await req.json().catch(() => ({}))) as { history?: unknown; stream?: unknown };
+  const body = (await req.json().catch(() => ({}))) as { history?: unknown; stream?: unknown; device?: unknown };
   const history = sanitize(body.history);
   if (!history) return NextResponse.json({ error: { code: "BAD_REQUEST" } }, { status: 400 });
 
@@ -42,6 +45,31 @@ export async function POST(req: NextRequest) {
   const admin = !!process.env.CRON_SECRET && req.headers.get("authorization") === `Bearer ${process.env.CRON_SECRET}`;
   const testModel = admin ? req.headers.get("x-test-model")?.trim() || undefined : undefined;
 
+  // 질문 기록 (품질 분석용, 90일 보관) — 누가: 로그인 계정 이름 또는 기기 번호
+  const startedAt = Date.now();
+  const logId = newLogId();
+  const account = await currentAccount(req).catch(() => null);
+  const device = typeof body.device === "string" && /^[A-Za-z0-9_-]{8,40}$/.test(body.device) ? body.device : undefined;
+  const record = (reply: AssistantReply | null, steps: Step[], error?: string) => {
+    const entry: QLogEntry = {
+      id: logId,
+      at: startedAt,
+      who: { account: account?.name, device, ua: uaSummary(req.headers.get("user-agent")) },
+      q: history[history.length - 1].text,
+      turns: history.length - 1,
+      model: reply?.model,
+      ms: Date.now() - startedAt,
+      calls: reply?.calls ?? [],
+      notes: steps.flatMap((s) => (s.type === "model" && s.note ? [s.note] : [])),
+      thoughts: steps.flatMap((s) => (s.type === "thought" ? [s.text] : [])).join("\n---\n").slice(0, 1500) || undefined,
+      answer: reply?.text.slice(0, 1200),
+      cards: reply?.cards?.items.length,
+      basDd: reply?.basDd,
+      error,
+    };
+    return testModel ? Promise.resolve() : writeQLog(entry);
+  };
+
   const failure = (e: unknown) => {
     if (e instanceof RateLimited) return { status: 503, code: "AI_BUSY", message: "AI가 지금 바빠요. 잠시 후 다시 물어봐 주세요." };
     console.error("[assistant]", e);
@@ -54,11 +82,24 @@ export async function POST(req: NextRequest) {
       async start(controller) {
         const send = (o: unknown) => controller.enqueue(enc.encode(JSON.stringify(o) + "\n"));
         try {
-          const reply = await ask(history, { model: testModel, onStep: (step) => send({ type: "step", step }) });
-          send({ type: "done", reply });
-        } catch (e) {
-          const f = failure(e);
-          send({ type: "error", code: f.code, message: f.message });
+          const steps: Step[] = [];
+          try {
+            const reply = await ask(history, {
+              model: testModel,
+              onStep: (step) => {
+                steps.push(step);
+                send({ type: "step", step });
+              },
+            });
+            await record(reply, steps);
+            const { calls: _calls, ...shown } = reply; // 부른 도구 목록은 화면에 안 보냄
+            void _calls;
+            send({ type: "done", reply: { ...shown, logId, logDay: kstDay(startedAt) } });
+          } catch (e) {
+            const f = failure(e);
+            await record(null, steps, `${f.code}: ${String(e).slice(0, 200)}`);
+            send({ type: "error", code: f.code, message: f.message });
+          }
         } finally {
           controller.close();
         }
@@ -69,9 +110,11 @@ export async function POST(req: NextRequest) {
 
   try {
     const reply = await ask(history, { model: testModel });
-    return NextResponse.json(reply);
+    await record(reply, reply.steps);
+    return NextResponse.json({ ...reply, logId, logDay: kstDay(startedAt) });
   } catch (e) {
     const f = failure(e);
+    await record(null, [], `${f.code}: ${String(e).slice(0, 200)}`);
     return NextResponse.json({ error: { code: f.code, message: f.message } }, { status: f.status });
   }
 }

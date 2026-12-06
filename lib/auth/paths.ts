@@ -9,6 +9,7 @@ const PUBLIC_PREFIX = [
   "/api/cron/", // Bearer CRON_SECRET
   "/api/kakao/notify", // Bearer CRON_SECRET
   "/api/kakao/admin", // Bearer CRON_SECRET
+  "/api/assistant/logs", // Bearer CRON_SECRET (질문 기록 조회)
 ];
 
 export function isPublicPath(pathname: string): boolean {

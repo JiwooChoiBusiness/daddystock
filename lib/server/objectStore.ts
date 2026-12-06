@@ -78,3 +78,17 @@ export async function hitCounter(key: string, ttlSec: number): Promise<number> {
   ]);
   return Number(count);
 }
+
+/** 목록 끝에 추가하고 ttl초 뒤 목록째 만료 (질문 기록처럼 날짜별로 쌓고 자동 삭제할 때) */
+export async function appendToList(key: string, text: string, ttlSec: number): Promise<void> {
+  await pipeline([
+    ["RPUSH", key, encode(text)],
+    ["EXPIRE", key, ttlSec],
+  ]);
+}
+
+/** 목록 전체 (오래된 → 최근). 없으면 [] */
+export async function readList(key: string): Promise<string[]> {
+  const [items] = await pipeline([["LRANGE", key, 0, -1]]);
+  return ((items as unknown[]) ?? []).map(decode).filter((t): t is string => t !== null);
+}
