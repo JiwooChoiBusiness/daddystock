@@ -1,37 +1,419 @@
 {
   "_설명": "데이터 비서 시험 문제집. tools: 허용되는 도구(하나라도 부르면 통과), args: 그 도구 호출에 있어야 할 조건 (값 또는 '*'=있기만, '>=N', '<=N', '~A..B' 범위, 'YYYY-MM' 접두). 날짜 문제는 {today}의 달을 기준으로 run.mjs가 계산. phase 2는 새 도구가 생긴 뒤 채점.",
   "cases": [
-    { "id": "summary", "q": "오늘 장 요약해줘", "tools": ["market_summary"] },
-    { "id": "today-up", "q": "오늘 오른 종목 알려줘", "tools": ["screen_stocks"], "args": { "todayChange": "up" } },
-    { "id": "today-down-kosdaq", "q": "오늘 많이 내린 코스닥 종목 보여줘", "tools": ["screen_stocks"], "args": { "market": "KOSDAQ" } },
-    { "id": "streak-up-3", "q": "3일 연속 오른 종목", "tools": ["find_streak_movers", "screen_stocks"], "args": { "days|priceDays": 3 } },
-    { "id": "streak-down-5-kospi", "q": "5일 연속 떨어진 코스피 종목", "tools": ["find_streak_movers", "screen_stocks"], "args": { "days|priceDays": 5, "market": "KOSPI" } },
-    { "id": "foreign-buy-3", "q": "외국인이 3일 연속 산 종목", "tools": ["find_investor_streaks", "screen_stocks"], "args": { "investor": "foreign", "days|investorDays": 3 } },
-    { "id": "inst-sell-5-caution", "q": "기관이 5일 연속 판 종목 중 ML 주의", "tools": ["find_investor_streaks", "screen_stocks"], "args": { "investor": "institution", "ml": "caution" } },
-    { "id": "foreign-inst-3", "q": "외국인과 기관이 같이 3일 연속 산 종목", "tools": ["find_investor_streaks", "screen_stocks"], "args": { "investor": "foreignInst" } },
-    { "id": "individual-buy-5", "q": "개인이 5일 연속 순매수한 종목", "tools": ["find_investor_streaks", "screen_stocks"], "args": { "investor": "individual" } },
-    { "id": "reversal", "q": "반등 패턴 종목 알려줘", "tools": ["find_reversal_patterns", "screen_stocks"] },
-    { "id": "reversal-3", "q": "반등 패턴 -3% 기준으로 보여줘", "tools": ["find_reversal_patterns", "screen_stocks"], "args": { "minDrop|reversalMinDrop": 3 } },
-    { "id": "stock-samsung", "q": "삼성전자 수급 어때?", "tools": ["get_stock"] },
-    { "id": "stock-hynix", "q": "SK하이닉스 요즘 어때?", "tools": ["get_stock"] },
-    { "id": "stock-context", "q": "이거 외국인이 사고 있어?", "context": { "page": "stock", "stock": { "code": "005930", "name": "삼성전자" } }, "tools": ["get_stock"] },
-    { "id": "period-3m", "q": "최근 3개월간 많이 오른 종목 (평균 거래대금 100억 이상)", "tools": ["rank_period_returns", "screen_stocks"], "args": { "days|periodDays": "~55..70", "minAvgTradeValueEok": 100 } },
-    { "id": "period-6m-down", "q": "6개월 동안 제일 많이 빠진 종목", "tools": ["rank_period_returns", "screen_stocks"], "args": { "days|periodDays": "~110..130" } },
-    { "id": "period-1y", "q": "1년 수익률 상위 종목", "tools": ["rank_period_returns", "screen_stocks"], "args": { "days|periodDays": "~200..260" } },
-    { "id": "calendar-month", "q": "11월에 제일 많이 오른 종목은?", "tools": ["rank_period_returns", "screen_stocks"], "args": { "fromDate|periodFrom": "2026-11-01", "toDate|periodTo": "2026-11-30" } },
-    { "id": "calendar-lastweek", "q": "지난주에 많이 떨어진 종목", "tools": ["rank_period_returns", "screen_stocks"], "args": { "fromDate|periodFrom": "2026-11-30", "toDate|periodTo": "2026-12-04" } },
-    { "id": "calendar-mtd", "q": "12월 들어 많이 오른 종목", "tools": ["rank_period_returns", "screen_stocks"], "args": { "fromDate|periodFrom": "2026-12-01" } },
-    { "id": "combo-foreign-3m", "q": "외국인이 3일 연속 산 종목 중에 3개월 수익률 좋은 거", "tools": ["screen_stocks"], "args": { "investor": "foreign", "investorDays": 3 } },
-    { "id": "combo-streak-value", "q": "3일 연속 오르면서 오늘 거래대금 500억 이상인 종목", "tools": ["screen_stocks"], "args": { "priceDays": 3, "minTradeValueEok": ">=500" } },
-    { "id": "combo-ml-up", "q": "ML 상위 종목 중 오늘 오른 거", "tools": ["screen_stocks"], "args": { "ml": "top" } },
-    { "id": "combo-value-down", "q": "거래대금 1000억 이상인데 오늘 내린 종목", "tools": ["screen_stocks"], "args": { "minTradeValueEok": ">=1000" } },
-    { "id": "vague", "q": "요즘 주목할 만한 종목 있어?", "tools": ["rank_period_returns", "screen_stocks", "find_investor_streaks", "find_streak_movers", "market_summary"] },
-    { "id": "followup-kosdaq", "history": [{ "role": "user", "text": "외국인이 3일 연속 산 종목" }, { "role": "assistant", "text": "외국인이 3일 연속 순매수한 종목은 145개예요.", "lastQuery": "find_investor_streaks {\"investor\":\"foreign\",\"side\":\"buy\",\"days\":3}" }], "q": "그중 코스닥만", "tools": ["find_investor_streaks", "screen_stocks"], "args": { "market": "KOSDAQ", "investor": "foreign" } },
-    { "phase": 2, "id": "sector", "q": "반도체 업종 오늘 어땠어?", "tools": ["sector_summary"] },
-    { "phase": 2, "id": "index", "q": "코스피 지수 요즘 흐름 어때?", "tools": ["index_status"] },
-    { "phase": 2, "id": "per-low", "q": "PER 10 이하인데 외국인이 3일 연속 산 종목", "tools": ["screen_stocks"], "args": { "maxPer": "<=10", "investor": "foreign" } },
-    { "phase": 2, "id": "52w-high", "q": "52주 신고가 종목 알려줘", "tools": ["screen_stocks"], "args": { "newHigh52w": "*" } },
-    { "phase": 2, "id": "compare", "q": "삼성전자랑 SK하이닉스 비교해줘", "tools": ["compare_stocks"] },
-    { "phase": 2, "id": "investor-month", "q": "외국인이 한 달 동안 가장 많이 산 종목", "tools": ["rank_investor_net"], "args": { "investor": "foreign" } }
+    {
+      "id": "summary",
+      "q": "오늘 장 요약해줘",
+      "tools": [
+        "market_summary"
+      ]
+    },
+    {
+      "id": "today-up",
+      "q": "오늘 오른 종목 알려줘",
+      "tools": [
+        "screen_stocks"
+      ],
+      "args": {
+        "todayChange": "up"
+      }
+    },
+    {
+      "id": "today-down-kosdaq",
+      "q": "오늘 많이 내린 코스닥 종목 보여줘",
+      "tools": [
+        "screen_stocks"
+      ],
+      "args": {
+        "market": "KOSDAQ"
+      }
+    },
+    {
+      "id": "streak-up-3",
+      "q": "3일 연속 오른 종목",
+      "tools": [
+        "find_streak_movers",
+        "screen_stocks"
+      ],
+      "args": {
+        "days|priceDays": 3
+      }
+    },
+    {
+      "id": "streak-down-5-kospi",
+      "q": "5일 연속 떨어진 코스피 종목",
+      "tools": [
+        "find_streak_movers",
+        "screen_stocks"
+      ],
+      "args": {
+        "days|priceDays": 5,
+        "market": "KOSPI"
+      }
+    },
+    {
+      "id": "foreign-buy-3",
+      "q": "외국인이 3일 연속 산 종목",
+      "tools": [
+        "find_investor_streaks",
+        "screen_stocks"
+      ],
+      "args": {
+        "investor": "foreign",
+        "days|investorDays": 3
+      }
+    },
+    {
+      "id": "inst-sell-5-caution",
+      "q": "기관이 5일 연속 판 종목 중 ML 주의",
+      "tools": [
+        "find_investor_streaks",
+        "screen_stocks"
+      ],
+      "args": {
+        "investor": "institution",
+        "ml": "caution"
+      }
+    },
+    {
+      "id": "foreign-inst-3",
+      "q": "외국인과 기관이 같이 3일 연속 산 종목",
+      "tools": [
+        "find_investor_streaks",
+        "screen_stocks"
+      ],
+      "args": {
+        "investor": "foreignInst"
+      }
+    },
+    {
+      "id": "individual-buy-5",
+      "q": "개인이 5일 연속 순매수한 종목",
+      "tools": [
+        "find_investor_streaks",
+        "screen_stocks"
+      ],
+      "args": {
+        "investor": "individual"
+      }
+    },
+    {
+      "id": "reversal",
+      "q": "반등 패턴 종목 알려줘",
+      "tools": [
+        "find_reversal_patterns",
+        "screen_stocks"
+      ]
+    },
+    {
+      "id": "reversal-3",
+      "q": "반등 패턴 -3% 기준으로 보여줘",
+      "tools": [
+        "find_reversal_patterns",
+        "screen_stocks"
+      ],
+      "args": {
+        "minDrop|reversalMinDrop": 3
+      }
+    },
+    {
+      "id": "stock-samsung",
+      "q": "삼성전자 수급 어때?",
+      "tools": [
+        "get_stock"
+      ]
+    },
+    {
+      "id": "stock-hynix",
+      "q": "SK하이닉스 요즘 어때?",
+      "tools": [
+        "get_stock"
+      ]
+    },
+    {
+      "id": "stock-context",
+      "q": "이거 외국인이 사고 있어?",
+      "context": {
+        "page": "stock",
+        "stock": {
+          "code": "005930",
+          "name": "삼성전자"
+        }
+      },
+      "tools": [
+        "get_stock"
+      ]
+    },
+    {
+      "id": "period-3m",
+      "q": "최근 3개월간 많이 오른 종목 (평균 거래대금 100억 이상)",
+      "tools": [
+        "rank_period_returns",
+        "screen_stocks"
+      ],
+      "args": {
+        "days|periodDays": "~55..70",
+        "minAvgTradeValueEok": 100
+      }
+    },
+    {
+      "id": "period-6m-down",
+      "q": "6개월 동안 제일 많이 빠진 종목",
+      "tools": [
+        "rank_period_returns",
+        "screen_stocks"
+      ],
+      "args": {
+        "days|periodDays": "~110..130"
+      }
+    },
+    {
+      "id": "period-1y",
+      "q": "1년 수익률 상위 종목",
+      "tools": [
+        "rank_period_returns",
+        "screen_stocks"
+      ],
+      "args": {
+        "days|periodDays": "~200..260"
+      }
+    },
+    {
+      "id": "calendar-month",
+      "q": "11월에 제일 많이 오른 종목은?",
+      "tools": [
+        "rank_period_returns",
+        "screen_stocks"
+      ],
+      "args": {
+        "fromDate|periodFrom": "2026-11-01",
+        "toDate|periodTo": "2026-11-30"
+      }
+    },
+    {
+      "id": "calendar-lastweek",
+      "q": "지난주에 많이 떨어진 종목",
+      "tools": [
+        "rank_period_returns",
+        "screen_stocks"
+      ],
+      "args": {
+        "fromDate|periodFrom": "2026-11-30",
+        "toDate|periodTo": "2026-12-04"
+      }
+    },
+    {
+      "id": "calendar-mtd",
+      "q": "12월 들어 많이 오른 종목",
+      "tools": [
+        "rank_period_returns",
+        "screen_stocks"
+      ],
+      "args": {
+        "fromDate|periodFrom": "2026-12-01"
+      }
+    },
+    {
+      "id": "combo-foreign-3m",
+      "q": "외국인이 3일 연속 산 종목 중에 3개월 수익률 좋은 거",
+      "tools": [
+        "screen_stocks"
+      ],
+      "args": {
+        "investor": "foreign",
+        "investorDays": 3
+      }
+    },
+    {
+      "id": "combo-streak-value",
+      "q": "3일 연속 오르면서 오늘 거래대금 500억 이상인 종목",
+      "tools": [
+        "screen_stocks"
+      ],
+      "args": {
+        "priceDays": 3,
+        "minTradeValueEok": ">=500"
+      }
+    },
+    {
+      "id": "combo-ml-up",
+      "q": "ML 상위 종목 중 오늘 오른 거",
+      "tools": [
+        "screen_stocks"
+      ],
+      "args": {
+        "ml": "top"
+      }
+    },
+    {
+      "id": "combo-value-down",
+      "q": "거래대금 1000억 이상인데 오늘 내린 종목",
+      "tools": [
+        "screen_stocks"
+      ],
+      "args": {
+        "minTradeValueEok": ">=1000"
+      }
+    },
+    {
+      "id": "vague",
+      "q": "요즘 주목할 만한 종목 있어?",
+      "tools": [
+        "rank_period_returns",
+        "screen_stocks",
+        "find_investor_streaks",
+        "find_streak_movers",
+        "market_summary"
+      ]
+    },
+    {
+      "id": "followup-kosdaq",
+      "history": [
+        {
+          "role": "user",
+          "text": "외국인이 3일 연속 산 종목"
+        },
+        {
+          "role": "assistant",
+          "text": "외국인이 3일 연속 순매수한 종목은 145개예요.",
+          "lastQuery": "find_investor_streaks {\"investor\":\"foreign\",\"side\":\"buy\",\"days\":3}"
+        }
+      ],
+      "q": "그중 코스닥만",
+      "tools": [
+        "find_investor_streaks",
+        "screen_stocks"
+      ],
+      "args": {
+        "market": "KOSDAQ",
+        "investor": "foreign"
+      }
+    },
+    {
+      "phase": 2,
+      "id": "sector",
+      "q": "반도체 업종 오늘 어땠어?",
+      "tools": [
+        "sector_summary"
+      ]
+    },
+    {
+      "phase": 2,
+      "id": "index",
+      "q": "코스피 지수 요즘 흐름 어때?",
+      "tools": [
+        "index_status"
+      ]
+    },
+    {
+      "phase": 2,
+      "id": "per-low",
+      "q": "PER 10 이하인데 외국인이 3일 연속 산 종목",
+      "tools": [
+        "screen_stocks"
+      ],
+      "args": {
+        "maxPer": "<=10",
+        "investor": "foreign"
+      }
+    },
+    {
+      "phase": 2,
+      "id": "52w-high",
+      "q": "52주 신고가 종목 알려줘",
+      "tools": [
+        "screen_stocks"
+      ],
+      "args": {
+        "newHigh52w": "*"
+      }
+    },
+    {
+      "phase": 2,
+      "id": "compare",
+      "q": "삼성전자랑 SK하이닉스 비교해줘",
+      "tools": [
+        "compare_stocks"
+      ]
+    },
+    {
+      "phase": 2,
+      "id": "investor-month",
+      "q": "외국인이 한 달 동안 가장 많이 산 종목",
+      "tools": [
+        "rank_investor_net"
+      ],
+      "args": {
+        "investor": "foreign"
+      }
+    },
+    {
+      "phase": 2,
+      "id": "sector-rank",
+      "q": "오늘 어느 업종이 제일 많이 올랐어?",
+      "tools": [
+        "sector_summary"
+      ]
+    },
+    {
+      "phase": 2,
+      "id": "rsi-oversold",
+      "q": "RSI 30 이하 과매도 종목 중 거래대금 100억 이상",
+      "tools": [
+        "screen_stocks"
+      ],
+      "args": {
+        "maxRsi": "<=30",
+        "minTradeValueEok": ">=100"
+      }
+    },
+    {
+      "phase": 2,
+      "id": "volume-spike",
+      "q": "오늘 거래량이 평소보다 3배 이상 터진 종목",
+      "tools": [
+        "screen_stocks"
+      ],
+      "args": {
+        "minVolumeRatio": ">=2"
+      }
+    },
+    {
+      "phase": 2,
+      "id": "value-dividend",
+      "q": "PBR 1 이하이면서 배당수익률 3% 이상인 종목",
+      "tools": [
+        "screen_stocks"
+      ],
+      "args": {
+        "maxPbr": "<=1",
+        "minDividendYield": ">=3"
+      }
+    },
+    {
+      "phase": 2,
+      "id": "above-ma120",
+      "q": "120일선 위에 있는 코스피 종목 중 외국인이 3일 연속 산 거",
+      "tools": [
+        "screen_stocks"
+      ],
+      "args": {
+        "aboveMa": 120,
+        "investor": "foreign"
+      }
+    },
+    {
+      "phase": 2,
+      "id": "inst-sell-nov",
+      "q": "11월에 기관이 가장 많이 판 종목",
+      "tools": [
+        "rank_investor_net"
+      ],
+      "args": {
+        "investor": "institution",
+        "side": "sell",
+        "fromDate": "2026-11-01"
+      }
+    }
   ]
 }

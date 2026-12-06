@@ -40,7 +40,7 @@ function argOk(args, keySpec, want) {
   return String(v) === String(want);
 }
 
-const STYLE_BAD = [/습니다/, /입니다/, /\[직전 조회/, /\[지금 화면/, /screen_stocks|find_\w+|get_stock|market_summary|rank_period_returns/];
+const STYLE_BAD = [/습니다/, /입니다/, /\[직전 조회/, /\[지금 화면/, /screen_stocks|find_\w+|get_stock|market_summary|rank_period_returns|sector_summary|index_status|rank_investor_net|compare_stocks|get_disclosures/];
 
 async function run(c) {
   const history = [...(c.history ?? []), { role: "user", text: c.q }];

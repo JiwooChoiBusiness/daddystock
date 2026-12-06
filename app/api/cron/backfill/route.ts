@@ -8,6 +8,15 @@ import { flowDates, indexDates, priceDates, saveFlowSnapshot, saveIndexSnapshot,
 export const maxDuration = 60;
 
 export async function POST(req: NextRequest) {
+  try {
+    return await run(req);
+  } catch (e) {
+    console.error("[backfill]", e);
+    return NextResponse.json({ ok: false, error: String((e as Error).message ?? e).slice(0, 300) }, { status: 500 });
+  }
+}
+
+async function run(req: NextRequest) {
   if (!process.env.CRON_SECRET || req.headers.get("authorization") !== `Bearer ${process.env.CRON_SECRET}`) {
     return NextResponse.json({ error: { code: "UNAUTHORIZED" } }, { status: 401 });
   }
