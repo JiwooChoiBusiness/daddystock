@@ -1,6 +1,8 @@
 "use client";
 
+import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
+import { getKrxName } from "@/lib/krx/search";
 import { deleteChat, getCurrentChatId, listChats, newChatId, saveChat, setCurrentChat, type StoredChat } from "@/lib/storage/chats";
 import { storageGet, storageSet } from "@/lib/storage/store";
 
@@ -288,7 +290,39 @@ export default function Assistant() {
   const panelRef = useRef<HTMLDivElement>(null);
   const [enabled, setEnabled] = useState(false);
 
+  // 지금 화면 — 종목 화면이면 그 종목을 알고 시작 ("이거 외국인이 사?"처럼 이름 없이 물어도 됨)
+  const pathname = usePathname() ?? "/";
+  const page = pathname === "/" ? "home" : pathname.startsWith("/movers") ? "movers" : pathname.startsWith("/stock/") ? "stock" : pathname.startsWith("/search") ? "search" : pathname.startsWith("/settings") ? "settings" : "other";
+  const stockSymbol = page === "stock" ? decodeURIComponent(pathname.slice("/stock/".length)) : null;
+  const stockCode = stockSymbol ? (/^([0-9A-Z]{6})\.(KS|KQ)$/.exec(stockSymbol)?.[1] ?? null) : null;
+  const [named, setNamed] = useState<{ symbol: string; name: string | null } | null>(null);
   useEffect(() => {
+    if (!stockSymbol) return;
+    let cancelled = false;
+    getKrxName(stockSymbol)
+      .then((name) => !cancelled && setNamed({ symbol: stockSymbol, name }))
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [stockSymbol]);
+  const stockName = named && named.symbol === stockSymbol ? named.name : null;
+  const examples =
+    page === "stock" && stockCode
+      ? [
+          `${stockName ?? "이 종목"} 수급 어때?`,
+          `${stockName ?? "이 종목"} 최근 한 달 흐름은?`,
+          `${stockName ?? "이 종목"} ML 등급은?`,
+          `${stockName ?? "이 종목"}처럼 최근 한 달 오른 종목은?`,
+          "오늘 장 요약해줘",
+        ]
+      : page === "home"
+        ? ["오늘 장 요약해줘", "3개월간 많이 오른 종목 (거래대금 100억+)", "외국인이 3일 연속 산 종목 중 ML 상위", "기관이 5일 연속 판 코스피 종목", "반등 패턴 종목 알려줘"]
+        : EXAMPLES;
+
+  useEffect(() => {
+    // 종목 팝업(iframe ?embed=1) 안에서는 비서를 띄우지 않음
+    if (/[?&]embed=1/.test(window.location.search)) return;
     let cancelled = false;
     fetch("/api/assistant")
       .then((r) => r.json())
@@ -441,7 +475,12 @@ export default function Assistant() {
       const res = await fetch("/api/assistant", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ history, stream: true, device: deviceId() }),
+        body: JSON.stringify({
+          history,
+          stream: true,
+          device: deviceId(),
+          context: { page, ...(stockCode ? { stock: { code: stockCode, name: stockName ?? undefined } } : {}) },
+        }),
       });
       if (!res.ok || !res.body) {
         const body = await res.json().catch(() => ({}));
@@ -482,7 +521,7 @@ export default function Assistant() {
     }
   }
 
-  if (!enabled) return null; // 키 미설정이면 버튼 숨김
+  if (!enabled || pathname === "/login") return null; // 키 미설정·로그인 화면이면 숨김
 
   const list = (
     <ChatList chats={chats} currentId={chatId} busy={busy} onNew={newChat} onPick={pickChat} onDelete={removeChat} />
@@ -493,12 +532,14 @@ export default function Assistant() {
       <button
         onClick={() => setOpen(true)}
         aria-label="데이터 비서 열기"
-        className="fixed bottom-[calc(72px+env(safe-area-inset-bottom))] right-4 z-30 flex h-12 items-center gap-1.5 rounded-full bg-accent px-4 text-[14px] font-bold text-white shadow-lg"
+        className={`fixed bottom-[calc(72px+env(safe-area-inset-bottom))] right-4 z-30 flex h-12 items-center justify-center gap-1.5 rounded-full bg-accent text-[14px] font-bold text-white shadow-lg ${
+          page === "stock" ? "w-12" : "px-4"
+        }`}
       >
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
           <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
         </svg>
-        데이터 비서
+        {page !== "stock" && "데이터 비서"}
       </button>
 
       {open && (
@@ -571,15 +612,24 @@ export default function Assistant() {
                 {msgs.length === 0 && (
                   <div className="pt-4">
                     <p className="text-[13px] leading-relaxed text-secondary">
-                      연속 상승·하락, 수급, 기간 수익률(최대 6개월), 반등 패턴, ML 등급, 종목 시세를 찾아서 요약해 드려요. 이어서 &ldquo;그중 코스닥만&rdquo;처럼 물어봐도 돼요.
+                      {page === "stock" && stockCode
+                        ? `지금 보고 있는 ${stockName ?? "종목"}에 대해 물어보세요. "이거 외국인이 사고 있어?"처럼 이름 없이 물어도 돼요.`
+                        : "연속 상승·하락, 수급, 기간 수익률(최대 6개월), 반등 패턴, ML 등급, 종목 시세를 찾아서 요약해 드려요. 이어서 \u201c그중 코스닥만\u201d처럼 물어봐도 돼요."}
                     </p>
-                    <div className="mt-3 flex flex-wrap gap-1.5">
-                      {EXAMPLES.map((e) => (
-                        <button key={e} onClick={() => send(e)} className="rounded-full bg-surface px-3 py-1.5 text-[13px] text-secondary">
-                          {e}
-                        </button>
+                    {/* 예시 질문: 항상 5개, 같은 너비로 한 줄에 하나씩 (위치 고정) */}
+                    <div className="mt-4 text-[12px] font-semibold text-tertiary">이렇게 물어보세요</div>
+                    <ul className="mt-1.5 overflow-hidden rounded-2xl bg-surface">
+                      {examples.slice(0, 5).map((e, i) => (
+                        <li key={e} className={i ? "border-t border-subtle" : ""}>
+                          <button onClick={() => send(e)} className="flex w-full items-center justify-between gap-2 px-4 py-3 text-left text-[14px]">
+                            <span className="min-w-0 truncate">{e}</span>
+                            <span className="shrink-0 text-tertiary" aria-hidden>
+                              ›
+                            </span>
+                          </button>
+                        </li>
                       ))}
-                    </div>
+                    </ul>
                   </div>
                 )}
                 {msgs.map((m, i) =>

@@ -10,7 +10,7 @@ const TTL = QLOG_DAYS * 86400;
 export interface QLogEntry {
   id: string;
   at: number; // epoch ms
-  who: { account?: string; device?: string; ua?: string };
+  who: { account?: string; device?: string; ua?: string; page?: string; stock?: string };
   q: string; // 이번 질문
   turns: number; // 함께 보낸 이전 대화 수 (이어 묻기 여부)
   model?: string;

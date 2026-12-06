@@ -1,7 +1,6 @@
 "use client";
 
 import { useSessionState } from "@/lib/hooks/useSessionState";
-import Assistant from "@/components/assistant/Assistant";
 import FlowsView from "./FlowsView";
 import PatternView from "./PatternView";
 import { ViewToggle, type MoversView } from "./MoversHeader";
@@ -28,10 +27,5 @@ export default function MoversClient({ basDd, streakDays, markets, view: initial
     ) : (
       <PriceView basDd={basDd} streakDays={streakDays} markets={markets} toggle={toggle} />
     );
-  return (
-    <>
-      {body}
-      <Assistant />
-    </>
-  );
+  return body;
 }

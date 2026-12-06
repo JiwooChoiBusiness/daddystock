@@ -75,8 +75,15 @@ const SYSTEM = `너는 'daddystock' 국장 대시보드의 데이터 비서야. 
 - '연속'은 정확히 그 일수만큼 이어진 종목이야 (3일 이상 이어진 종목은 2일 결과에 없음).
 - ML 상위/주의는 5거래일 뒤 시장 대비 상위/하위 10% 예상 등급이고 참고용이라고 필요할 때 짧게 덧붙여.
 - 이어지는 질문("그중 코스닥만", "4일로")은 [직전 조회]의 조건을 바꿔 다시 도구를 불러. [직전 조회]는 내부 메모라 답변에 절대 적지 마.
+- 질문 끝의 [지금 화면: …]은 사용자가 보고 있는 종목이야. "이거", "이 종목", 이름 없는 질문이면 그 종목으로 조회해. 이 메모도 답변에 적지 마.
 - 도구 이름(screen_stocks 같은 영문)이나 매개변수는 사용자에게 말하지 마. "조건을 겹쳐 찾아볼까요?"처럼 쉬운 말로.
 - 생각(thinking)도 한국어로 해. 질문을 어떻게 이해했는지, 어떤 조건으로 무엇을 찾을지, 결과에서 무엇이 눈에 띄는지 순서대로.`;
+
+/** 질문한 화면 (종목 화면이면 그 종목) */
+export interface AskContext {
+  page: string;
+  stock?: { code: string; name?: string };
+}
 
 export interface ChatTurn {
   role: "user" | "assistant";
@@ -332,7 +339,7 @@ async function translateOnce(t: string, model: string, key: string): Promise<str
 }
 
 /** history: 최근 대화 (오래된 → 최근), 마지막이 이번 질문 */
-export async function ask(history: ChatTurn[], opts: { model?: string; onStep?: (s: Step) => void } = {}): Promise<AssistantReply> {
+export async function ask(history: ChatTurn[], opts: { model?: string; onStep?: (s: Step) => void; context?: AskContext } = {}): Promise<AssistantReply> {
   const started = Date.now();
   const deadline = started + 55_000; // 서버 함수 제한(60초) 안에 끝내기
   const steps: Step[] = [];
@@ -352,9 +359,21 @@ export async function ask(history: ChatTurn[], opts: { model?: string; onStep?: 
   // 번역: 가장 가벼운 모델 먼저, 안 되면 첫 모델
   const translators = [...new Set([models[models.length - 1], models[0]])];
   const turns = history.slice(-8); // 오래된 턴은 잘라서 토큰 일정하게
-  const contents: Content[] = turns.map((t) => ({
+  const stockMemo = opts.context?.stock
+    ? `\n[지금 화면: 종목 ${opts.context.stock.name ?? ""}(${opts.context.stock.code})]`
+    : "";
+  const contents: Content[] = turns.map((t, i) => ({
     role: t.role === "user" ? "user" : "model",
-    parts: [{ text: t.role === "assistant" && t.lastQuery ? `${t.text}\n[직전 조회: ${t.lastQuery}]` : t.text }],
+    parts: [
+      {
+        text:
+          t.role === "assistant" && t.lastQuery
+            ? `${t.text}\n[직전 조회: ${t.lastQuery}]`
+            : i === turns.length - 1 && t.role === "user"
+              ? `${t.text}${stockMemo}` // 이번 질문에만 화면 메모
+              : t.text,
+      },
+    ],
   }));
 
   const tries = models.flatMap((model) => apiKeys().map((key) => ({ model, key })));
@@ -393,12 +412,12 @@ export async function ask(history: ChatTurn[], opts: { model?: string; onStep?: 
         tokens += t;
         const calls = content.parts.filter((p) => p.functionCall);
         if (calls.length === 0) {
-          // 생각 요약은 빼고, 대화 기록의 내부 메모를 흉내 내 붙이는 경우도 잘라낸다
+          // 생각 요약은 빼고, 대화 기록의 내부 메모를 흉내 내 붙이는 경우도 잘라낸다 ([직전 조회], [지금 화면])
           const text = content.parts
             .filter((p) => !p.thought)
             .map((p) => p.text ?? "")
             .join("")
-            .replace(/\s*\[직전 조회:[\s\S]*$/, "")
+            .replace(/\s*\[(?:직전 조회|지금 화면):[\s\S]*$/, "")
             .trim();
           await chain;
           return { text: text || "답을 만들지 못했어요. 다르게 물어봐 주세요.", cards, lastQuery, model, tokens, steps, elapsedMs: Date.now() - started, basDd: ctx.days.at(-1)?.basDd, calls: callLog };

@@ -3,7 +3,7 @@ import { ask, assistantConfigured, currentModelChain, listAvailableModels, RateL
 import { hitCounter, storeEnabled } from "@/lib/server/objectStore";
 import { currentAccount } from "@/lib/auth/current";
 import { kstDay, newLogId, uaSummary, writeQLog, type QLogEntry } from "@/lib/assistant/qlog";
-import type { AssistantReply, Step } from "@/lib/assistant/gemini";
+import type { AskContext, AssistantReply, Step } from "@/lib/assistant/gemini";
 
 // 데이터 비서 (Gemini 함수 호출). body: { history: ChatTurn[], stream?: boolean } — 마지막이 이번 질문.
 // stream: true면 생각 과정을 줄 단위 JSON(NDJSON)으로 실시간 전송: {type:"step",step} … {type:"done",reply} | {type:"error",code,message}
@@ -13,6 +13,17 @@ export const maxDuration = 60;
 
 const PER_IP_HOUR = 30;
 const PER_DAY = 300;
+
+const PAGES = new Set(["home", "movers", "stock", "search", "settings", "other"]);
+/** 어느 화면에서 물었는지 (종목 화면이면 그 종목) */
+function sanitizeContext(raw: unknown): AskContext | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const r = raw as { page?: unknown; stock?: { code?: unknown; name?: unknown } };
+  const page = typeof r.page === "string" && PAGES.has(r.page) ? r.page : undefined;
+  const code = typeof r.stock?.code === "string" && /^[0-9A-Z]{6}$/.test(r.stock.code) ? r.stock.code : undefined;
+  const name = typeof r.stock?.name === "string" ? r.stock.name.slice(0, 30) : undefined;
+  return page ? { page, ...(code ? { stock: { code, name } } : {}) } : undefined;
+}
 
 function sanitize(raw: unknown): ChatTurn[] | null {
   if (!Array.isArray(raw)) return null;
@@ -29,7 +40,8 @@ function sanitize(raw: unknown): ChatTurn[] | null {
 
 export async function POST(req: NextRequest) {
   if (!assistantConfigured()) return NextResponse.json({ error: { code: "NOT_CONFIGURED" } }, { status: 503 });
-  const body = (await req.json().catch(() => ({}))) as { history?: unknown; stream?: unknown; device?: unknown };
+  const body = (await req.json().catch(() => ({}))) as { history?: unknown; stream?: unknown; device?: unknown; context?: unknown };
+  const context = sanitizeContext(body.context);
   const history = sanitize(body.history);
   if (!history) return NextResponse.json({ error: { code: "BAD_REQUEST" } }, { status: 400 });
 
@@ -54,7 +66,7 @@ export async function POST(req: NextRequest) {
     const entry: QLogEntry = {
       id: logId,
       at: startedAt,
-      who: { account: account?.name, device, ua: uaSummary(req.headers.get("user-agent")) },
+      who: { account: account?.name, device, ua: uaSummary(req.headers.get("user-agent")), page: context?.page, stock: context?.stock?.code },
       q: history[history.length - 1].text,
       turns: history.length - 1,
       model: reply?.model,
@@ -86,6 +98,7 @@ export async function POST(req: NextRequest) {
           try {
             const reply = await ask(history, {
               model: testModel,
+              context,
               onStep: (step) => {
                 steps.push(step);
                 send({ type: "step", step });
@@ -109,7 +122,7 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    const reply = await ask(history, { model: testModel });
+    const reply = await ask(history, { model: testModel, context });
     await record(reply, reply.steps);
     return NextResponse.json({ ...reply, logId, logDay: kstDay(startedAt) });
   } catch (e) {

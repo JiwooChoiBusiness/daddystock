@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import "./globals.css";
+import Assistant from "@/components/assistant/Assistant";
 import BottomTabBar from "@/components/ui/BottomTabBar";
 import ThemeApplier from "@/components/ui/ThemeApplier";
 
@@ -40,6 +41,8 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
         <ThemeApplier />
         {children}
         <BottomTabBar />
+        {/* 데이터 비서: 모든 화면 공통 (화면을 옮겨도 대화창 상태 유지). 로그인 화면·종목 팝업 안에서는 숨김 */}
+        <Assistant />
       </body>
     </html>
   );
