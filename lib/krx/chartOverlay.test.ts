@@ -34,6 +34,15 @@ describe("applyKrxOverlay", () => {
     expect(out.candles[1].close).toBe(2890);
   });
 
+  it("같은 날 마감 직후 야후 가격(15:30:03)이 KRX 종가와 달라도 KRX 종가로 맞춘다", () => {
+    const c = chart();
+    c.meta.regularMarketPrice = 2870; // 야후: 종가 확정 전 가격
+    c.meta.regularMarketTime = t("2026-11-27") + 6.5 * 3600 + 3; // 15:30:03 KST
+    const out = applyKrxOverlay(c, "004270.KS", [snap("20261127", 2830, 2885)]);
+    expect(out.meta.regularMarketPrice).toBe(2885);
+    expect(out.candles[1].close).toBe(2885);
+  });
+
   it("야후가 더 최신이면(장중 등) 현재가는 야후 유지", () => {
     const c = chart();
     c.candles.push({ time: t("2026-12-01"), open: 3000, high: 3100, low: 2990, close: 3050, volume: 5 });
