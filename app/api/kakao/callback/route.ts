@@ -1,6 +1,37 @@
 import { NextRequest, NextResponse } from "next/server";
 import { exchangeCode, getMe, sendToMe } from "@/lib/kakao/api";
 import { deleteKakaoUser, listKakaoUsers, newConnectId, saveKakaoUser } from "@/lib/kakao/store";
+import { safeNext, setSessionCookie } from "@/lib/auth/current";
+import { createReauthToken, REAUTH_COOKIE, reauthCookieOptions } from "@/lib/auth/session";
+import { findByKakaoId } from "@/lib/auth/users";
+
+/** "카카오로 로그인"으로 돌아온 경우 — 카카오 회원번호로 계정을 찾아 로그인 쿠키를 심는다 (알림 연결은 건드리지 않음) */
+async function loginWithKakao(req: NextRequest, code: string, state: string) {
+  const origin = req.nextUrl.origin;
+  const next = safeNext(req.cookies.get("kakao_login_next")?.value);
+  const done = (url: string) => {
+    const res = NextResponse.redirect(new URL(url, origin));
+    res.cookies.delete({ name: "kakao_login_state", path: "/api/kakao" });
+    res.cookies.delete({ name: "kakao_login_next", path: "/api/kakao" });
+    return res;
+  };
+  if (state !== req.cookies.get("kakao_login_state")?.value) return done("/login?error=kakao");
+  try {
+    const token = await exchangeCode(code, origin);
+    const me = await getMe(token.access_token);
+    const account = await findByKakaoId(me.id);
+    if (!account) return done("/login?error=kakao-no-account");
+    if (account.status !== "active") return done("/login?error=inactive");
+    const res = done(next);
+    if (!setSessionCookie(res, req, account)) return done("/login?error=not-configured");
+    // 10분 동안 '카카오로 본인 확인됨' — 비밀번호를 잊었을 때 재설정 허용
+    const reauth = createReauthToken(account.id);
+    if (reauth) res.cookies.set(REAUTH_COOKIE, reauth, reauthCookieOptions(req.nextUrl.protocol === "https:"));
+    return res;
+  } catch {
+    return done("/login?error=kakao");
+  }
+}
 
 export async function GET(req: NextRequest) {
   const origin = req.nextUrl.origin;
@@ -12,6 +43,11 @@ export async function GET(req: NextRequest) {
 
   const code = req.nextUrl.searchParams.get("code");
   const state = req.nextUrl.searchParams.get("state");
+  // 카카오로 로그인 (state가 "login."으로 시작) — 알림 연결과 같은 콜백 주소를 함께 쓴다
+  if (state?.startsWith("login.")) {
+    if (req.nextUrl.searchParams.get("error") || !code) return NextResponse.redirect(new URL("/login?error=kakao-denied", origin));
+    return loginWithKakao(req, code, state);
+  }
   if (req.nextUrl.searchParams.get("error")) return back("kakao=denied");
   if (!code || !state || state !== req.cookies.get("kakao_oauth_state")?.value) {
     return back("kakao=error");

@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useState } from "react";
+import AccountSection from "@/components/settings/AccountSection";
 import KakaoSection from "@/components/settings/KakaoSection";
 import { useStorageValue } from "@/lib/hooks/useStorage";
 import {
@@ -248,6 +249,12 @@ export default function SettingsPage() {
   return (
     <main className="px-5 pt-6">
       <h1 className="text-2xl font-bold">설정</h1>
+
+      {/* 계정 */}
+      <section className="mt-6">
+        <h2 className="text-[13px] font-medium text-secondary">계정</h2>
+        <AccountSection onToast={showToast} />
+      </section>
 
       {/* 테마 */}
       <section className="mt-6">

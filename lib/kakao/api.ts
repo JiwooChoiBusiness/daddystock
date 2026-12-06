@@ -14,12 +14,13 @@ export function redirectUriFor(origin: string): string {
   return `${origin}/api/kakao/callback`;
 }
 
-export function authorizeUrl(origin: string, state: string): string {
+/** scopes: 생략하면 알림 연결용(talk_message 포함), 카카오 로그인은 ["profile_nickname"]만 */
+export function authorizeUrl(origin: string, state: string, scopes: string[] = KAKAO_SCOPES): string {
   const params = new URLSearchParams({
     client_id: process.env.KAKAO_REST_API_KEY!,
     redirect_uri: redirectUriFor(origin),
     response_type: "code",
-    scope: KAKAO_SCOPES.join(","),
+    scope: scopes.join(","),
     state,
   });
   return `${KAUTH}/oauth/authorize?${params}`;

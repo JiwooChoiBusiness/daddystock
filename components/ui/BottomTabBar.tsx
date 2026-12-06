@@ -48,6 +48,7 @@ const TABS = [
 
 export default function BottomTabBar() {
   const pathname = usePathname();
+  if (pathname === "/login") return null; // 로그인 화면엔 탭 없음
 
   return (
     <nav data-embed-hide className="fixed inset-x-0 bottom-0 z-40 border-t border-subtle bg-base/95 backdrop-blur-sm">

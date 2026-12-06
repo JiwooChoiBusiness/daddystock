@@ -51,3 +51,6 @@ next-env.d.ts
 /ml/.venv/
 /ml/**/__pycache__/
 /.ml-store/
+
+# 로그인 계정 로컬 개발용 저장소
+/.auth-store/
