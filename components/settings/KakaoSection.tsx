@@ -61,7 +61,7 @@ function MoversAlertSettings({
           <div className="min-w-0">
             <div className="text-[14px] font-semibold">연속 상승·하락 종목</div>
             <p className="mt-0.5 text-[12px] text-tertiary">
-              국장 개별주 · 정규장 종가 기준 · 개장일 장 마감 후 저녁 (16~19시)
+              국장 개별주 · 정규장 종가 기준 · 개장일 장 마감 후 저녁 (6~8시)
             </p>
           </div>
           <button

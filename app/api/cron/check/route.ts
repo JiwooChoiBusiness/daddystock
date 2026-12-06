@@ -5,7 +5,7 @@ import { DEFAULT_MOVERS_PREFS } from "@/lib/krx/movers";
 import { loadMlScores, loadSnapshot } from "@/lib/krx/snapshot";
 import { notifyAdmins } from "@/lib/alerts/movers";
 
-// 저녁 점검 (Vercel Cron 20시대 GET, Bearer CRON_SECRET) — Claude 앱 없이 서버가 스스로 확인·보충한다.
+// 저녁 점검 (Vercel Cron 22시대 GET, Bearer CRON_SECRET) — Claude 앱 없이 서버가 스스로 확인·보충한다.
 // 1) 오늘 장 마감 데이터 저장  2) 알림 켠 사람 모두에게 오늘 알림 발송  3) 오늘 ML 점수 계산
 // 빠진 게 있으면 해당 작업(/api/cron/evening, /api/cron/ml)을 다시 실행하고, 그런 날에만 관리자에게 요약 카톡.
 // 모두 정상이면 조용히 끝난다. ?dry=1: 확인만 (보충·카톡 없음), ?d=YYYYMMDD&force=1: 날짜·시간 조건 무시 (테스트)
@@ -51,7 +51,7 @@ export async function POST(req: NextRequest) {
       return { status: 0, body: { error: (e as Error).message } };
     }
   };
-  // 확정 종가로 다시 받기 (16시대 임시 종가 → 18시 이후 확정값) + 그날 ML 다시 계산
+  // 확정 종가로 다시 받기 (18시 전 임시 종가가 저장된 경우 → 확정값) + 그날 ML 다시 계산
   const finalize: Record<string, unknown> = {};
   if (!dry) {
     const snap = await loadSnapshot(basDd);

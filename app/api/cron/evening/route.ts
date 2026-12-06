@@ -6,22 +6,21 @@ import { HISTORY_DAYS } from "@/lib/krx/movers";
 import { loadRecentSnapshots, loadSnapshot, saveFlowSnapshot, saveSnapshot } from "@/lib/krx/snapshot";
 import { notifyAdmins, sendMoversAlerts } from "@/lib/alerts/movers";
 
-// 장 마감 후 당일 데이터 수집 + 카카오톡 알림 — Vercel Cron이 16시대·18시대(?retry=1) GET 호출 (vercel.json).
+// 장 마감 후 당일 데이터 수집 + 카카오톡 알림 — Vercel Cron이 18시대·19시대(?retry=1) GET 호출 (vercel.json).
+// 정보데이터시스템 '종가'는 16~18시 시간외 단일가 동안 임시값이라, 18:10 이후(확정 종가)에만 수집·발송한다 (Hobby 크론은 그 시간대 아무 때나 실행 → 18:10 전이면 건너뛰고 19시대 재시도가 보냄).
 // 1) 정보데이터시스템에서 당일 시세·수급 저장 (공식 API는 다음 날 08:00에야 줌)  2) 사용자별 연속 상승·하락 알림 발송
-// 같은 날짜는 한 번만 보낸다(lastMoversDd). 18시대(retry=1)에도 수집·발송을 못 하면 관리자에게만 '오늘 알림 안 나감' 안내.
+// 같은 날짜는 한 번만 보낸다(lastMoversDd). 19시대(retry=1)에도 수집·발송을 못 하면 관리자에게만 '오늘 알림 안 나감' 안내.
 // GitHub Actions(evening.yml)는 예비. Bearer CRON_SECRET.
 // ?force=1: 휴장일·마감 전 시각이어도 실행 (테스트용, 이미 보낸 날도 다시 보내지는 않음), ?d=YYYYMMDD: 날짜 지정, ?nosend=1: 수집만
 // ?test=1&to=닉네임: 그 사람에게만 테스트 발송 (이미 보낸 날이어도 보내고, '보낸 기준일' 기록은 남기지 않음)
 // ?refresh=1: 저장된 당일 데이터가 아직 확정 전(16~18시 수집)이면 다시 받아 덮어씀 (18:10 이후에만 확정으로 표시)
-// 16시대 수집분은 시간외 단일가가 반영된 '임시 종가'일 수 있어, 18시대 재시도(retry=1)도 확정 전이면 자동으로 다시 받는다.
+// (예전 16시대 수집분처럼) 확정 전 데이터가 저장돼 있으면 재시도(retry=1)·점검에서 확정값으로 다시 받는다.
 export const maxDuration = 60;
 
 const kstMinutes = (now = new Date()) => {
   const kst = new Date(now.getTime() + 9 * 3600_000);
   return kst.getUTCHours() * 60 + kst.getUTCMinutes();
 };
-/** 정규장 마감(15:30) 뒤 동시호가·지연 반영 여유를 두고 16:00 이후만 */
-const afterClose = (now = new Date()) => kstMinutes(now) >= 16 * 60;
 /** 시간외 단일가(16:00~18:00)가 끝나 정보데이터시스템 '종가'가 정규장 종가로 확정된 뒤 (18:10~) */
 const afterFinal = (now = new Date()) => kstMinutes(now) >= 18 * 60 + 10;
 
@@ -33,7 +32,7 @@ export async function POST(req: NextRequest) {
   const force = req.nextUrl.searchParams.get("force") === "1";
   const today = krxTradingDay();
   if (!force && !today.open) return NextResponse.json({ ok: true, skipped: today.reason, date: today.date });
-  if (!force && !afterClose()) return NextResponse.json({ ok: true, skipped: "before-close", date: today.date });
+  if (!force && !afterFinal()) return NextResponse.json({ ok: true, skipped: "before-final", date: today.date }); // 18:10 전 — 19시대 재시도가 처리
   const d = req.nextUrl.searchParams.get("d");
   const basDd = d && /^\d{8}$/.test(d) ? d : today.date.replace(/-/g, "");
 
@@ -45,7 +44,7 @@ export async function POST(req: NextRequest) {
   const origin = req.nextUrl.origin;
   const md = `${Number(basDd.slice(4, 6))}/${Number(basDd.slice(6, 8))}`;
   const fail = async (reason: string, status: number, body: Record<string, unknown>) => {
-    // 마지막 시도(18시대)에서도 실패하면 관리자에게만 안내
+    // 마지막 시도(19시대)에서도 실패하면 관리자에게만 안내
     const notified = retry && !nosend ? await notifyAdmins(`[daddystock] ${md} 장 마감 알림이 나가지 않았어요.
 원인: ${reason}
 대시보드나 서버 상태를 확인해 주세요.`, origin) : [];

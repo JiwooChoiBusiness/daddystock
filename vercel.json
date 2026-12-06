@@ -3,23 +3,23 @@
   "crons": [
     {
       "path": "/api/cron/evening",
-      "schedule": "5 7 * * 1-5"
+      "schedule": "10 9 * * 1-5"
     },
     {
       "path": "/api/cron/evening?retry=1",
-      "schedule": "5 9 * * 1-5"
+      "schedule": "10 10 * * 1-5"
     },
     {
       "path": "/api/cron/ml",
-      "schedule": "5 8 * * 1-5"
+      "schedule": "5 11 * * 1-5"
     },
     {
       "path": "/api/cron/ml?retry=1",
-      "schedule": "5 10 * * 1-5"
+      "schedule": "5 12 * * 1-5"
     },
     {
       "path": "/api/cron/check",
-      "schedule": "5 11 * * 1-5"
+      "schedule": "5 13 * * 1-5"
     }
   ]
 }

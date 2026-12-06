@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { loadRecentFlowSnapshots, loadRecentSnapshots, saveMlScores } from "@/lib/krx/snapshot";
 import { scoreDay } from "@/lib/ml/score";
 
-// 일일 ML 점수 계산 (Vercel Cron 17시대·19시대 GET, Bearer CRON_SECRET). ?d=YYYYMMDD 기준일 지정
+// 일일 ML 점수 계산 (Vercel Cron 20시대·21시대 GET, Bearer CRON_SECRET). ?d=YYYYMMDD 기준일 지정
 // 최근 130거래일 시세 + 40일 수급으로 피처 계산(lib/ml/features.ts, Python과 대조 테스트됨) → 등급 저장.
 // 원확률도 저장 — 화면에는 등급만 쓰고, 확률 % 노출은 그림자 운영으로 보정을 검증한 뒤.
 export const maxDuration = 60;
