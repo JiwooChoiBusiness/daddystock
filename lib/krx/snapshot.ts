@@ -85,15 +85,18 @@ function dailyStore<T extends { basDd: string }>(prefix: string, devDir: string,
     }
   }
 
-  return { save, load, loadRecent };
+  return { save, load, loadRecent, dates };
 }
 
-const priceStore = dailyStore<KrxSnapshot>("krx-daily/", ".krx-store", 160);
+// 260거래일(약 1년) — 52주 신고가·1년 수익률·기간 누적 수급용
+const priceStore = dailyStore<KrxSnapshot>("krx-daily/", ".krx-store", 260);
+export const priceDates = priceStore.dates;
 export const saveSnapshot = priceStore.save;
 export const loadSnapshot = priceStore.load;
 export const loadRecentSnapshots = priceStore.loadRecent;
 
-const flowStore = dailyStore<FlowSnapshot>("krx-flows/", ".krx-flows-store", 60);
+const flowStore = dailyStore<FlowSnapshot>("krx-flows/", ".krx-flows-store", 260);
+export const flowDates = flowStore.dates;
 export const saveFlowSnapshot = flowStore.save;
 export const loadFlowSnapshot = flowStore.load;
 export const loadRecentFlowSnapshots = flowStore.loadRecent;
@@ -109,3 +112,77 @@ export interface MlScoreSnapshot {
 const mlStore = dailyStore<MlScoreSnapshot>("ml-scores/", ".ml-store", 400);
 export const saveMlScores = mlStore.save;
 export const loadMlScores = mlStore.load;
+
+/** 지수 일별 (정보데이터시스템 전체지수 시세) — 코스피·코스닥·코스피200·업종 지수 등 */
+export interface IndexRow {
+  family: "KOSPI" | "KOSDAQ";
+  name: string;
+  close: number;
+  change: number;
+  changePct: number;
+  open: number;
+  high: number;
+  low: number;
+  tradeValue: number;
+  mktcap: number;
+}
+export interface IndexSnapshot {
+  basDd: string;
+  savedAt: number;
+  rows: IndexRow[];
+}
+const indexStore = dailyStore<IndexSnapshot>("krx-index/", ".krx-index-store", 260);
+export const saveIndexSnapshot = indexStore.save;
+export const loadIndexSnapshot = indexStore.load;
+export const loadRecentIndexSnapshots = indexStore.loadRecent;
+export const indexDates = indexStore.dates;
+
+/** 매일 계산해 두는 종목별 지표 (lib/krx/derived.ts) — AI가 260일치를 매번 읽지 않게 */
+export interface DerivedRow {
+  market: "KOSPI" | "KOSDAQ";
+  code: string;
+  ma20?: number;
+  ma60?: number;
+  ma120?: number;
+  rsi14?: number;
+  hi52?: number; // 52주(최대 250거래일) 최고 종가 (수정주가)
+  lo52?: number;
+  newHigh52?: boolean; // 오늘 종가가 52주 최고
+  newLow52?: boolean;
+  ret5?: number; // 수익률 % (등락률 연쇄)
+  ret20?: number;
+  ret60?: number;
+  ret120?: number;
+  ret250?: number;
+  avgTv20?: number; // 20일 평균 거래대금(원)
+  tvRatio?: number; // 오늘 거래대금 / 직전 20일 평균
+  vol20?: number; // 20일 일간 변동성 %
+  days: number; // 계산에 쓴 거래일 수 (상장 기간이 짧으면 적음)
+}
+export interface DerivedSnapshot {
+  basDd: string;
+  savedAt: number;
+  rows: DerivedRow[];
+}
+const derivedStore = dailyStore<DerivedSnapshot>("krx-derived/", ".krx-derived-store", 10);
+export const saveDerived = derivedStore.save;
+export const loadDerived = derivedStore.load;
+
+/** 종목 기본 정보 최신본 (업종·PER·PBR·배당) — 매일 저녁 덮어씀 */
+export interface StockMeta {
+  ind?: string; // 업종 (KRX 업종분류, 예: 전기·전자)
+  per?: number;
+  pbr?: number;
+  eps?: number;
+  bps?: number;
+  dps?: number;
+  dy?: number; // 배당수익률 %
+}
+export interface StockMetaSnapshot {
+  basDd: string;
+  savedAt: number;
+  rows: Record<string, StockMeta>; // 종목코드 → 정보
+}
+const metaStore = dailyStore<StockMetaSnapshot>("krx-meta/", ".krx-meta-store", 3);
+export const saveStockMeta = metaStore.save;
+export const loadStockMeta = metaStore.load;

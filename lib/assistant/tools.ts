@@ -3,9 +3,22 @@
 // 개인 정보(진입가·목표가 등)는 다루지 않는다.
 import type { KrxDailyRow, KrxMarket } from "@/lib/krx/openapi";
 import { HISTORY_DAYS, isIndividualStock, selectMovers, type StreakRow } from "@/lib/krx/movers";
-import { selectFlowStreaks, SUBJECT_LABEL, type FlowSnapshot, type FlowStreakRow, type FlowSubject } from "@/lib/krx/flows";
+import { selectFlowStreaks, SUBJECT_LABEL, type FlowRow, type FlowSnapshot, type FlowStreakRow, type FlowSubject } from "@/lib/krx/flows";
+import { dartConfigured, recentDisclosures } from "@/lib/dart/disclosures";
 import { selectReversals } from "@/lib/krx/patterns";
-import { loadMlScores, loadRecentFlowSnapshots, loadRecentSnapshots, type KrxSnapshot, type MlScoreSnapshot } from "@/lib/krx/snapshot";
+import {
+  loadDerived,
+  loadMlScores,
+  loadRecentFlowSnapshots,
+  loadRecentIndexSnapshots,
+  loadRecentSnapshots,
+  loadStockMeta,
+  type DerivedSnapshot,
+  type IndexSnapshot,
+  type KrxSnapshot,
+  type MlScoreSnapshot,
+  type StockMetaSnapshot,
+} from "@/lib/krx/snapshot";
 import { countKrxTradingDays } from "@/lib/market/krxCalendar";
 import signalStats from "./signalStats.json";
 
@@ -34,11 +47,29 @@ export interface Ctx {
   longDays?: (n?: number) => Promise<KrxSnapshot[]>;
   /** endDd(YYYYMMDD)까지의 n거래일 — "11월"처럼 달력 기간용 */
   daysUntil?: (n: number, endDd: string) => Promise<KrxSnapshot[]>;
+  /** 매일 미리 계산한 종목 지표 (이평선·RSI·52주·기간 수익률·거래량 배수) */
+  derived?: () => Promise<DerivedSnapshot | null>;
+  /** 업종·PER·PBR·배당 (최신) */
+  meta?: () => Promise<StockMetaSnapshot | null>;
+  /** 지수 최근 n일 */
+  indexDays?: (n: number) => Promise<IndexSnapshot[]>;
+  /** 수급 endDd까지 n일 (기간 누적용) */
+  flowsUntil?: (n: number, endDd?: string) => Promise<FlowSnapshot[]>;
 }
 
 let cached: { at: number; ctx: Ctx } | null = null;
 let longCache: { at: number; n: number; days: KrxSnapshot[] } | null = null;
 const rangeCache = new Map<string, { at: number; days: KrxSnapshot[] }>();
+/** 10분 캐시 (같은 서버 인스턴스 안에서 저장소를 반복해서 읽지 않게) */
+const memoStore = new Map<string, { at: number; v: unknown }>();
+async function memo<T>(key: string, fn: () => Promise<T>, ttl = 600_000): Promise<T> {
+  const hit = memoStore.get(key);
+  if (hit && Date.now() - hit.at < ttl) return hit.v as T;
+  const v = await fn();
+  memoStore.set(key, { at: Date.now(), v });
+  if (memoStore.size > 40) memoStore.delete(memoStore.keys().next().value!);
+  return v;
+}
 
 /** 요청마다 저장소를 여러 번 읽지 않도록 1분 캐시. 긴 이력은 필요할 때만, 가장 길게 불러온 것을 10분 캐시 */
 export async function loadCtx(): Promise<Ctx> {
@@ -57,6 +88,10 @@ export async function loadCtx(): Promise<Ctx> {
       if (rangeCache.size > 20) rangeCache.delete(rangeCache.keys().next().value!);
       return d;
     },
+    derived: () => memo("derived", () => loadDerived()),
+    meta: () => memo("meta", () => loadStockMeta()),
+    indexDays: (n) => memo(`index:${n}`, () => loadRecentIndexSnapshots(n)),
+    flowsUntil: (n, endDd) => memo(`flows:${n}:${endDd ?? ""}`, () => loadRecentFlowSnapshots(n, endDd)),
     longDays: async (n = 30) => {
       if (longCache && longCache.n >= n && Date.now() - longCache.at < 600_000) return longCache.days.slice(-n);
       const d = await loadRecentSnapshots(n);
@@ -257,10 +292,33 @@ async function stock(ctx: Ctx, a: Record<string, unknown>): Promise<ToolResult> 
     ctx.flows.map((f) => f.rows.find((x) => x.code === row.code)?.[key]?.[0] ?? 0);
   const inv = { 개인: flowOf("individual"), 외국인: flowOf("foreign"), 기관: flowOf("institution") };
   const reversal = selectReversals(ctx.days, 3).some((m) => m.rows.some((r) => r.code === row.code));
+  const { map: dmap } = await derivedMapOf(ctx);
+  const d = dmap.get(row.code);
+  const m = (await metaOf(ctx))?.rows[row.code];
+  const flows20 = ctx.flowsUntil ? await ctx.flowsUntil(20) : ctx.flows;
+  const sum20 = (k: "individual" | "foreign" | "institution") => eokNum(flows20.reduce((acc, f) => acc + (f.rows.find((x) => x.code === row.code)?.[k]?.[0] ?? 0), 0));
   return {
     data: {
       name: row.name,
       market: row.market,
+      industry: m?.ind ?? null,
+      valuation: m ? { PER: m.per ?? null, PBR: m.pbr ?? null, EPS: m.eps ?? null, 배당수익률: m.dy ?? null } : null,
+      longTerm: d
+        ? {
+            "60일%": d.ret60 ?? null,
+            "120일%": d.ret120 ?? null,
+            "1년%": d.ret250 ?? null,
+            "60일선대비%": d.ma60 ? r1((row.close / d.ma60 - 1) * 100) : null,
+            "120일선대비%": d.ma120 ? r1((row.close / d.ma120 - 1) * 100) : null,
+            RSI14: d.rsi14 ?? null,
+            "52주고점": d.hi52 ?? null,
+            "52주고점대비%": d.hi52 ? r1((row.close / d.hi52 - 1) * 100) : null,
+            "52주저점": d.lo52 ?? null,
+            "52주신고가": d.newHigh52 ?? false,
+            이력거래일: d.days,
+          }
+        : null,
+      investorNet20dEok: { 개인: sum20("individual"), 외국인: sum20("foreign"), 기관: sum20("institution"), 일수: flows20.length },
       basDd: latest(ctx),
       today: { close: row.close, changePct: row.changePct, tradeValueEok: eokNum(row.tradeValue ?? 0), vsAvgTradeValue: medVal ? `${r1((row.tradeValue ?? 0) / medVal)}배 (직전 20일 중앙값 대비)` : null },
       priceStreak: signStreak(rets), // +면 연속 상승 일수, −면 연속 하락 일수
@@ -380,6 +438,67 @@ async function screen(ctx: Ctx, a: Record<string, unknown>): Promise<ToolResult>
     note = periodNote(pc, asked);
   }
 
+  // 업종·밸류·기술적 조건 (매일 계산해 둔 지표 사용)
+  const meta = a.industry || a.minPer != null || a.maxPer != null || a.minPbr != null || a.maxPbr != null || a.minDividendYield != null ? await metaOf(ctx) : null;
+  if (typeof a.industry === "string" && a.industry.trim()) {
+    const q = norm(a.industry);
+    keep(new Set(last.filter((r) => meta?.rows[r.code]?.ind && norm(meta.rows[r.code].ind!).includes(q)).map((r) => r.code)));
+    conds.push(`업종 '${a.industry}'`);
+  }
+  const vRange = (label: string, key: "per" | "pbr" | "dy", lo: number | null, hi: number | null) => {
+    if (lo == null && hi == null) return;
+    keep(new Set(last.filter((r) => {
+      const v = meta?.rows[r.code]?.[key];
+      return v != null && v > 0 && (lo == null || v >= lo) && (hi == null || v <= hi);
+    }).map((r) => r.code)));
+    conds.push(`${label} ${lo ?? ""}${lo != null && hi != null ? "~" : lo != null ? " 이상" : ""}${hi != null ? `${hi}${lo == null ? " 이하" : ""}` : ""}`);
+  };
+  vRange("PER", "per", num(a.minPer), num(a.maxPer));
+  vRange("PBR", "pbr", num(a.minPbr), num(a.maxPbr));
+  vRange("배당수익률%", "dy", num(a.minDividendYield), null);
+  const needD = a.aboveMa != null || a.belowMa != null || a.minRsi != null || a.maxRsi != null || a.minVolumeRatio != null || a.near52wHighPct != null || a.newHigh52w === true || a.newLow52w === true;
+  const dmapS = needD ? (await derivedMapOf(ctx)).map : new Map();
+  const dk = (f: (d: NonNullable<ReturnType<typeof dmapS.get>>, r: KrxDailyRow) => boolean) =>
+    keep(new Set(last.filter((r) => {
+      const d = dmapS.get(r.code);
+      return d ? f(d, r) : false;
+    }).map((r) => r.code)));
+  const maKey = (v: unknown) => (Number(v) === 60 ? "ma60" : Number(v) === 120 ? "ma120" : "ma20") as "ma20" | "ma60" | "ma120";
+  if (a.aboveMa != null) {
+    const k = maKey(a.aboveMa);
+    dk((d, r) => !!d[k] && r.close > d[k]!);
+    conds.push(`${k.slice(2)}일선 위`);
+  }
+  if (a.belowMa != null) {
+    const k = maKey(a.belowMa);
+    dk((d, r) => !!d[k] && r.close < d[k]!);
+    conds.push(`${k.slice(2)}일선 아래`);
+  }
+  if (a.minRsi != null || a.maxRsi != null) {
+    const lo = num(a.minRsi);
+    const hi = num(a.maxRsi);
+    dk((d) => d.rsi14 != null && (lo == null || d.rsi14 >= lo) && (hi == null || d.rsi14 <= hi));
+    conds.push(`RSI ${lo ?? ""}${lo != null && hi != null ? "~" : lo != null ? " 이상" : ""}${hi != null ? `${hi}${lo == null ? " 이하" : ""}` : ""}`);
+  }
+  if (a.minVolumeRatio != null) {
+    const x = num(a.minVolumeRatio) ?? 2;
+    dk((d) => (d.tvRatio ?? 0) >= x);
+    conds.push(`거래대금 평소(20일 평균)의 ${x}배 이상`);
+  }
+  if (a.near52wHighPct != null) {
+    const x = num(a.near52wHighPct) ?? 5;
+    dk((d, r) => !!d.hi52 && d.days >= 120 && r.close >= d.hi52 * (1 - x / 100));
+    conds.push(`52주 고점 ${x}% 이내`);
+  }
+  if (a.newHigh52w === true) {
+    dk((d) => !!d.newHigh52);
+    conds.push("52주 신고가");
+  }
+  if (a.newLow52w === true) {
+    dk((d) => !!d.newLow52);
+    conds.push("52주 신저가");
+  }
+
   const minTv = num(a.minTradeValueEok);
   if (minTv != null) {
     keep(new Set(last.filter((r) => (r.tradeValue ?? 0) >= minTv * 1e8).map((r) => r.code)));
@@ -464,6 +583,196 @@ async function screen(ctx: Ctx, a: Record<string, unknown>): Promise<ToolResult>
       })),
     },
   };
+}
+
+// ───────── 확장 도구 (업종·지수·투자자 기간 누적·종목 비교·공시) ─────────
+
+const derivedMapOf = async (ctx: Ctx) => {
+  const d = ctx.derived ? await ctx.derived() : null;
+  return { snap: d, map: new Map((d?.rows ?? []).map((r) => [r.code, r])) };
+};
+const metaOf = async (ctx: Ctx) => (ctx.meta ? await ctx.meta() : null);
+const norm = (s: string) => s.replace(/[\s·.,()]/g, "").toUpperCase();
+
+/** 업종 요약: 업종 이름을 주면 그 업종, 안 주면 업종별 순위 */
+async function sectorSummary(ctx: Ctx, a: Record<string, unknown>): Promise<ToolResult> {
+  const meta = await metaOf(ctx);
+  if (!meta) return { data: { error: "업종 데이터가 아직 없어요" } };
+  const { map: dmap } = await derivedMapOf(ctx);
+  const rows = (ctx.days.at(-1)?.rows ?? []).filter((r) => isIndividualStock(r) && inMarket(r.market, a.market) && meta.rows[r.code]?.ind);
+  const lastFlow = new Map((ctx.flows.at(-1)?.rows ?? []).map((f) => [f.code, f]));
+  const industries = [...new Set(rows.map((r) => meta.rows[r.code].ind!))];
+  const q = typeof a.industry === "string" ? norm(a.industry) : "";
+  const pick = q ? industries.filter((i) => norm(i).includes(q) || q.includes(norm(i))) : [];
+
+  const statsOf = (list: KrxDailyRow[]) => {
+    const n = list.length || 1;
+    const sum = (f: (r: KrxDailyRow) => number) => list.reduce((s, r) => s + f(r), 0);
+    const ret20 = list.map((r) => dmap.get(r.code)?.ret20).filter((v): v is number => v != null);
+    return {
+      count: list.length,
+      avgChangePct: r2(sum((r) => r.changePct) / n),
+      upShare: `${Math.round((list.filter((r) => r.changePct > 0).length / n) * 100)}%`,
+      tradeValueEok: eokNum(sum((r) => r.tradeValue ?? 0)),
+      foreignNetEok: eokNum(sum((r) => lastFlow.get(r.code)?.foreign?.[0] ?? 0)),
+      institutionNetEok: eokNum(sum((r) => lastFlow.get(r.code)?.institution?.[0] ?? 0)),
+      median20dPct: ret20.length ? r1(median(ret20)) : null,
+    };
+  };
+
+  if (q && pick.length === 0) {
+    return { data: { error: `'${a.industry}' 업종을 찾지 못했어요`, availableIndustries: industries.sort(), note: "KRX 업종 분류 기준. 대형 반도체주(삼성전자·SK하이닉스)는 코스피 '전기·전자', 코스닥은 '반도체' 업종" } };
+  }
+  if (pick.length) {
+    const list = rows.filter((r) => pick.includes(meta.rows[r.code].ind!)).sort((x, y) => (y.tradeValue ?? 0) - (x.tradeValue ?? 0));
+    const top = list.slice(0, clampLimit(a.limit));
+    return {
+      data: {
+        basDd: latest(ctx),
+        industries: pick,
+        note: "KRX 업종 분류 기준. 수급은 마지막 거래일 순매수",
+        stats: statsOf(list),
+        top: table(["종목", "시장", "종가", "오늘%", "거래대금억", "20일%", "ML"], top.map((r) => [r.name, r.market, r.close, r.changePct, eokNum(r.tradeValue ?? 0), dmap.get(r.code)?.ret20 ?? null, gradeOf(ctx, r.code)])),
+      },
+      cards: {
+        title: `${pick.join("·")} 업종 (${list.length}종목)`,
+        items: list.map((r) => ({ code: r.code, name: r.name, market: r.market, sub: `오늘 ${pct(r.changePct, 2)}${dmap.get(r.code)?.ret20 != null ? ` · 20일 ${pct(dmap.get(r.code)!.ret20!)}` : ""}`, chg: r.changePct, tv: eokNum(r.tradeValue ?? 0), per: dmap.get(r.code)?.ret20 })),
+      },
+    };
+  }
+  const sortBy = a.sortBy === "changeAsc" ? "changeAsc" : a.sortBy === "tradeValue" ? "tradeValue" : a.sortBy === "ret20" ? "ret20" : "changeDesc";
+  const bySector = industries.map((ind) => ({ ind, ...statsOf(rows.filter((r) => meta.rows[r.code].ind === ind)) })).filter((s) => s.count >= 3);
+  bySector.sort((x, y) =>
+    sortBy === "tradeValue" ? y.tradeValueEok - x.tradeValueEok : sortBy === "changeAsc" ? x.avgChangePct - y.avgChangePct : sortBy === "ret20" ? (y.median20dPct ?? -999) - (x.median20dPct ?? -999) : y.avgChangePct - x.avgChangePct
+  );
+  return {
+    data: {
+      basDd: latest(ctx),
+      note: "KRX 업종 분류 기준(3종목 이상 업종만). 평균 등락은 종목 단순 평균, 20일%는 업종 내 중앙값, 수급은 마지막 거래일 순매수",
+      top: table(["업종", "종목수", "오늘평균%", "상승비율", "거래대금억", "외국인억", "기관억", "20일중앙%"], bySector.slice(0, clampLimit(a.limit, 15)).map((s) => [s.ind, s.count, s.avgChangePct, s.upShare, s.tradeValueEok, s.foreignNetEok, s.institutionNetEok, s.median20dPct])),
+    },
+  };
+}
+
+/** 지수: 코스피·코스닥 등 최근 흐름 */
+async function indexStatus(ctx: Ctx, a: Record<string, unknown>): Promise<ToolResult> {
+  const hist = ctx.indexDays ? await ctx.indexDays(Math.min(260, Math.max(2, Math.round(Number(a.days) || 0) + 1, 61))) : [];
+  const last = hist.at(-1);
+  if (!last) return { data: { error: "지수 데이터가 아직 없어요" } };
+  const q = typeof a.names === "string" && a.names.trim() ? a.names.split(/[,\s]+/).map(norm).filter(Boolean) : [];
+  const MAIN = ["코스피", "코스닥", "코스피200", "코스닥150"];
+  const chosen = last.rows.filter((r) => (q.length ? q.some((x) => norm(r.name).includes(x)) : MAIN.includes(norm(r.name)))).slice(0, 12);
+  if (!chosen.length) return { data: { error: "그 이름의 지수를 찾지 못했어요", available: last.rows.map((r) => r.name) } };
+  const retOver = (name: string, k: number) => {
+    const s = hist.map((h) => h.rows.find((r) => r.name === name)?.close).filter((v): v is number => !!v);
+    return s.length > k ? r2((s[s.length - 1] / s[s.length - 1 - k] - 1) * 100) : null;
+  };
+  const days = Math.round(Number(a.days) || 0);
+  const cols = ["지수", "종가", "오늘%", "5일%", "20일%", "60일%"];
+  if (days && ![5, 20, 60].includes(days)) cols.push(`${days}일%`);
+  return {
+    data: {
+      basDd: last.basDd,
+      top: table(
+        cols,
+        chosen.map((r) => {
+          const row: (string | number | null)[] = [r.name, r.close, r.changePct, retOver(r.name, 5), retOver(r.name, 20), retOver(r.name, 60)];
+          if (days && ![5, 20, 60].includes(days)) row.push(retOver(r.name, days));
+          return row;
+        })
+      ),
+      recent: table(["날짜", ...chosen.slice(0, 2).map((r) => r.name)], hist.slice(-6).map((h) => [h.basDd, ...chosen.slice(0, 2).map((c) => h.rows.find((x) => x.name === c.name)?.close ?? null)])),
+    },
+  };
+}
+
+/** 투자자 기간 누적 순매수(도) 순위 — 연속 여부와 상관없이 기간 합계 */
+async function investorNet(ctx: Ctx, a: Record<string, unknown>): Promise<ToolResult> {
+  const subject = (["individual", "foreign", "institution", "foreignInst"].includes(a.investor as string) ? a.investor : "foreign") as FlowSubject;
+  const side = a.side === "sell" ? "sell" : "buy";
+  const from = toDd(a.fromDate);
+  const latestDd = ctx.flows.at(-1)?.basDd ?? latest(ctx) ?? "";
+  const to = toDd(a.toDate) && toDd(a.toDate)! < latestDd ? toDd(a.toDate)! : latestDd;
+  const n = from ? countKrxTradingDays(iso(from), iso(to)) + 2 : Math.min(250, Math.max(1, Math.round(Number(a.days) || 20)));
+  const pool = ctx.flowsUntil ? await ctx.flowsUntil(Math.min(260, n), to) : ctx.flows;
+  const win = from ? pool.filter((f) => f.basDd >= from && f.basDd <= to) : pool.slice(-n);
+  if (!win.length) return { data: { error: "그 기간의 수급 데이터가 없어요" } };
+  const sums = new Map<string, { row: FlowRow; v: number }>();
+  for (const f of win)
+    for (const r of f.rows) {
+      const v = subject === "foreignInst" ? (r.foreign?.[0] ?? 0) + (r.institution?.[0] ?? 0) : (r[subject]?.[0] ?? 0);
+      const cur = sums.get(r.code);
+      sums.set(r.code, { row: cur?.row ?? r, v: (cur?.v ?? 0) + v });
+    }
+  const priceMap = new Map((ctx.days.at(-1)?.rows ?? []).map((p) => [p.code, p]));
+  const list = [...sums.values()]
+    .filter(({ row }) => inMarket(row.market, a.market) && mlOk(ctx, row.code, a.ml) && (!priceMap.get(row.code) || isIndividualStock(priceMap.get(row.code)!)))
+    .filter(({ v }) => (side === "buy" ? v > 0 : v < 0))
+    .sort((x, y) => (side === "buy" ? y.v - x.v : x.v - y.v));
+  const top = list.slice(0, clampLimit(a.limit));
+  const label = `${SUBJECT_LABEL[subject]} ${iso(win[0].basDd)}~${iso(win.at(-1)!.basDd)} (${win.length}거래일) 누적 ${side === "buy" ? "순매수" : "순매도"}`;
+  return {
+    data: {
+      basDd: win.at(-1)!.basDd,
+      condition: label,
+      stats: { count: list.length, sumEok: eokNum(list.reduce((s, x) => s + x.v, 0)) },
+      top: table(["종목", "시장", "누적억", "종가", "오늘%", "ML"], top.map(({ row, v }) => [row.name, row.market, eokNum(v), priceMap.get(row.code)?.close ?? null, priceMap.get(row.code)?.changePct ?? null, gradeOf(ctx, row.code)])),
+    },
+    cards: {
+      title: `${label} (${list.length}종목)`,
+      items: list.map(({ row, v }) => ({ code: row.code, name: row.name, market: row.market, sub: `누적 ${eok(v)}${priceMap.get(row.code) ? ` · 오늘 ${pct(priceMap.get(row.code)!.changePct, 2)}` : ""}`, chg: priceMap.get(row.code)?.changePct, tv: eokNum(Math.abs(v)) })),
+    },
+  };
+}
+
+/** 종목 비교 (2~5개) */
+async function compareStocks(ctx: Ctx, a: Record<string, unknown>): Promise<ToolResult> {
+  const qs = (Array.isArray(a.queries) ? a.queries : String(a.queries ?? "").split(/[,，/]| 와 | 과 | 랑 /)).map((x) => String(x).trim()).filter(Boolean).slice(0, 5);
+  const last = ctx.days.at(-1)?.rows ?? [];
+  const found = qs.map((q) => ({ q, row: findRow(last, q) }));
+  const rows = found.filter((f) => f.row).map((f) => f.row!);
+  if (rows.length < 2) return { data: { error: "비교할 종목을 2개 이상 찾지 못했어요", notFound: found.filter((f) => !f.row).map((f) => f.q) } };
+  const { map: dmap } = await derivedMapOf(ctx);
+  const meta = await metaOf(ctx);
+  const flows20 = ctx.flowsUntil ? await ctx.flowsUntil(20) : ctx.flows;
+  const net20 = (code: string, k: "foreign" | "institution" | "individual") => eokNum(flows20.reduce((s, f) => s + (f.rows.find((r) => r.code === code)?.[k]?.[0] ?? 0), 0));
+  return {
+    data: {
+      basDd: latest(ctx),
+      notFound: found.filter((f) => !f.row).map((f) => f.q),
+      top: table(
+        ["종목", "업종", "종가", "오늘%", "20일%", "60일%", "1년%", "52주고점대비%", "PER", "PBR", "외국인20일억", "기관20일억", "변동성%", "ML"],
+        rows.map((r) => {
+          const d = dmap.get(r.code);
+          const m = meta?.rows[r.code];
+          return [r.name, m?.ind ?? null, r.close, r.changePct, d?.ret20 ?? null, d?.ret60 ?? null, d?.ret250 ?? null, d?.hi52 ? r1((r.close / d.hi52 - 1) * 100) : null, m?.per ?? null, m?.pbr ?? null, net20(r.code, "foreign"), net20(r.code, "institution"), d?.vol20 ?? null, gradeOf(ctx, r.code)];
+        })
+      ),
+    },
+    cards: { title: `비교 (${rows.length}종목)`, items: rows.map((r) => ({ code: r.code, name: r.name, market: r.market, sub: `${r.close.toLocaleString("ko-KR")}원 ${pct(r.changePct, 2)}`, chg: r.changePct, tv: eokNum(r.tradeValue ?? 0) })) },
+  };
+}
+
+/** 공시 (금융감독원 DART) — DART_API_KEY가 있어야 동작 */
+async function disclosures(ctx: Ctx, a: Record<string, unknown>): Promise<ToolResult> {
+  const row = findRow(ctx.days.at(-1)?.rows ?? [], String(a.query ?? ""));
+  if (!row) return { data: { error: "종목을 찾지 못했어요" } };
+  if (!dartConfigured()) return { data: { error: "공시 조회는 아직 준비 중이에요 (DART 키 필요)" } };
+  const days = Math.min(90, Math.max(1, Math.round(Number(a.days) || 30)));
+  try {
+    const list = await recentDisclosures(row.code, days);
+    return {
+      data: {
+        name: row.name,
+        period: `최근 ${days}일`,
+        count: list.length,
+        top: table(["날짜", "제목", "제출인"], list.slice(0, 15).map((d) => [d.date, d.title, d.filer])),
+        note: "금융감독원 DART 공시 제목. 내용 해석·전망은 하지 말고 제목만 전해",
+      },
+    };
+  } catch (e) {
+    return { data: { error: `공시를 가져오지 못했어요 (${(e as Error).message.slice(0, 60)})` } };
+  }
 }
 
 const MAX_PERIOD = 250; // 약 1년 (저장은 260거래일)
@@ -619,6 +928,11 @@ export const TOOL_IMPL: Record<string, Impl> = {
   get_stock: stock,
   market_summary: (ctx) => summary(ctx),
   rank_period_returns: periodReturns,
+  sector_summary: sectorSummary,
+  index_status: indexStatus,
+  rank_investor_net: investorNet,
+  compare_stocks: compareStocks,
+  get_disclosures: disclosures,
 };
 
 // ───────── Gemini function declarations ─────────
@@ -668,6 +982,20 @@ export const TOOL_DECLS = [
         minAvgTradeValueEok: S("INTEGER", "기간(periodDays, 없으면 20거래일) 평균 일 거래대금 최소 (억원)"),
         minTradeValueEok: S("INTEGER", "오늘 거래대금 최소 (억원)"),
         todayChange: S("STRING", "오늘 상승/하락만", { enum: ["up", "down"] }),
+        industry: S("STRING", "업종 (KRX 업종 분류, 예: 전기·전자, 반도체, 제약, 화학, 운송장비·부품). 일부만 써도 됨"),
+        minPer: S("NUMBER", "PER 최소"),
+        maxPer: S("NUMBER", "PER 최대 (예: 10 = PER 10 이하, 적자 종목은 제외)"),
+        minPbr: S("NUMBER", "PBR 최소"),
+        maxPbr: S("NUMBER", "PBR 최대 (예: 1 = 장부가 이하)"),
+        minDividendYield: S("NUMBER", "배당수익률 최소 %"),
+        aboveMa: S("INTEGER", "종가가 이 이동평균선 위 (20, 60, 120)"),
+        belowMa: S("INTEGER", "종가가 이 이동평균선 아래 (20, 60, 120)"),
+        minRsi: S("NUMBER", "RSI(14) 최소 (예: 70 = 과열)"),
+        maxRsi: S("NUMBER", "RSI(14) 최대 (예: 30 = 과매도)"),
+        minVolumeRatio: S("NUMBER", "오늘 거래대금이 직전 20일 평균의 몇 배 이상 (거래량 급증, 예: 3)"),
+        near52wHighPct: S("NUMBER", "52주 최고가 대비 몇 % 이내 (예: 5)"),
+        newHigh52w: S("BOOLEAN", "오늘 52주 신고가"),
+        newLow52w: S("BOOLEAN", "오늘 52주 신저가"),
         minTodayChangePct: S("NUMBER", "오늘 등락률 최소 %"),
         maxTodayChangePct: S("NUMBER", "오늘 등락률 최대 %"),
         market: MARKET,
@@ -682,7 +1010,7 @@ export const TOOL_DECLS = [
   },
   {
     name: "get_stock",
-    description: "한 종목 깊이 보기: 오늘 시세·평소 대비 거래대금, 가격 연속일수, 5·20일 수익률, 5·20일선 이격, 20일 변동성, 최근 6일 종가·투자자별 순매수(억), 투자자별 연속일수, 반등 패턴 여부, ML 등급",
+    description: "한 종목 깊이 보기: 업종, PER·PBR·배당, 오늘 시세·평소 대비 거래대금, 가격 연속일수, 5·20·60·120일·1년 수익률, 5·20·60·120일선 이격, RSI, 52주 고점·저점, 20일 변동성, 최근 6일 종가·투자자별 순매수, 투자자별 20일 누적·연속일수, 반등 패턴, ML 등급",
     parameters: { type: "OBJECT", properties: { query: S("STRING", "종목명 또는 6자리 종목코드") }, required: ["query"] },
   },
   {
@@ -702,6 +1030,70 @@ export const TOOL_DECLS = [
         limit: LIMIT,
       },
       required: [],
+    },
+  },
+  {
+    name: "sector_summary",
+    description:
+      "업종(KRX 업종 분류) 요약. industry를 주면 그 업종의 종목 수·평균 등락·상승 비율·거래대금·외국인/기관 순매수·20일 수익률 중앙값과 종목 목록, 안 주면 업종별 순위. '반도체 어때?', '어느 업종이 많이 올랐어?'",
+    parameters: {
+      type: "OBJECT",
+      properties: {
+        industry: S("STRING", "업종 이름 일부 (예: 반도체, 전기·전자, 제약, 2차전지는 '전기제품'·'화학' 등 KRX 분류로)"),
+        market: MARKET,
+        sortBy: S("STRING", "업종 순위 정렬: changeDesc=오늘 평균 등락 높은 순(기본), changeAsc=낮은 순, tradeValue=거래대금, ret20=20일 수익률", { enum: ["changeDesc", "changeAsc", "tradeValue", "ret20"] }),
+        limit: LIMIT,
+      },
+      required: [],
+    },
+  },
+  {
+    name: "index_status",
+    description: "지수(코스피·코스닥·코스피200·코스닥150, 업종 지수) 종가·오늘 등락·5/20/60일 수익률과 최근 6일 흐름",
+    parameters: {
+      type: "OBJECT",
+      properties: {
+        names: S("STRING", "지수 이름 (쉼표로 여러 개, 예: '코스피, 코스닥' 또는 '코스피 200'). 비우면 대표 지수 4개"),
+        days: S("INTEGER", "추가로 볼 기간 수익률 (거래일, 예: 120)"),
+      },
+      required: [],
+    },
+  },
+  {
+    name: "rank_investor_net",
+    description:
+      "투자자 기간 누적 순매수(또는 순매도) 금액 순위 — 연속 여부와 상관없이 기간 합계. '외국인이 한 달 동안 가장 많이 산 종목', '11월 기관 순매도 상위'",
+    parameters: {
+      type: "OBJECT",
+      properties: {
+        investor: INVESTOR,
+        side: S("STRING", "buy=순매수 상위(기본), sell=순매도 상위", { enum: ["buy", "sell"] }),
+        days: S("INTEGER", "최근 N거래일 (1~250, 기본 20 = 약 한 달)"),
+        fromDate: S("STRING", "달력 기간 시작 YYYY-MM-DD"),
+        toDate: S("STRING", "달력 기간 끝 YYYY-MM-DD"),
+        market: MARKET,
+        ml: ML,
+        limit: LIMIT,
+      },
+      required: ["investor"],
+    },
+  },
+  {
+    name: "compare_stocks",
+    description: "종목 2~5개 나란히 비교: 업종, 종가, 오늘·20일·60일·1년 수익률, 52주 고점 대비, PER·PBR, 외국인·기관 20일 누적 순매수, 변동성, ML 등급",
+    parameters: {
+      type: "OBJECT",
+      properties: { queries: { type: "ARRAY", items: { type: "STRING" }, description: "종목명 또는 6자리 코드 2~5개" } },
+      required: ["queries"],
+    },
+  },
+  {
+    name: "get_disclosures",
+    description: "종목의 최근 공시 제목 (금융감독원 DART). 공시 내용 해석·전망은 하지 말고 제목·날짜만 전해",
+    parameters: {
+      type: "OBJECT",
+      properties: { query: S("STRING", "종목명 또는 6자리 코드"), days: S("INTEGER", "최근 며칠 (기본 30, 최대 90)") },
+      required: ["query"],
     },
   },
   {

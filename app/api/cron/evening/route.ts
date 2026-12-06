@@ -3,7 +3,7 @@ import { krxTradingDay } from "@/lib/market/krxCalendar";
 import { kakaoConfigured } from "@/lib/kakao/api";
 import { KrxPortalSession, portalConfigured } from "@/lib/krx/dataPortal";
 import { HISTORY_DAYS } from "@/lib/krx/movers";
-import { loadRecentSnapshots, loadSnapshot, saveFlowSnapshot, saveSnapshot } from "@/lib/krx/snapshot";
+import { loadRecentSnapshots, loadSnapshot, saveFlowSnapshot, saveIndexSnapshot, saveSnapshot, saveStockMeta } from "@/lib/krx/snapshot";
 import { notifyAdmins, sendMoversAlerts } from "@/lib/alerts/movers";
 
 // 장 마감 후 당일 데이터 수집 + 카카오톡 알림 — Vercel Cron이 18시대·19시대(?retry=1) GET 호출 (vercel.json).
@@ -68,6 +68,14 @@ export async function POST(req: NextRequest) {
       const f = await session.dailyFlows(basDd);
       if (f.length > 0) await saveFlowSnapshot({ basDd, rows: f, savedAt: Date.now() });
       flows = f.length;
+      // 업종·PER·PBR·배당, 지수 — 데이터 비서용 (실패해도 알림은 계속)
+      try {
+        const [meta, idx] = await Promise.all([session.stockMeta(basDd), session.indices(basDd)]);
+        if (Object.keys(meta).length) await saveStockMeta({ basDd, savedAt: Date.now(), rows: meta });
+        if (idx.length) await saveIndexSnapshot({ basDd, savedAt: Date.now(), rows: idx });
+      } catch (e) {
+        console.error("[evening] meta/index", e);
+      }
     } catch (e) {
       return fail(`KRX 데이터 수집 실패 (${(e as Error).message})`, 502, { error: { code: "KRX_PORTAL_ERROR", message: (e as Error).message } });
     }

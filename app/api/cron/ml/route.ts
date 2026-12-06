@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { loadRecentFlowSnapshots, loadRecentSnapshots, saveMlScores } from "@/lib/krx/snapshot";
+import { loadRecentFlowSnapshots, loadRecentSnapshots, saveDerived, saveMlScores } from "@/lib/krx/snapshot";
+import { computeDerived } from "@/lib/krx/derived";
 import { scoreDay } from "@/lib/ml/score";
 
 // 일일 ML 점수 계산 (Vercel Cron 20시대·21시대 GET, Bearer CRON_SECRET). ?d=YYYYMMDD 기준일 지정
@@ -13,13 +14,17 @@ export async function POST(req: NextRequest) {
   }
   const d = req.nextUrl.searchParams.get("d") ?? undefined;
   const started = Date.now();
-  const days = await loadRecentSnapshots(130, d);
+  // 260일을 한 번에 읽어: ML 점수는 최근 130일, 종목 지표(이평선·RSI·52주·기간 수익률)는 전체로 계산
+  const all = await loadRecentSnapshots(260, d);
+  const days = all.slice(-130);
   if (days.length < 80) return NextResponse.json({ ok: false, error: "NOT_ENOUGH_HISTORY", days: days.length }, { status: 409 });
   const flows = await loadRecentFlowSnapshots(40, days[days.length - 1].basDd);
   const result = scoreDay(days, flows);
   await saveMlScores(result);
+  const derived = computeDerived(all);
+  if (derived) await saveDerived(derived);
   const g = (v: number) => result.rows.filter((r) => r.g === v).length;
-  return NextResponse.json({ ok: true, basDd: result.basDd, scored: result.rows.length, top: g(1), caution: g(-1), days: days.length, flows: flows.length, ms: Date.now() - started });
+  return NextResponse.json({ ok: true, basDd: result.basDd, scored: result.rows.length, derived: derived?.rows.length ?? 0, historyDays: all.length, top: g(1), caution: g(-1), days: days.length, flows: flows.length, ms: Date.now() - started });
 }
 
 export const GET = POST;

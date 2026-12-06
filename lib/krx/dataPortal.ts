@@ -3,6 +3,7 @@
 // 계정: KRX_LOGIN_ID / KRX_LOGIN_PW (아이디·비밀번호 회원). 값은 로그에 남기지 않는다.
 // 주의: 비공식 경로라 KRX가 화면·로그인 방식을 바꾸면 실패할 수 있다 → 호출부는 실패를 격리할 것.
 import type { KrxDailyRow, KrxMarket } from "./openapi";
+import type { IndexRow, StockMeta } from "./snapshot";
 import { INVESTOR_CODE, INVESTORS, type FlowRow, type Investor, type NetFlow } from "./flows";
 
 const BASE = "https://data.krx.co.kr";
@@ -97,6 +98,72 @@ export class KrxPortalSession {
       name: String(r.ISU_NM ?? "").trim(),
       flow: [num(r.NETBID_TRDVAL), num(r.NETBID_TRDVOL)] as NetFlow,
     }));
+  }
+
+  private async block(form: Record<string, string>): Promise<Record<string, unknown>[]> {
+    const res = await this.req(`${BASE}/comm/bldAttendant/getJsonData.cmd`, {
+      referer: `${BASE}/contents/MDC/MDI/mdiLoader/index.cmd?menuId=MDC0201`,
+      form: { locale: "ko_KR", csvxls_isNo: "false", ...form },
+    });
+    const text = await res.text();
+    if (!res.ok || text.trim() === "LOGOUT") throw new KrxPortalError(`KRX 조회 실패 (${form.bld} ${res.status})`);
+    const body = JSON.parse(text) as Record<string, unknown>;
+    const key = Object.keys(body).find((k) => Array.isArray(body[k]));
+    return key ? (body[key] as Record<string, unknown>[]) : [];
+  }
+
+  /** 종목별 업종·PER·PBR·EPS·BPS·주당배당·배당수익률 (업종분류 현황 + PER/PBR 화면) */
+  async stockMeta(basDd: string): Promise<Record<string, StockMeta>> {
+    const [stk, ksq, val] = await Promise.all([
+      this.block({ bld: "dbms/MDC/STAT/standard/MDCSTAT03901", mktId: "STK", trdDd: basDd, money: "1" }),
+      this.block({ bld: "dbms/MDC/STAT/standard/MDCSTAT03901", mktId: "KSQ", segTpCd: "ALL", trdDd: basDd, money: "1" }),
+      this.block({ bld: "dbms/MDC/STAT/standard/MDCSTAT03501", searchType: "1", mktId: "ALL", trdDd: basDd }),
+    ]);
+    const out: Record<string, StockMeta> = {};
+    for (const r of [...stk, ...ksq]) {
+      const code = String(r.ISU_SRT_CD ?? "").trim();
+      const ind = String(r.IDX_IND_NM ?? "").trim();
+      if (code && ind) out[code] = { ...out[code], ind };
+    }
+    const opt = (v: unknown) => {
+      const s = String(v ?? "").replace(/,/g, "").trim();
+      if (!s || s === "-") return undefined;
+      const n = Number(s);
+      return Number.isFinite(n) ? n : undefined;
+    };
+    for (const r of val) {
+      const code = String(r.ISU_SRT_CD ?? "").trim();
+      if (!code) continue;
+      out[code] = { ...out[code], per: opt(r.PER), pbr: opt(r.PBR), eps: opt(r.EPS), bps: opt(r.BPS), dps: opt(r.DPS), dy: opt(r.DVD_YLD) };
+    }
+    return out;
+  }
+
+  /** 하루치 지수 시세 (코스피 계열 02 · 코스닥 계열 03). 값이 '-'인 지수는 뺀다 */
+  async indices(basDd: string): Promise<IndexRow[]> {
+    const fam = [
+      ["KOSPI", "02"],
+      ["KOSDAQ", "03"],
+    ] as const;
+    const parts = await Promise.all(
+      fam.map(async ([family, code]) =>
+        (await this.block({ bld: "dbms/MDC/STAT/standard/MDCSTAT00101", idxIndMidclssCd: code, trdDd: basDd, share: "2", money: "3" }))
+          .map((r): IndexRow => ({
+            family,
+            name: String(r.IDX_NM ?? "").trim(),
+            close: num(r.CLSPRC_IDX),
+            change: num(r.CMPPREVDD_IDX),
+            changePct: num(r.FLUC_RT),
+            open: num(r.OPNPRC_IDX),
+            high: num(r.HGPRC_IDX),
+            low: num(r.LWPRC_IDX),
+            tradeValue: num(r.ACC_TRDVAL),
+            mktcap: num(r.MKTCAP),
+          }))
+          .filter((r) => r.name && r.close > 0)
+      )
+    );
+    return parts.flat();
   }
 
   /** 하루치 전 종목 시세 (공식 API와 같은 필드). 장 마감 후 당일 데이터를 바로 받을 수 있다 */

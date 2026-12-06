@@ -1,9 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { fetchKrxDaily } from "@/lib/krx/openapi";
 import { KrxPortalSession } from "@/lib/krx/dataPortal";
-import { saveFlowSnapshot, saveSnapshot } from "@/lib/krx/snapshot";
+import { flowDates, indexDates, priceDates, saveFlowSnapshot, saveIndexSnapshot, saveSnapshot, saveStockMeta } from "@/lib/krx/snapshot";
 
-// 과거 데이터 채우기 (Bearer CRON_SECRET, 수동). ?kind=prices|flows&dates=YYYYMMDD,YYYYMMDD,...
+// 과거 데이터 채우기 (Bearer CRON_SECRET, 수동). ?kind=prices|flows|index|meta&dates=YYYYMMDD,YYYYMMDD,...  ?kind=status: 저장된 날짜 목록
 // prices: KRX 공식 API (시가·고가·저가·거래량·시가총액 포함) / flows: 정보데이터시스템. 60초 안에 끝나게 몇 날씩 나눠 호출.
 export const maxDuration = 60;
 
@@ -30,6 +30,24 @@ export async function POST(req: NextRequest) {
       if (rows.length) await saveFlowSnapshot({ basDd: dd, rows, savedAt: Date.now() });
       done[dd] = rows.length;
     }
+  } else if (kind === "index") {
+    const s = await KrxPortalSession.login();
+    for (const dd of dates) {
+      const rows = await s.indices(dd);
+      if (rows.length) await saveIndexSnapshot({ basDd: dd, rows, savedAt: Date.now() });
+      done[dd] = rows.length;
+    }
+  } else if (kind === "meta") {
+    const s = await KrxPortalSession.login();
+    const dd = dates[0];
+    if (dd) {
+      const rows = await s.stockMeta(dd);
+      if (Object.keys(rows).length) await saveStockMeta({ basDd: dd, rows, savedAt: Date.now() });
+      done[dd] = Object.keys(rows).length;
+    }
+  } else if (kind === "status") {
+    const [p, f, i] = await Promise.all([priceDates(), flowDates(), indexDates()]);
+    return NextResponse.json({ ok: true, prices: p, flows: f, index: i });
   } else {
     return NextResponse.json({ error: { code: "BAD_REQUEST" } }, { status: 400 });
   }
