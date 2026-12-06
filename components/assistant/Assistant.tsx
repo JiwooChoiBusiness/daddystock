@@ -2,13 +2,12 @@
 
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
-import { useStorageValue } from "@/lib/hooks/useStorage";
-import { CHATS_KEY, deleteChat, EMPTY_CHATS, getChats, newChatId, saveChat, setCurrentChat, type ChatStore, type StoredChat } from "@/lib/storage/chats";
+import { deleteChat, getCurrentChatId, listChats, newChatId, saveChat, setCurrentChat, type StoredChat } from "@/lib/storage/chats";
 
 // 데이터 비서: 우리 데이터(연속·수급·반등 패턴·ML 등급·종목 시세)를 조회해 짧게 답한다. 이어지는 질문 가능.
-// 폰은 전체 화면 + 왼쪽 서랍(지난 대화), 태블릿·PC는 큰 창 + 접히는 사이드바. 대화는 이 기기에만 저장(lib/storage/chats).
+// 폰은 전체 화면 + 왼쪽 서랍(지난 대화), 태블릿·PC는 큰 창 + 접히는 사이드바. 대화는 이 기기 IndexedDB에만 저장(lib/storage/chats).
 
-type Card = { code: string; name: string; market: "KOSPI" | "KOSDAQ"; sub: string };
+type Card = { code: string; name: string; market: "KOSPI" | "KOSDAQ"; sub: string; chg?: number; tv?: number; per?: number };
 type Step =
   | { type: "model"; model: string; note?: string }
   | { type: "thought"; text: string }
@@ -115,6 +114,99 @@ const whenLabel = (t: number) => {
 };
 const isWide = () => typeof window !== "undefined" && window.matchMedia("(min-width: 768px)").matches;
 
+const PER_PAGE = 10;
+type SortKey = "base" | "chg" | "tv" | "per";
+
+/** 종목 카드: 10개씩 페이지, 정렬(기본·오늘 등락·거래대금·기간 수익률), 종목명 검색 */
+function CardList({ cards, onPick }: { cards: { title: string; items: Card[] }; onPick: () => void }) {
+  const [page, setPage] = useState(0);
+  const [sort, setSort] = useState<SortKey>("base");
+  const [q, setQ] = useState("");
+  const many = cards.items.length > PER_PAGE;
+  const hasPer = cards.items.some((c) => c.per != null);
+  const sorts: [SortKey, string][] = [["base", "기본"], ["chg", "오늘 등락"], ["tv", "거래대금"], ...(hasPer ? ([["per", "기간 수익률"]] as [SortKey, string][]) : [])];
+  const filtered = q ? cards.items.filter((c) => c.name.includes(q) || c.code.includes(q)) : cards.items;
+  const sorted = sort === "base" ? filtered : [...filtered].sort((a, b) => (b[sort] ?? -Infinity) - (a[sort] ?? -Infinity));
+  const pages = Math.max(1, Math.ceil(sorted.length / PER_PAGE));
+  const cur = Math.min(page, pages - 1);
+  const shown = sorted.slice(cur * PER_PAGE, cur * PER_PAGE + PER_PAGE);
+  // 페이지 번호는 최대 5개만 (지금 페이지 주변)
+  const start = Math.max(0, Math.min(cur - 2, pages - 5));
+  const nums = Array.from({ length: Math.min(5, pages) }, (_, i) => start + i);
+  const go = (p: number) => setPage(Math.max(0, Math.min(pages - 1, p)));
+
+  return (
+    <div className="mt-1.5 max-w-[92%] rounded-2xl border border-subtle px-3.5 py-2">
+      <div className="flex items-baseline justify-between gap-2">
+        <div className="min-w-0 text-[12px] font-semibold text-tertiary">{cards.title}</div>
+        {many && (
+          <div className="tabular shrink-0 text-[11px] text-tertiary">
+            {sorted.length === 0 ? "0" : `${cur * PER_PAGE + 1}–${cur * PER_PAGE + shown.length}`} / {sorted.length.toLocaleString("ko-KR")}
+          </div>
+        )}
+      </div>
+      {many && (
+        <div className="mt-1.5 flex flex-wrap items-center gap-1">
+          {sorts.map(([k, label]) => (
+            <button
+              key={k}
+              onClick={() => {
+                setSort(k);
+                setPage(0);
+              }}
+              className={`rounded-full px-2.5 py-1 text-[11.5px] ${sort === k ? "bg-fill font-semibold text-primary" : "bg-surface text-tertiary"}`}
+            >
+              {label}
+            </button>
+          ))}
+          <input
+            value={q}
+            onChange={(e) => {
+              setQ(e.target.value.trim());
+              setPage(0);
+            }}
+            placeholder="종목명 검색"
+            className="h-7 min-w-0 flex-1 basis-24 rounded-full bg-surface px-3 text-[12px] outline-none placeholder:text-tertiary"
+          />
+        </div>
+      )}
+      <ul className="divide-y divide-subtle">
+        {shown.map((c, i) => (
+          <li key={c.code}>
+            <Link href={`/stock/${c.code}${SUFFIX[c.market]}`} onClick={onPick} className="flex items-center justify-between gap-2 py-2">
+              <span className="truncate text-[14px] font-semibold">
+                {many && <span className="tabular mr-1.5 text-[12px] font-normal text-tertiary">{cur * PER_PAGE + i + 1}</span>}
+                {c.name}
+              </span>
+              <span className="tabular shrink-0 text-[12px] text-tertiary">{c.sub}</span>
+            </Link>
+          </li>
+        ))}
+        {shown.length === 0 && <li className="py-3 text-[12px] text-tertiary">검색 결과가 없어요</li>}
+      </ul>
+      {pages > 1 && (
+        <div className="mt-1 flex items-center justify-center gap-1 pb-1">
+          <button onClick={() => go(cur - 1)} disabled={cur === 0} aria-label="이전 페이지" className="rounded-lg px-2.5 py-1 text-[13px] text-secondary disabled:opacity-30">
+            ‹
+          </button>
+          {nums.map((p) => (
+            <button
+              key={p}
+              onClick={() => go(p)}
+              className={`tabular min-w-8 rounded-lg px-2 py-1 text-[13px] ${p === cur ? "bg-fill font-bold text-primary" : "text-tertiary"}`}
+            >
+              {p + 1}
+            </button>
+          ))}
+          <button onClick={() => go(cur + 1)} disabled={cur === pages - 1} aria-label="다음 페이지" className="rounded-lg px-2.5 py-1 text-[13px] text-secondary disabled:opacity-30">
+            ›
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 /** 지난 대화 목록 (사이드바·서랍 공용) */
 function ChatList({
   chats,
@@ -160,14 +252,12 @@ function ChatList({
 
 export default function Assistant() {
   const [open, setOpen] = useState(false);
-  // 지금 대화는 이 폰에 저장돼 새로고침·화면 이동 뒤에도 이어진다
-  const [chatId, setChatId] = useState<string | null>(() => getChats<Msg>().currentId);
-  const [msgs, setMsgs] = useState<Msg[]>(() => {
-    const s = getChats<Msg>();
-    const cur = s.chats.find((c) => c.id === s.currentId);
-    return (cur?.msgs ?? []).filter((m) => !m.pending).map((m) => ({ ...m, open: false }));
-  });
-  const chatStore = useStorageValue<ChatStore>(CHATS_KEY, EMPTY_CHATS) as ChatStore<Msg>;
+  // 지금 대화는 이 폰(IndexedDB)에 저장돼 새로고침·화면 이동 뒤에도 이어진다
+  const [chatId, setChatId] = useState<string | null>(null);
+  const [msgs, setMsgs] = useState<Msg[]>([]);
+  const [chats, setChats] = useState<StoredChat<Msg>[]>([]);
+  const touched = useRef(false); // 불러오기 전에 이미 대화를 시작했으면 덮어쓰지 않음
+  const saveQueue = useRef<Promise<void>>(Promise.resolve()); // 저장은 순서대로
   const [drawer, setDrawer] = useState(false); // 폰: 대화 목록 서랍
   const [sideHidden, setSideHidden] = useState(false); // 태블릿·PC: 사이드바 접기
   const [input, setInput] = useState("");
@@ -208,11 +298,34 @@ export default function Assistant() {
     };
   }, [open]);
 
+  // 처음 한 번: 지난 대화 목록과 지금 대화 불러오기
+  useEffect(() => {
+    let cancelled = false;
+    Promise.all([listChats<Msg>(), getCurrentChatId()])
+      .then(([list, cur]) => {
+        if (cancelled) return;
+        setChats(list);
+        const c = list.find((x) => x.id === cur);
+        if (c && !touched.current) {
+          setChatId(c.id);
+          setMsgs(c.msgs.filter((m) => !m.pending).map((m) => ({ ...m, open: false })));
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   // 대화가 바뀌면 이 폰에 저장 (생각 중인 동안은 저장하지 않음)
   useEffect(() => {
     if (!chatId || msgs.length === 0 || msgs.some((m) => m.pending)) return;
     const basDd = [...msgs].reverse().find((m) => m.basDd)?.basDd;
-    saveChat(chatId, msgs, basDd);
+    saveQueue.current = saveQueue.current
+      .then(() => saveChat(chatId, msgs, basDd))
+      .then(() => listChats<Msg>())
+      .then(setChats)
+      .catch(() => {});
   }, [msgs, chatId]);
 
   // 자동 스크롤: 생각하는 동안은 맨 아래(새 단계 보이게), 답이 오면 그 답의 시작이 보이게.
@@ -237,21 +350,25 @@ export default function Assistant() {
 
   function newChat() {
     if (busy) return;
+    touched.current = true;
     setMsgs([]);
     setChatId(null);
-    setCurrentChat(null);
+    void setCurrentChat(null);
     setDrawer(false);
   }
   function pickChat(c: StoredChat<Msg>) {
     if (busy) return;
     setMsgs(c.msgs.filter((m) => !m.pending).map((m) => ({ ...m, open: false })));
+    touched.current = true;
     setChatId(c.id);
-    setCurrentChat(c.id);
+    void setCurrentChat(c.id);
     setDrawer(false);
   }
   function removeChat(c: StoredChat<Msg>) {
     if (busy || !window.confirm(`"${c.title}" 대화를 지울까요? 되돌릴 수 없어요.`)) return;
-    deleteChat(c.id);
+    void deleteChat(c.id)
+      .then(() => listChats<Msg>())
+      .then(setChats);
     if (c.id === chatId) {
       setMsgs([]);
       setChatId(null);
@@ -265,6 +382,7 @@ export default function Assistant() {
   async function send(text: string) {
     const q = text.trim();
     if (!q || busy) return;
+    touched.current = true;
     if (!chatId) setChatId(newChatId()); // 첫 질문에 대화를 만든다
     const history = [...msgs, { role: "user" as const, text: q }]
       .filter((m) => !m.error && !m.pending)
@@ -325,7 +443,7 @@ export default function Assistant() {
   if (!enabled) return null; // 키 미설정이면 버튼 숨김
 
   const list = (
-    <ChatList chats={chatStore.chats} currentId={chatId} busy={busy} onNew={newChat} onPick={pickChat} onDelete={removeChat} />
+    <ChatList chats={chats} currentId={chatId} busy={busy} onNew={newChat} onPick={pickChat} onDelete={removeChat} />
   );
 
   return (
@@ -448,21 +566,7 @@ export default function Assistant() {
                           {[m.model ? modelLabel(m.model) : "", m.elapsedMs != null ? secs(m.elapsedMs) : "", m.basDd ? `${ddLabel(m.basDd)} 마감 기준` : ""].filter(Boolean).join(" · ")}
                         </div>
                       )}
-                      {m.cards && m.cards.items.length > 0 && (
-                        <div className="mt-1.5 max-w-[92%] rounded-2xl border border-subtle px-3.5 py-2">
-                          <div className="text-[12px] font-semibold text-tertiary">{m.cards.title}</div>
-                          <ul className="divide-y divide-subtle">
-                            {m.cards.items.map((c) => (
-                              <li key={c.code}>
-                                <Link href={`/stock/${c.code}${SUFFIX[c.market]}`} onClick={() => setOpen(false)} className="flex items-center justify-between gap-2 py-2">
-                                  <span className="truncate text-[14px] font-semibold">{c.name}</span>
-                                  <span className="tabular shrink-0 text-[12px] text-tertiary">{c.sub}</span>
-                                </Link>
-                              </li>
-                            ))}
-                          </ul>
-                        </div>
-                      )}
+                      {m.cards && m.cards.items.length > 0 && <CardList cards={m.cards} onPick={() => setOpen(false)} />}
                     </div>
                   )
                 )}

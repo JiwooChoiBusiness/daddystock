@@ -14,11 +14,16 @@ export interface Card {
   name: string;
   market: KrxMarket;
   sub: string; // 한 줄 설명 (예: "+3.2% · 누적 +8.1%")
+  /** 화면 정렬용 숫자: 오늘 등락률(%), 오늘 거래대금(억), 기간 수익률(%) */
+  chg?: number;
+  tv?: number;
+  per?: number;
 }
 
 export interface ToolResult {
   data: unknown; // AI에게 넘길 요약 JSON
-  cards?: { title: string; items: Card[] }; // 화면에 보여줄 종목 목록
+  /** 화면에 보여줄 종목 목록 — 전체 결과(AI가 읽는 표는 상위 몇 개뿐). Gemini로는 보내지 않아 토큰과 무관 */
+  cards?: { title: string; items: Card[] };
 }
 
 export interface Ctx {
@@ -118,7 +123,14 @@ function movers(ctx: Ctx, a: Record<string, unknown>): ToolResult {
     },
     cards: {
       title: `${n}일 연속 ${word} (${list.length}종목)`,
-      items: top.map((r) => ({ code: r.code, name: r.name, market: r.market, sub: `${pct(r.changePct, 2)} · 누적 ${pct(r.streakPct)}${gradeOf(ctx, r.code) ? ` · ML ${gradeOf(ctx, r.code)}` : ""}` })),
+      items: list.map((r) => ({
+        code: r.code,
+        name: r.name,
+        market: r.market,
+        sub: `${pct(r.changePct, 2)} · 누적 ${pct(r.streakPct)}${gradeOf(ctx, r.code) ? ` · ML ${gradeOf(ctx, r.code)}` : ""}`,
+        chg: r.changePct,
+        tv: eokNum(r.tradeValue ?? 0),
+      })),
     },
   };
 }
@@ -150,13 +162,21 @@ function flows(ctx: Ctx, a: Record<string, unknown>): ToolResult {
     },
     cards: {
       title: `${SUBJECT_LABEL[subject]} ${n}일 연속 ${word} (${list.length}종목)`,
-      items: top.map((r) => ({ code: r.code, name: r.name, market: r.market, sub: `전일 ${eok(r.lastValue)} · 누적 ${eok(r.sumValue)}${gradeOf(ctx, r.code) ? ` · ML ${gradeOf(ctx, r.code)}` : ""}` })),
+      items: list.map((r) => ({
+        code: r.code,
+        name: r.name,
+        market: r.market,
+        sub: `전일 ${eok(r.lastValue)} · 누적 ${eok(r.sumValue)}${gradeOf(ctx, r.code) ? ` · ML ${gradeOf(ctx, r.code)}` : ""}`,
+        chg: priceMap.get(r.code)?.changePct,
+        tv: eokNum(priceMap.get(r.code)?.tradeValue ?? 0),
+      })),
     },
   };
 }
 
 function patterns(ctx: Ctx, a: Record<string, unknown>): ToolResult {
   const drop = [3, 5, 7].includes(Number(a.minDrop)) ? Number(a.minDrop) : 5;
+  const todayMap = new Map((ctx.days.at(-1)?.rows ?? []).map((x) => [x.code, x]));
   const list = selectReversals(ctx.days, drop)
     .filter((m) => inMarket(m.market, a.market))
     .flatMap((m) => m.rows)
@@ -175,7 +195,14 @@ function patterns(ctx: Ctx, a: Record<string, unknown>): ToolResult {
     },
     cards: {
       title: `반등 패턴 -${drop}% (${list.length}종목)`,
-      items: top.map((r) => ({ code: r.code, name: r.name, market: r.market, sub: r.candles.map((c) => pct(c.changePct)).join(" → ") })),
+      items: list.map((r) => ({
+        code: r.code,
+        name: r.name,
+        market: r.market,
+        sub: r.candles.map((c) => pct(c.changePct)).join(" → "),
+        chg: r.candles[2]?.changePct,
+        tv: eokNum(todayMap.get(r.code)?.tradeValue ?? 0),
+      })),
     },
   };
 }
@@ -414,7 +441,15 @@ async function screen(ctx: Ctx, a: Record<string, unknown>): Promise<ToolResult>
     },
     cards: {
       title: `${conds.join(" + ") || "전체"} (${list.length}종목)`,
-      items: top.map((r) => ({ code: r.code, name: r.name, market: r.market, sub: subOf(r) })),
+      items: list.map((r) => ({
+        code: r.code,
+        name: r.name,
+        market: r.market,
+        sub: subOf(r),
+        chg: r.changePct,
+        tv: eokNum(r.tradeValue ?? 0),
+        ...(pc ? { per: per(r.code, r.market) ? r1(per(r.code, r.market)!.periodPct) : undefined } : {}),
+      })),
     },
   };
 }
@@ -508,11 +543,14 @@ async function periodReturns(ctx: Ctx, a: Record<string, unknown>): Promise<Tool
     },
     cards: {
       title: `${pc.realN}거래일 수익률 ${dir === "up" ? "상위" : "하위"}${minAvg ? ` · 평균 거래대금 ${a.minAvgTradeValueEok}억+` : ""} (${list.length}종목)`,
-      items: top.map((r) => ({
+      items: list.map((r) => ({
         code: r.code,
         name: r.name,
         market: r.market,
         sub: `${pct(r.periodPct)} · 평균 ${eokNum(r.avgTradeValue).toLocaleString("ko-KR")}억${gradeOf(ctx, r.code) ? ` · ML ${gradeOf(ctx, r.code)}` : ""}`,
+        chg: r.changePct,
+        tv: eokNum(r.tradeValue ?? 0),
+        per: r1(r.periodPct),
       })),
     },
   };
