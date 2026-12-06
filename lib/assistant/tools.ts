@@ -32,10 +32,13 @@ export interface Ctx {
   ml: MlScoreSnapshot | null;
   /** 긴 이력 — 최근 n거래일 (종목 깊이 보기·기간 수익률에서만 불러옴, 기본 30) */
   longDays?: (n?: number) => Promise<KrxSnapshot[]>;
+  /** endDd(YYYYMMDD)까지의 n거래일 — "11월"처럼 달력 기간용 */
+  daysUntil?: (n: number, endDd: string) => Promise<KrxSnapshot[]>;
 }
 
 let cached: { at: number; ctx: Ctx } | null = null;
 let longCache: { at: number; n: number; days: KrxSnapshot[] } | null = null;
+const rangeCache = new Map<string, { at: number; days: KrxSnapshot[] }>();
 
 /** 요청마다 저장소를 여러 번 읽지 않도록 1분 캐시. 긴 이력은 필요할 때만, 가장 길게 불러온 것을 10분 캐시 */
 export async function loadCtx(): Promise<Ctx> {
@@ -45,6 +48,15 @@ export async function loadCtx(): Promise<Ctx> {
     days,
     flows,
     ml,
+    daysUntil: async (n, endDd) => {
+      const k = `${n}:${endDd}`;
+      const hit = rangeCache.get(k);
+      if (hit && Date.now() - hit.at < 600_000) return hit.days;
+      const d = await loadRecentSnapshots(n, endDd);
+      rangeCache.set(k, { at: Date.now(), days: d });
+      if (rangeCache.size > 20) rangeCache.delete(rangeCache.keys().next().value!);
+      return d;
+    },
     longDays: async (n = 30) => {
       if (longCache && longCache.n >= n && Date.now() - longCache.at < 600_000) return longCache.days.slice(-n);
       const d = await loadRecentSnapshots(n);
@@ -347,12 +359,12 @@ async function screen(ctx: Ctx, a: Record<string, unknown>): Promise<ToolResult>
   const minP = num(a.minPeriodReturnPct);
   const maxP = num(a.maxPeriodReturnPct);
   const minAvgEok = num(a.minAvgTradeValueEok);
-  const wantPeriod = a.periodDays != null || minP != null || maxP != null || minAvgEok != null || a.sortBy === "periodDesc" || a.sortBy === "periodAsc" || a.sortBy === "avgTradeValue";
+  const wantPeriod = a.periodDays != null || toDd(a.periodFrom) != null || minP != null || maxP != null || minAvgEok != null || a.sortBy === "periodDesc" || a.sortBy === "periodAsc" || a.sortBy === "avgTradeValue";
   let pc: PeriodCalc | null = null;
   let note: string | undefined;
   if (wantPeriod) {
     const asked = clampPeriod(a.periodDays, minP != null || maxP != null ? 63 : 20);
-    pc = await periodCalc(ctx, asked);
+    pc = await periodCalc(ctx, { days: asked, from: a.periodFrom, to: a.periodTo });
     if (!pc) return { data: { error: "기간 데이터가 부족해요" } };
     const byCode = new Map([...pc.byKey].map(([k, v]) => [k.slice(k.indexOf(":") + 1), v]));
     keep(
@@ -363,7 +375,7 @@ async function screen(ctx: Ctx, a: Record<string, unknown>): Promise<ToolResult>
       )
     );
     const range = minP != null && maxP != null ? `${minP}%~${maxP}%` : minP != null ? `${minP}% 이상` : maxP != null ? `${maxP}% 이하` : null;
-    conds.push(`최근 ${pc.realN}거래일(${iso(pc.first)} 종가 대비) 수익률${range ? ` ${range}` : " 계산"}`);
+    conds.push(`${periodLabel(pc)} 수익률${range ? ` ${range}` : " 계산"}`);
     if (minAvgEok != null) conds.push(`그 기간 평균 거래대금 ${minAvgEok}억 이상`);
     note = periodNote(pc, asked);
   }
@@ -408,7 +420,7 @@ async function screen(ctx: Ctx, a: Record<string, unknown>): Promise<ToolResult>
   const top = list.slice(0, clampLimit(a.limit));
 
   const columns = ["종목", "시장", "종가", "오늘%", "거래대금억"];
-  if (pc) columns.push(`${pc.realN}일수익률%`, "기간평균거래대금억");
+  if (pc) columns.push("기간수익률%", "기간평균거래대금억");
   if (invSum) columns.push(invLabel);
   columns.push("ML");
   const rowOf = (r: KrxDailyRow) => {
@@ -424,7 +436,7 @@ async function screen(ctx: Ctx, a: Record<string, unknown>): Promise<ToolResult>
   const subOf = (r: KrxDailyRow) => {
     const bits = [`오늘 ${pct(r.changePct, 2)}`];
     const p = pc ? per(r.code, r.market) : undefined;
-    if (p) bits.push(`${pc!.realN}일 ${pct(p.periodPct)}`);
+    if (p) bits.push(`기간 ${pct(p.periodPct)}`);
     if (invSum) bits.push(`누적 ${eok(invSum.get(r.code) ?? 0)}`);
     const g = gradeOf(ctx, r.code);
     if (g) bits.push(`ML ${g}`);
@@ -454,7 +466,7 @@ async function screen(ctx: Ctx, a: Record<string, unknown>): Promise<ToolResult>
   };
 }
 
-const MAX_PERIOD = 125; // 약 6개월 (저장은 160거래일)
+const MAX_PERIOD = 250; // 약 1년 (저장은 260거래일)
 const iso = (dd: string) => `${dd.slice(0, 4)}-${dd.slice(4, 6)}-${dd.slice(6, 8)}`;
 const median = (xs: number[]) => {
   if (!xs.length) return 0;
@@ -463,23 +475,60 @@ const median = (xs: number[]) => {
 };
 
 const clampPeriod = (v: unknown, def = 63) => Math.min(MAX_PERIOD, Math.max(5, Math.round(Number(v) || def)));
+/** "2026-11-01" / "20261101" → "20261101" (아니면 null) */
+const toDd = (v: unknown): string | null => {
+  if (typeof v !== "string") return null;
+  const d = v.replace(/[^0-9]/g, "").slice(0, 8);
+  return /^20\d{6}$/.test(d) ? d : null;
+};
 
 interface PeriodCalc {
   realN: number; // 실제 계산한 거래일 수
   first: string; // 기준일 (이날 종가 대비)
   last: string;
   missingDays: number; // 휴장일 달력 대비 빠진 날
+  /** 요청한 시작일보다 데이터가 늦게 시작함 (저장 범위 밖) */
+  truncated?: boolean;
+  /** 기간 마지막 날의 시세 (종가·그날 등락) */
+  lastRows: KrxDailyRow[];
   /** "시장:코드" → 기간 수익률·기간 평균 거래대금 (기간 내내 상장돼 있던 개별주만) */
   byKey: Map<string, { periodPct: number; avgTradeValue: number }>;
 }
 
-/** 최근 n거래일 수익률 — 매일 등락률(FLUC_RT)을 이어 곱해 액면분할·무상증자 영향 없이 */
-async function periodCalc(ctx: Ctx, days: unknown): Promise<PeriodCalc | null> {
-  const n = clampPeriod(days);
-  const all = ctx.longDays ? await ctx.longDays(n + 1) : ctx.days;
-  const win = all.slice(-(n + 1)); // [기준일 종가, 그 뒤 n거래일]
+export interface PeriodSpec {
+  days?: unknown; // 최근 n거래일
+  from?: unknown; // 달력 기간 시작 (YYYY-MM-DD) — 있으면 days보다 우선
+  to?: unknown; // 달력 기간 끝 (없으면 최신)
+}
+
+/** 기간 수익률 — 매일 등락률(FLUC_RT)을 이어 곱해 액면분할·무상증자 영향 없이. 최근 n거래일 또는 달력 기간 */
+async function periodCalc(ctx: Ctx, spec: PeriodSpec): Promise<PeriodCalc | null> {
+  const from = toDd(spec.from);
+  let win: KrxSnapshot[];
+  let truncated = false;
+  if (from) {
+    const latestDd = latest(ctx) ?? from;
+    const end = (toDd(spec.to) ?? latestDd) > latestDd ? latestDd : (toDd(spec.to) ?? latestDd);
+    if (end < from) return null;
+    const need = countKrxTradingDays(iso(from), iso(end)) + 2; // 시작 전날(기준 종가) 포함 여유
+    const pool = ctx.daysUntil
+      ? await ctx.daysUntil(Math.min(MAX_PERIOD + 10, need), end)
+      : (ctx.longDays ? await ctx.longDays(MAX_PERIOD + 10) : ctx.days).filter((d) => d.basDd <= end);
+    const inRange = pool.filter((d) => d.basDd >= from && d.basDd <= end);
+    const base = [...pool].reverse().find((d) => d.basDd < from);
+    if (!inRange.length) return null;
+    if (base) win = [base, ...inRange];
+    else {
+      win = inRange; // 시작일 이전 데이터가 없음 → 첫날 종가 기준
+      truncated = true;
+    }
+  } else {
+    const n = clampPeriod(spec.days);
+    const all = ctx.longDays ? await ctx.longDays(n + 1) : ctx.days;
+    win = all.slice(-(n + 1)); // [기준일 종가, 그 뒤 n거래일]
+  }
   const realN = win.length - 1;
-  if (realN < 5) return null;
+  if (realN < 1) return null;
   const first = win[0].basDd;
   const last = win[realN].basDd;
   const maps = win.map((d) => new Map(d.rows.map((r) => [`${r.market}:${r.code}`, r])));
@@ -494,41 +543,46 @@ async function periodCalc(ctx: Ctx, days: unknown): Promise<PeriodCalc | null> {
     const tvs = series.map((x) => x!.tradeValue).filter((v): v is number => typeof v === "number");
     byKey.set(key, { periodPct: (growth - 1) * 100, avgTradeValue: tvs.length ? tvs.reduce((s2, v) => s2 + v, 0) / tvs.length : 0 });
   }
-  return { realN, first, last, missingDays: Math.max(0, countKrxTradingDays(iso(first), iso(last)) - win.length), byKey };
+  return { realN, first, last, truncated, lastRows: win[realN].rows, missingDays: Math.max(0, countKrxTradingDays(iso(first), iso(last)) - win.length), byKey };
 }
 
+/** 조건 설명용: "2026-10-31 종가 → 2026-11-30 종가 (20거래일)" */
+const periodLabel = (pc: PeriodCalc) => `${iso(pc.first)} 종가 → ${iso(pc.last)} 종가 (${pc.realN}거래일)`;
+
 const periodNote = (pc: PeriodCalc, asked: number) =>
-  `등락률을 이어 곱한 수익률(액면분할 등 영향 없음). 기간 중 상장 종목 제외.${asked > pc.realN ? ` 저장된 데이터가 ${pc.realN}거래일뿐이라 그만큼만 계산.` : ""}${
+  `등락률을 이어 곱한 수익률(액면분할 등 영향 없음). 기간 중 상장 종목 제외.${asked > pc.realN || pc.truncated ? ` 저장된 데이터 범위 때문에 ${iso(pc.first)}부터만 계산.` : ""}${
     pc.missingDays ? ` 기간 중 ${pc.missingDays}거래일 데이터가 빠져 있어 오차가 있을 수 있음.` : ""
   }`;
 
 /** 기간 수익률 순위 */
 async function periodReturns(ctx: Ctx, a: Record<string, unknown>): Promise<ToolResult> {
-  const pc = await periodCalc(ctx, a.days);
-  if (!pc) return { data: { error: "기간 데이터가 부족해요" } };
+  const pc = await periodCalc(ctx, { days: a.days, from: a.fromDate, to: a.toDate });
+  if (!pc) return { data: { error: "그 기간의 데이터가 없어요 (저장 범위 밖이거나 날짜가 잘못됨)" } };
   const dir = a.direction === "down" ? "down" : "up";
   type Row = KrxDailyRow & { periodPct: number; avgTradeValue: number };
-  const lastRows = ctx.days.at(-1)?.rows ?? [];
+  const lastRows = pc.lastRows;
   const universe: Row[] = [];
   for (const r of lastRows) {
     const p = pc.byKey.get(`${r.market}:${r.code}`);
     if (p && inMarket(r.market, a.market)) universe.push({ ...r, ...p });
   }
-  const minAvg = Number(a.minAvgTradeValueEok) > 0 ? Number(a.minAvgTradeValueEok) * 1e8 : 0;
+  // 기본 조건: 기간 평균 거래대금 10억 이상 (거래가 거의 없는 종목이 순위를 채우지 않게). 0을 주면 전체
+  const minAvgEok = a.minAvgTradeValueEok === undefined || a.minAvgTradeValueEok === null || a.minAvgTradeValueEok === "" ? 10 : Number(a.minAvgTradeValueEok) || 0;
+  const minAvg = minAvgEok > 0 ? minAvgEok * 1e8 : 0;
   const list = universe
     .filter((r) => r.avgTradeValue >= minAvg && mlOk(ctx, r.code, a.ml))
     .sort((x, y) => (dir === "up" ? y.periodPct - x.periodPct : x.periodPct - y.periodPct));
   const top = list.slice(0, clampLimit(a.limit));
   const word = dir === "up" ? "상승률 높은 순" : "하락률 큰 순";
-  const conds = [`최근 ${pc.realN}거래일 (${iso(pc.first)} 종가 → ${iso(pc.last)} 종가) ${word}`];
-  if (minAvg) conds.push(`기간 평균 거래대금 ${a.minAvgTradeValueEok}억 이상`);
+  const conds = [`${periodLabel(pc)} ${word}`];
+  if (minAvg) conds.push(`기간 평균 거래대금 ${minAvgEok}억 이상${a.minAvgTradeValueEok === undefined ? " (기본 조건)" : ""}`);
   if (a.market && a.market !== "ALL") conds.push(a.market === "KOSPI" ? "코스피" : "코스닥");
   if (a.ml && a.ml !== "any") conds.push(`ML ${a.ml === "top" ? "상위" : "주의"}`);
   return {
     data: {
       basDd: pc.last,
       conditions: conds,
-      note: periodNote(pc, clampPeriod(a.days)),
+      note: periodNote(pc, toDd(a.fromDate) ? 0 : clampPeriod(a.days)),
       stats: {
         count: list.length,
         byMarket: { 코스피: list.filter((r) => r.market === "KOSPI").length, 코스닥: list.filter((r) => r.market === "KOSDAQ").length },
@@ -542,7 +596,7 @@ async function periodReturns(ctx: Ctx, a: Record<string, unknown>): Promise<Tool
       ),
     },
     cards: {
-      title: `${pc.realN}거래일 수익률 ${dir === "up" ? "상위" : "하위"}${minAvg ? ` · 평균 거래대금 ${a.minAvgTradeValueEok}억+` : ""} (${list.length}종목)`,
+      title: `${toDd(a.fromDate) ? `${iso(pc.first).slice(5)}~${iso(pc.last).slice(5)}` : `${pc.realN}거래일`} 수익률 ${dir === "up" ? "상위" : "하위"}${minAvg ? ` · 평균 거래대금 ${minAvgEok}억+` : ""} (${list.length}종목)`,
       items: list.map((r) => ({
         code: r.code,
         name: r.name,
@@ -606,7 +660,9 @@ export const TOOL_DECLS = [
         investorSide: S("STRING", "buy=순매수, sell=순매도", { enum: ["buy", "sell"] }),
         investorDays: S("INTEGER", "수급 정확히 N일 연속 (2~5)"),
         reversalMinDrop: S("INTEGER", "반등 패턴 ① 최소 하락폭 (3, 5, 7)"),
-        periodDays: S("INTEGER", "기간 수익률 계산 기간 (거래일 5~125; 1주≈5, 1개월≈21, 3개월≈63, 6개월≈125)"),
+        periodDays: S("INTEGER", "기간 수익률 계산 기간 (최근 거래일 5~250; 1주≈5, 1개월≈21, 3개월≈63, 6개월≈125, 1년≈250)"),
+        periodFrom: S("STRING", "기간 수익률 달력 시작일 YYYY-MM-DD ('11월' 같은 달력 기간일 때, periodDays 대신)"),
+        periodTo: S("STRING", "기간 수익률 달력 끝 YYYY-MM-DD"),
         minPeriodReturnPct: S("NUMBER", "기간 수익률 최소 % (예: 20 = +20% 이상, -10 = -10% 이상)"),
         maxPeriodReturnPct: S("NUMBER", "기간 수익률 최대 % (예: -20 = 20% 넘게 하락한 것만)"),
         minAvgTradeValueEok: S("INTEGER", "기간(periodDays, 없으면 20거래일) 평균 일 거래대금 최소 (억원)"),
@@ -632,18 +688,20 @@ export const TOOL_DECLS = [
   {
     name: "rank_period_returns",
     description:
-      "기간 수익률 순위: 최근 N거래일 동안 가장 많이 오른(또는 내린) 종목. 1주≈5, 1개월≈21, 3개월≈63, 6개월≈125거래일 (최대 125). 기간 평균 거래대금 조건 가능. 같은 시장 전체 중앙값(비교 기준) 포함",
+      "기간 수익률 순위: 최근 N거래일 또는 달력 기간(fromDate~toDate, 예: 11월 한 달) 동안 가장 많이 오른(또는 내린) 종목. 기본으로 기간 평균 거래대금 10억 미만은 제외. 같은 시장 전체 중앙값(비교 기준) 포함",
     parameters: {
       type: "OBJECT",
       properties: {
-        days: S("INTEGER", "기간 (거래일 수, 5~125)"),
+        days: S("INTEGER", "최근 N거래일 (5~250; 1주≈5, 1개월≈21, 3개월≈63, 6개월≈125, 1년≈250). 달력 기간이면 비우고 fromDate·toDate 사용"),
+        fromDate: S("STRING", "달력 기간 시작일 YYYY-MM-DD (예: '11월' → 2026-11-01, '지난주' → 그 주 월요일). 주면 days보다 우선"),
+        toDate: S("STRING", "달력 기간 끝 YYYY-MM-DD (예: '11월' → 2026-11-30). 비우면 최신 데이터까지"),
         direction: S("STRING", "up=상승률 높은 순(기본), down=하락률 큰 순", { enum: ["up", "down"] }),
-        minAvgTradeValueEok: S("INTEGER", "기간 평균 일 거래대금 최소 (억원)"),
+        minAvgTradeValueEok: S("INTEGER", "기간 평균 일 거래대금 최소 (억원). 비우면 기본 10억 (거래 적은 종목 제외), 0이면 전체"),
         market: MARKET,
         ml: ML,
         limit: LIMIT,
       },
-      required: ["days"],
+      required: [],
     },
   },
   {

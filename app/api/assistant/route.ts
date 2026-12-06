@@ -79,7 +79,8 @@ export async function POST(req: NextRequest) {
       basDd: reply?.basDd,
       error,
     };
-    return testModel ? Promise.resolve() : writeQLog(entry);
+    // 관리자 시험(모델 지정·채점용 x-eval)은 질문 기록에 남기지 않음
+    return testModel || (admin && req.headers.get("x-eval") === "1") ? Promise.resolve() : writeQLog(entry);
   };
 
   const failure = (e: unknown) => {

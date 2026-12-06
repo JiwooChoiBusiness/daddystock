@@ -109,10 +109,21 @@ describe("데이터 비서 도구", () => {
       investor: "foreign", investorSide: "buy", investorDays: 3, periodDays: 7, minPeriodReturnPct: 10, sortBy: "periodDesc",
     })).data as Data & { conditions: string[] };
     expect(r.top.rows.map((x) => x[0])).toEqual(["삼성전자", "NAVER"]); // 하이닉스: 수급 2일 + 수익률 7%로 제외
-    expect(r.top.columns).toContain("7일수익률%");
+    expect(r.top.columns).toContain("기간수익률%");
     expect(r.conditions.join(" ")).toContain("수익률 10% 이상");
     const byNet = (await TOOL_IMPL.screen_stocks(sctx, { investor: "foreign", investorSide: "buy", investorDays: 3, sortBy: "investorNet" })).data as Data;
     expect(byNet.top.rows[0][0]).toBe("NAVER"); // 누적 순매수 90억 > 30억
+  });
+
+  it("기간 수익률: 달력 기간(fromDate~toDate)은 시작 전날 종가 대비, 끝날 시세 기준", async () => {
+    const dd8 = ["20261120", "20261123", "20261124", "20261125", "20261126", "20261127", "20261130", "20261201"];
+    const long = dd8.map((basDd, i) => ({ basDd, savedAt: 0, rows: [row("111111", "꾸준상승", i === 0 ? 0 : 10, 1000 + i)] }));
+    const lctx: Ctx = { ...ctx, days: long.slice(-6), longDays: async (n = 30) => long.slice(-n) };
+    const d = (await TOOL_IMPL.rank_period_returns(lctx, { fromDate: "2026-11-24", toDate: "2026-11-27" })).data as Data & { conditions: string[] };
+    expect(d.top.rows[0][3]).toBeCloseTo((1.1 ** 4 - 1) * 100, 0); // 11/24~11/27 4거래일 (기준: 11/23 종가)
+    expect(d.top.rows[0][2]).toBe(1005); // 기간 끝(11/27) 종가
+    expect(d.conditions[0]).toContain("2026-11-23 종가 → 2026-11-27 종가 (4거래일)");
+    expect(d.conditions.join(" ")).toContain("(기본 조건)"); // 거래대금 기본 조건 표시
   });
 
   it("도구 선언과 구현 이름이 일치", () => {

@@ -54,3 +54,6 @@ next-env.d.ts
 
 # 로그인 계정 로컬 개발용 저장소
 /.auth-store/
+
+# 데이터 비서 채점 결과 (답변 원문 포함)
+/scripts/assistant-eval/last-result.json
