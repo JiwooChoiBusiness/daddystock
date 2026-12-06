@@ -50,7 +50,7 @@ export default function BottomTabBar() {
   const pathname = usePathname();
 
   return (
-    <nav className="fixed inset-x-0 bottom-0 z-40 border-t border-subtle bg-base/95 backdrop-blur-sm">
+    <nav data-embed-hide className="fixed inset-x-0 bottom-0 z-40 border-t border-subtle bg-base/95 backdrop-blur-sm">
       <div className="mx-auto flex max-w-3xl items-stretch pb-[env(safe-area-inset-bottom)]">
         {TABS.map((tab) => {
           const active = pathname === tab.href;

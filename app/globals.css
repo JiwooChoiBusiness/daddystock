@@ -133,3 +133,11 @@ body {
     opacity: 1;
   }
 }
+
+/* 데이터 비서 팝업(iframe) 안의 화면: 하단 탭·뒤로 버튼 숨김 */
+html[data-embed] [data-embed-hide] {
+  display: none !important;
+}
+html[data-embed] body {
+  padding-bottom: 1rem;
+}

@@ -20,7 +20,8 @@ export const viewport: Viewport = {
 };
 
 // 첫 페인트 전에 저장된 테마 적용 (라이트 사용자 FOUC 방지)
-const themeInit = `try{var s=JSON.parse(localStorage.getItem("td.v1.settings")||"{}");if(s.theme==="light")document.documentElement.dataset.theme="light"}catch(e){}`;
+// ?embed=1: 데이터 비서 팝업 안에 띄운 화면 — 하단 탭·뒤로 버튼 등을 숨김 (data-embed-hide)
+const themeInit = `try{var s=JSON.parse(localStorage.getItem("td.v1.settings")||"{}");if(s.theme==="light")document.documentElement.dataset.theme="light"}catch(e){}try{if(/[?&]embed=1/.test(location.search))document.documentElement.dataset.embed="1"}catch(e){}`;
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (

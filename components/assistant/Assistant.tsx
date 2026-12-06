@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { deleteChat, getCurrentChatId, listChats, newChatId, saveChat, setCurrentChat, type StoredChat } from "@/lib/storage/chats";
 
@@ -118,7 +117,7 @@ const PER_PAGE = 10;
 type SortKey = "base" | "chg" | "tv" | "per";
 
 /** 종목 카드: 10개씩 페이지, 정렬(기본·오늘 등락·거래대금·기간 수익률), 종목명 검색 */
-function CardList({ cards, onPick }: { cards: { title: string; items: Card[] }; onPick: () => void }) {
+function CardList({ cards, onPick }: { cards: { title: string; items: Card[] }; onPick: (c: Card) => void }) {
   const [page, setPage] = useState(0);
   const [sort, setSort] = useState<SortKey>("base");
   const [q, setQ] = useState("");
@@ -173,13 +172,13 @@ function CardList({ cards, onPick }: { cards: { title: string; items: Card[] }; 
       <ul className="divide-y divide-subtle">
         {shown.map((c, i) => (
           <li key={c.code}>
-            <Link href={`/stock/${c.code}${SUFFIX[c.market]}`} onClick={onPick} className="flex items-center justify-between gap-2 py-2">
+            <button onClick={() => onPick(c)} className="flex w-full items-center justify-between gap-2 py-2 text-left">
               <span className="truncate text-[14px] font-semibold">
                 {many && <span className="tabular mr-1.5 text-[12px] font-normal text-tertiary">{cur * PER_PAGE + i + 1}</span>}
                 {c.name}
               </span>
               <span className="tabular shrink-0 text-[12px] text-tertiary">{c.sub}</span>
-            </Link>
+            </button>
           </li>
         ))}
         {shown.length === 0 && <li className="py-3 text-[12px] text-tertiary">검색 결과가 없어요</li>}
@@ -259,6 +258,12 @@ export default function Assistant() {
   const touched = useRef(false); // 불러오기 전에 이미 대화를 시작했으면 덮어쓰지 않음
   const saveQueue = useRef<Promise<void>>(Promise.resolve()); // 저장은 순서대로
   const [drawer, setDrawer] = useState(false); // 폰: 대화 목록 서랍
+  // 종목 팝업: 대화창 위에 종목 화면을 띄우고, 닫으면 대화로 돌아온다
+  const [stock, setStock] = useState<Card | null>(null);
+  const stockRef = useRef<Card | null>(null);
+  useEffect(() => {
+    stockRef.current = stock;
+  }, [stock]);
   const [sideHidden, setSideHidden] = useState(false); // 태블릿·PC: 사이드바 접기
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
@@ -286,7 +291,8 @@ export default function Assistant() {
     document.body.style.overflow = "hidden";
     panelRef.current?.focus();
     window.history.pushState({ tdAssistant: true }, "");
-    const onPop = () => setOpen(false);
+    // 뒤로가기: 종목 팝업이 떠 있으면 팝업만 닫고, 아니면 창을 닫는다
+    const onPop = () => (stockRef.current ? setStock(null) : setOpen(false));
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
     window.addEventListener("popstate", onPop);
     window.addEventListener("keydown", onKey);
@@ -374,6 +380,15 @@ export default function Assistant() {
       setChatId(null);
     }
   }
+  function openStock(c: Card) {
+    window.history.pushState({ tdStock: true }, "");
+    setStock(c);
+  }
+  function closeStock() {
+    if (window.history.state?.tdStock) window.history.back(); // popstate에서 닫힘
+    else setStock(null);
+  }
+
   function toggleSide() {
     if (isWide()) setSideHidden((v) => !v);
     else setDrawer((v) => !v);
@@ -486,6 +501,26 @@ export default function Assistant() {
               </aside>
             </div>
 
+            {/* 종목 팝업 (대화창 위) — 같은 종목 화면을 띄워 차트·관심종목·진입가 그대로 */}
+            {stock && (
+              <div className="absolute inset-0 z-30 flex animate-[sheet-up_.2s_cubic-bezier(.2,.8,.3,1)] flex-col bg-base">
+                <div className="flex h-12 shrink-0 items-center gap-1 border-b border-subtle px-2">
+                  <button onClick={closeStock} className="flex items-center gap-1 rounded-lg px-2 py-1.5 text-[14px] font-semibold text-secondary">
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="m15 5-7 7 7 7" />
+                    </svg>
+                    대화로 돌아가기
+                  </button>
+                </div>
+                <iframe
+                  key={stock.code}
+                  src={`/stock/${stock.code}${SUFFIX[stock.market]}?embed=1`}
+                  title={`${stock.name} 종목 화면`}
+                  className="min-h-0 w-full flex-1 border-0 bg-base"
+                />
+              </div>
+            )}
+
             {/* 대화 */}
             <div className="flex min-w-0 flex-1 flex-col">
               <header className="flex h-13 shrink-0 items-center gap-1 border-b border-subtle px-2 py-2">
@@ -566,7 +601,7 @@ export default function Assistant() {
                           {[m.model ? modelLabel(m.model) : "", m.elapsedMs != null ? secs(m.elapsedMs) : "", m.basDd ? `${ddLabel(m.basDd)} 마감 기준` : ""].filter(Boolean).join(" · ")}
                         </div>
                       )}
-                      {m.cards && m.cards.items.length > 0 && <CardList cards={m.cards} onPick={() => setOpen(false)} />}
+                      {m.cards && m.cards.items.length > 0 && <CardList cards={m.cards} onPick={openStock} />}
                     </div>
                   )
                 )}

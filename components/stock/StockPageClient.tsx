@@ -270,7 +270,7 @@ function StockPageInner({ symbol }: { symbol: string }) {
       {/* 스티키 헤더 */}
       {/* sticky 시 헤더 배경이 노치/상태바 영역까지 덮도록 safe-area 만큼 확장 */}
       <header className="sticky top-0 z-30 -mt-[env(safe-area-inset-top)] flex h-[calc(3.5rem+env(safe-area-inset-top))] items-center gap-2 bg-base/95 px-3 pt-[env(safe-area-inset-top)] backdrop-blur-sm">
-        <button onClick={() => router.back()} aria-label="뒤로" className="p-2">
+        <button onClick={() => router.back()} aria-label="뒤로" className="p-2" data-embed-hide>
           <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
             <path d="m15 5-7 7 7 7" />
           </svg>
