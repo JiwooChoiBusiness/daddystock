@@ -22,7 +22,7 @@ TAUS = (0.1, 0.25, 0.5, 0.75, 0.9)
 
 def flatten_tree(t: dict) -> dict:
     """LightGBM dump_model의 중첩 트리 → 배열 (자식 >=0 내부노드, <0 이면 ~리프번호)"""
-    feat, thr, dleft, miss, left, right, leaves = [], [], [], [], [], [], []
+    feat, thr, dleft, miss, left, right, leaves, ivals = [], [], [], [], [], [], [], []
 
     def visit(n) -> int:
         if "leaf_index" in n or "leaf_value" in n and "split_feature" not in n:
@@ -30,6 +30,7 @@ def flatten_tree(t: dict) -> dict:
             return ~(len(leaves) - 1)
         i = len(feat)
         feat.append(n["split_feature"]); thr.append(n["threshold"]); dleft.append(1 if n["default_left"] else 0)
+        ivals.append(n["internal_value"])  # 이 가지에 온 학습 표본의 평균 출력 — 종목별 '무엇이 점수를 움직였나' 계산용
         miss.append({"None": 0, "Zero": 1, "NaN": 2}[n["missing_type"]])
         assert n["decision_type"] == "<=", n["decision_type"]
         left.append(0); right.append(0)
@@ -39,8 +40,8 @@ def flatten_tree(t: dict) -> dict:
 
     root = visit(t["tree_structure"])
     if root < 0:  # 리프 하나뿐인 트리
-        return {"f": [], "t": [], "d": [], "m": [], "l": [], "r": [], "v": leaves}
-    return {"f": feat, "t": thr, "d": dleft, "m": miss, "l": left, "r": right, "v": leaves}
+        return {"f": [], "t": [], "d": [], "m": [], "l": [], "r": [], "v": leaves, "iv": []}
+    return {"f": feat, "t": thr, "d": dleft, "m": miss, "l": left, "r": right, "v": leaves, "iv": ivals}
 
 
 def main() -> None:
