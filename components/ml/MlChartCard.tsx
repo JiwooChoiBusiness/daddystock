@@ -1,20 +1,28 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import type { BandPoint } from "@/lib/ml/band";
+import { typicalMoves, type Calib } from "@/lib/ml/prob";
+import type { Explanation } from "@/lib/ml/explain";
+import calibJson from "@/lib/ml/calib.json";
 
-// 종목 차트 [ML] 켜짐 안내: 등급 + 5거래일 뒤 범위 (확률 %는 보정 검증 뒤)
+// 종목 차트 [ML] 카드: 5일 뒤 전망 한 줄 + 이유(모델이 실제로 무게를 둔 것) + 과거 10번 중 몇 번 + 오르면/내리면 보통 몇 %
+const CALIB = calibJson as Calib;
 
 type Grade = 1 | -1 | 0 | null;
+export interface MlInfo {
+  grade: Grade;
+  basDd?: string;
+  explain?: Explanation;
+}
 
-export function useMlGrade(code: string | null): { grade: Grade; basDd?: string } | null {
-  const [state, setState] = useState<{ grade: Grade; basDd?: string } | null>(null);
+export function useMlGrade(code: string | null): MlInfo | null {
+  const [state, setState] = useState<MlInfo | null>(null);
   useEffect(() => {
     if (!code) return;
     let cancelled = false;
     fetch(`/api/ml/scores?code=${code}`)
       .then((r) => (r.ok ? r.json() : Promise.reject()))
-      .then((b: { grade: Grade; basDd: string }) => !cancelled && setState({ grade: b.grade, basDd: b.basDd }))
+      .then((b: MlInfo) => !cancelled && setState({ grade: b.grade, basDd: b.basDd, explain: b.explain }))
       .catch(() => !cancelled && setState({ grade: null }));
     return () => {
       cancelled = true;
@@ -23,37 +31,55 @@ export function useMlGrade(code: string | null): { grade: Grade; basDd?: string 
   return state;
 }
 
-const won = (v: number) => Math.round(v).toLocaleString("ko-KR");
+/** 차트 표시용: 상위면 '오르면 보통' 가격, 주의면 '내리면 보통' 가격 (보통이면 없음) */
+export function mlChartHint(ml: MlInfo | null, base: { sigma: number | null; close: number } | null): { dir: 1 | -1; price: number } | null {
+  const g = ml?.grade;
+  if ((g !== 1 && g !== -1) || !base?.sigma) return null;
+  const m = typicalMoves(CALIB, base.sigma);
+  return { dir: g, price: base.close * (1 + (g === 1 ? m.up : m.down)) };
+}
 
-export default function MlChartCard({ band, grade }: { band: BandPoint[] | null; grade: { grade: Grade; basDd?: string } | null }) {
-  const end = band?.[band.length - 1];
-  const g = grade?.grade;
-  const label =
-    g === 1 ? (
-      <span className="font-bold text-[#8B5CF6]">ML 상위 10%</span>
-    ) : g === -1 ? (
-      <span className="font-bold text-[#D97706]">ML 주의 (하위 10%)</span>
-    ) : g === 0 ? (
-      <span className="font-semibold text-secondary">보통</span>
-    ) : (
-      <span className="text-tertiary">등급 대상 아님 (거래대금 10억 미만 등)</span>
-    );
+const won = (v: number) => Math.round(v).toLocaleString("ko-KR");
+const pct = (v: number) => `${v > 0 ? "+" : "−"}${Math.abs(v * 100).toFixed(1)}%`;
+const md = (dd?: string) => (dd ? `${Number(dd.slice(4, 6))}/${Number(dd.slice(6))}` : "");
+
+export default function MlChartCard({ base, ml }: { base: { sigma: number | null; close: number } | null; ml: MlInfo | null }) {
+  const g = ml?.grade;
+  const e = ml?.explain;
+  const moves = base?.sigma ? typicalMoves(CALIB, base.sigma) : null;
+  const tone = g === 1 ? "text-up" : g === -1 ? "text-down" : "text-secondary";
+  const arrow = g === 1 ? "▲" : g === -1 ? "▼" : "";
+
   return (
-    <div className="mx-5 mt-2 rounded-xl bg-surface px-3.5 py-2.5 text-[12px] leading-relaxed text-secondary">
-      <div className="flex items-center justify-between gap-2">
-        <span>
-          5거래일 뒤 시장 대비 {grade ? label : "…"}
-        </span>
-        {grade?.basDd && <span className="shrink-0 text-tertiary">{Number(grade.basDd.slice(4, 6))}/{Number(grade.basDd.slice(6))} 마감 기준</span>}
-      </div>
-      {end ? (
-        <div className="tabular mt-1">
-          <span className="text-[#8B5CF6]">5거래일 뒤 범위</span> · 80%: {won(end.q10)}~{won(end.q90)}원 · 50%: {won(end.q25)}~{won(end.q75)}원
-        </div>
+    <div className="mx-5 mt-2 rounded-xl bg-surface px-3.5 py-3 text-[13px] leading-relaxed text-secondary">
+      {!ml ? (
+        <div className="text-tertiary">…</div>
+      ) : g == null ? (
+        <div className="text-tertiary">이 종목은 ML 전망 대상이 아니에요 (거래대금 10억 미만 등)</div>
       ) : (
-        <div className="mt-1 text-tertiary">범위를 그리려면 일봉이 21개 이상 필요해요</div>
+        <>
+          <div className="flex items-baseline justify-between gap-2">
+            <div className="text-[15px] font-semibold text-primary">
+              5일 뒤 전망: <span className={tone}>{e?.headline ?? "…"}</span> {arrow && <span className={tone}>{arrow}</span>}
+            </div>
+            {ml.basDd && <span className="shrink-0 text-[11px] text-tertiary">{md(ml.basDd)} 마감 기준</span>}
+          </div>
+          {e?.reason && <p className="mt-1.5">{e.reason}</p>}
+          {(e?.odds || moves) && (
+            <p className="mt-1.5">
+              {e?.odds}
+              {moves && base && (
+                <>
+                  {e?.odds ? " " : ""}
+                  오르면 보통 <span className="tabular text-up">{pct(moves.up)}</span>({won(base.close * (1 + moves.up))}원), 내리면{" "}
+                  <span className="tabular text-down">{pct(moves.down)}</span>({won(base.close * (1 + moves.down))}원) 정도 움직였어요.
+                </>
+              )}
+            </p>
+          )}
+          <p className="mt-1.5 text-[11px] text-tertiary">과거 비슷한 종목들의 실제 결과로 계산한 참고용 전망이에요. 장 전체가 크게 움직이면 빗나갈 수 있어요.</p>
+        </>
       )}
-      <div className="mt-1 text-[11px] text-tertiary">과거 검증: 80% 범위 실제 적중 78% · 상위 +1.2% / 주의 −3.0% (5일, 시장 대비). 참고용이에요.</div>
     </div>
   );
 }

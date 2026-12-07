@@ -8,9 +8,8 @@ import { useChartData } from "@/lib/hooks/useChartData";
 import { disparity, macd, rsi, sma, ema } from "@/lib/indicators";
 import { formatBarDate, formatChange, formatMarketTime, formatPrice } from "@/lib/format";
 import { getKrxName } from "@/lib/krx/search";
-import { buildBand } from "@/lib/ml/band";
-import { ML_MODEL } from "@/lib/ml/score";
-import MlChartCard, { useMlGrade } from "@/components/ml/MlChartCard";
+import { sigma20 } from "@/lib/ml/band";
+import MlChartCard, { mlChartHint, useMlGrade } from "@/components/ml/MlChartCard";
 import { addRecentSymbol } from "@/lib/storage/recent";
 import { useStorageValue } from "@/lib/hooks/useStorage";
 import {
@@ -88,15 +87,17 @@ function StockPageInner({ symbol }: { symbol: string }) {
   // 저장하면 스토어 구독으로 화면에 반영된다
   const updateSettings = saveSettings;
 
-  // [ML] 국내 종목 일봉에서만: 5거래일 범위 부채꼴 + 등급
+  // [ML] 국내 종목 일봉에서만: 5거래일 뒤 오를 확률·시장보다 나을 확률·보통 크기 + 등급
   const krxCode = /^([0-9A-Z]{6})\.(KS|KQ)$/.exec(symbol)?.[1] ?? null;
   const mlAvailable = !!krxCode && interval === "1d";
   const mlOn = mlAvailable && settings.mlOverlay;
-  const band = useMemo(
-    () => (mlOn && daily.data ? buildBand(daily.data.candles, daily.data.meta.gmtoffset, ML_MODEL.rangeQuantiles) : null),
-    [mlOn, daily.data]
-  );
+  const mlBase = useMemo(() => {
+    const c = mlOn ? daily.data?.candles : undefined;
+    return c && c.length ? { sigma: sigma20(c), close: c[c.length - 1].close } : null;
+  }, [mlOn, daily.data]);
   const mlGrade = useMlGrade(mlOn ? krxCode : null);
+  // 차트 표시: 상위면 ▲ + '5일 뒤 오르면 보통' 점선, 주의면 ▼ + '내리면 보통' 점선 (보통이면 없음)
+  const mlHint = useMemo(() => (mlOn ? mlChartHint(mlGrade, mlBase) : null), [mlOn, mlGrade, mlBase]);
 
   const watchlist = useStorageValue<WatchlistItem[]>(WATCHLIST_KEY, EMPTY_WATCHLIST);
   const inWatchlist = watchlist.some((w) => w.symbol === symbol);
@@ -401,7 +402,7 @@ function StockPageInner({ symbol }: { symbol: string }) {
           </button>
         )}
       </nav>
-      {mlOn && <MlChartCard band={band} grade={mlGrade} />}
+      {mlOn && <MlChartCard base={mlBase} ml={mlGrade} />}
 
       {/* 선택한 신호 안내 배너 (신호 카드 탭 → 차트에서 어떤 신호인지 확실하게) */}
       {activeSelectedSignal && meta && (
@@ -452,7 +453,7 @@ function StockPageInner({ symbol }: { symbol: string }) {
               rangeMemoryRef={rangeMemoryRef}
               candleHeight={300}
               initialBars={settings.chartBars}
-              band={band}
+              mlHint={mlHint}
             />
             {chartState.loading && (
               <div className="absolute inset-x-0 top-0 h-0.5 animate-pulse bg-accent" />

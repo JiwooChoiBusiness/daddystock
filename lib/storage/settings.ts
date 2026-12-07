@@ -20,7 +20,7 @@ export interface DashSettings {
   theme: Theme;
   /** 차트를 처음 열 때 보이는 봉 개수 (이후 팬/줌으로 탐색) */
   chartBars: number;
-  /** 종목 차트 [ML] 범위 부채꼴·등급 표시 */
+  /** 종목 차트 [ML] 카드 표시 (5일 뒤 오를 확률·시장보다 나을 확률·등급) */
   mlOverlay: boolean;
 }
 
