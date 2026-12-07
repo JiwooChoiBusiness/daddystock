@@ -41,25 +41,41 @@ export function parseCorpCodes(xml: string): Record<string, string> {
 
 let memo: { at: number; map: Record<string, string> } | null = null;
 const KEY = "dart/corpcodes.json";
+const STALE_MS = 7 * 86400_000;
 
-async function corpCodes(): Promise<Record<string, string>> {
-  if (memo && Date.now() - memo.at < 86400_000) return memo.map;
-  if (storeEnabled()) {
-    const t = await getText(KEY);
-    if (t) {
-      const saved = JSON.parse(t) as { at: number; map: Record<string, string> };
-      if (Date.now() - saved.at < 7 * 86400_000) {
-        memo = saved;
-        return saved.map;
-      }
-    }
-  }
-  const res = await fetch(`${API}/corpCode.xml?crtfc_key=${encodeURIComponent(process.env.DART_API_KEY!)}`, { signal: AbortSignal.timeout(20_000) });
+/** 저장해 둔 고유번호 표 (오래돼도 그대로 — 새로 받는 건 크론이 함) */
+async function storedCorpCodes(): Promise<{ at: number; map: Record<string, string> } | null> {
+  if (memo && Date.now() - memo.at < 86400_000) return memo;
+  if (!storeEnabled()) return memo;
+  const t = await getText(KEY);
+  if (t) memo = JSON.parse(t) as { at: number; map: Record<string, string> };
+  return memo;
+}
+
+/** DART 고유번호 표(수 MB zip)를 새로 받아 저장 — 해외 서버에서 느려서 크론·관리자 라우트에서 넉넉한 시간으로 부른다 */
+export async function refreshCorpCodes(timeoutMs = 50_000): Promise<number> {
+  const res = await fetch(`${API}/corpCode.xml?crtfc_key=${encodeURIComponent(process.env.DART_API_KEY!)}`, { signal: AbortSignal.timeout(timeoutMs) });
   if (!res.ok) throw new Error(`DART 고유번호 표 ${res.status}`);
   const map = parseCorpCodes(unzipFirst(Buffer.from(await res.arrayBuffer())).toString("utf8"));
+  if (Object.keys(map).length < 1000) throw new Error("DART 고유번호 표가 비어 있음");
   memo = { at: Date.now(), map };
   if (storeEnabled()) await putText(KEY, JSON.stringify(memo));
-  return map;
+  return Object.keys(map).length;
+}
+
+/** 표가 없거나 7일 넘었으면 새로 받기 (크론용, 실패해도 기존 표 유지) */
+export async function ensureCorpCodes(timeoutMs = 40_000): Promise<{ count: number; refreshed: boolean }> {
+  if (!dartConfigured()) return { count: 0, refreshed: false };
+  const saved = await storedCorpCodes();
+  if (saved && Date.now() - saved.at < STALE_MS) return { count: Object.keys(saved.map).length, refreshed: false };
+  return { count: await refreshCorpCodes(timeoutMs), refreshed: true };
+}
+
+async function corpCodes(): Promise<Record<string, string>> {
+  const saved = await storedCorpCodes();
+  if (saved) return saved.map;
+  await refreshCorpCodes(20_000); // 처음 한 번 (보통은 크론이 미리 받아 둠)
+  return memo!.map;
 }
 
 export interface Disclosure {
