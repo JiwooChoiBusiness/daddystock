@@ -1,9 +1,13 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
+import { getSyncStatus, subscribeSyncStatus, type SyncStatus } from "@/lib/storage/sync";
 
 // 설정 > 계정: 로그인 상태, 아이디·비밀번호 정하기/바꾸기, 로그아웃.
 // 비밀번호는 이 화면 상태에만 잠깐 있고, 보낸 뒤 바로 지운다 (브라우저 저장소에 남기지 않음).
+
+const SYNC_OFF: SyncStatus = { state: "off" };
+const hhmm = (t?: number) => (t ? new Date(t).toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit" }) : "");
 
 type Me = { id: string; name: string; loginId: string | null; role: "admin" | "user"; hasPassword: boolean; kakaoLinked: boolean };
 
@@ -98,6 +102,7 @@ export default function AccountSection({ onToast }: { onToast: (m: string) => vo
             {me.loginId ? `아이디 ${me.loginId}` : "아이디·비밀번호 아직 없음"}
             {me.kakaoLinked ? " · 카카오 연결됨" : ""}
           </p>
+          <SyncLine />
         </div>
         {!editing && (
           <button onClick={() => setEditing(true)} className="h-9 shrink-0 rounded-full bg-fill px-4 text-[13px] font-semibold text-primary">
@@ -142,4 +147,18 @@ export default function AccountSection({ onToast }: { onToast: (m: string) => vo
       </div>
     </div>
   );
+}
+
+/** 관심종목·진입가·설정이 계정에 저장되는지 한 줄 표시 */
+function SyncLine() {
+  const st = useSyncExternalStore(subscribeSyncStatus, getSyncStatus, () => SYNC_OFF);
+  const text =
+    st.state === "ok"
+      ? `관심종목·진입가·설정이 계정에 저장돼요${st.at ? ` · ${hhmm(st.at)} 맞춤` : ""}`
+      : st.state === "syncing"
+        ? "계정과 맞추는 중…"
+        : st.state === "error"
+          ? "계정에 저장하지 못했어요 — 인터넷이 되면 다시 올려요"
+          : null;
+  return text ? <p className="mt-0.5 text-[12px] text-tertiary">{text}</p> : null;
 }

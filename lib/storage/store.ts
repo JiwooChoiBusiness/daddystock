@@ -6,6 +6,9 @@ const PREFIX = "td.v1.";
 
 type Listener = () => void;
 const listeners = new Set<Listener>();
+// 어떤 키가 바뀌었는지 알아야 하는 쪽(서버 동기화)용
+type WriteListener = (key: string, value: unknown) => void;
+const writeListeners = new Set<WriteListener>();
 // 파싱된 스냅샷 캐시 — useSyncExternalStore가 안정된 참조를 요구하므로 필수.
 // 브라우저에서만 사용 (서버에서 채우면 요청 간에 값이 새어 나간다).
 const cache = new Map<string, unknown>();
@@ -38,6 +41,15 @@ export function storageSet<T>(key: string, value: T): void {
     // 용량 초과 등 — 메모리 캐시로는 계속 동작
   }
   listeners.forEach((l) => l());
+  writeListeners.forEach((l) => l(key, value));
+}
+
+/** 키별 저장 알림 구독 (lib/storage/sync.ts) */
+export function subscribeWrites(listener: WriteListener): () => void {
+  writeListeners.add(listener);
+  return () => {
+    writeListeners.delete(listener);
+  };
 }
 
 export function subscribeStorage(listener: Listener): () => void {

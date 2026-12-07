@@ -50,5 +50,5 @@ describe("채팅 기록 (IndexedDB, 이 기기 저장)", () => {
     await deleteChat("long");
     expect(await getCurrentChatId()).toBeNull();
     expect((await listChats()).some((c) => c.id === "long")).toBe(false);
-  });
+  }, 20_000); // 저장 20여 번 — 전체 시험을 동시에 돌리면 기본 5초를 넘길 때가 있음
 });

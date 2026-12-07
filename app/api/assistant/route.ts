@@ -13,6 +13,8 @@ export const maxDuration = 60;
 
 const PER_IP_HOUR = 30;
 const PER_DAY = 300;
+// 계정별 하루 질문 수 (한국 날짜 기준) — Gemini 무료 한도를 한 사람이 다 쓰지 않게
+const ACCOUNT_DAY: Record<string, number> = { admin: 200, user: 100 };
 
 const PAGES = new Set(["home", "movers", "stock", "search", "settings", "other"]);
 /** 어느 화면에서 물었는지 (종목 화면이면 그 종목) */
@@ -61,6 +63,13 @@ export async function POST(req: NextRequest) {
   const startedAt = Date.now();
   const logId = newLogId();
   const account = await currentAccount(req).catch(() => null);
+  if (account && !admin && storeEnabled()) {
+    const cap = ACCOUNT_DAY[account.role] ?? ACCOUNT_DAY.user;
+    const used = await hitCounter(`rl:assist:acct:${account.id}:${kstDay()}`, 2 * 86400);
+    if (used > cap) {
+      return NextResponse.json({ error: { code: "DAILY_LIMIT", message: `오늘 질문 ${cap}개를 다 쓰셨어요. 내일 다시 물어봐 주세요.` } }, { status: 429 });
+    }
+  }
   const device = typeof body.device === "string" && /^[A-Za-z0-9_-]{8,40}$/.test(body.device) ? body.device : undefined;
   const record = (reply: AssistantReply | null, steps: Step[], error?: string) => {
     const entry: QLogEntry = {
