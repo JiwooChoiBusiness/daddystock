@@ -292,7 +292,8 @@ export interface AssistantReply {
   /** 답에 쓴 데이터 기준일 (YYYYMMDD) */
   basDd?: string;
   /** AI가 부른 도구와 조건 (질문 기록용 — 화면엔 안 씀) */
-  calls?: { name: string; args: unknown }[];
+  /** 부른 도구 (모델이 바뀌면 다음 모델이 같은 조회를 다시 요청할 수 있음 — cached면 저장해 둔 결과 재사용) */
+  calls?: { name: string; args: unknown; model?: string; cached?: boolean }[];
 }
 
 const failNote = (e: unknown) => {
@@ -405,7 +406,7 @@ export async function ask(history: ChatTurn[], opts: { model?: string; onStep?: 
   let bestCards: ToolResult["cards"];
   let bestQuery: string | undefined;
   const results = new Map<string, ToolResult>(); // 같은 조회 재사용 (모델이 바뀌어도)
-  const callLog: { name: string; args: unknown }[] = []; // 질문 기록용
+  const callLog: NonNullable<AssistantReply["calls"]> = []; // 질문 기록용
   const skip = new Set<string>(); // 이번 질문에서 포기한 모델
   for (const { model, key } of tries) {
     if (skip.has(model)) continue;
@@ -450,9 +451,9 @@ export async function ask(history: ChatTurn[], opts: { model?: string; onStep?: 
         for (const p of calls) {
           const { name, args = {} } = p.functionCall!;
           const impl = TOOL_IMPL[name];
-          callLog.push({ name, args });
           const sig = `${name} ${JSON.stringify(args, Object.keys(args).sort())}`;
           const again = results.get(sig);
+          callLog.push({ name, args, model, ...(again ? { cached: true } : {}) });
           const result = again ?? (impl ? await impl(ctx, args) : { data: { error: `알 수 없는 도구 ${name}` } });
           if (!again) {
             results.set(sig, result);

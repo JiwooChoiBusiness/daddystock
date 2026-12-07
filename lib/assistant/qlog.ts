@@ -15,7 +15,7 @@ export interface QLogEntry {
   turns: number; // 함께 보낸 이전 대화 수 (이어 묻기 여부)
   model?: string;
   ms: number;
-  calls: { name: string; args: unknown }[]; // AI가 부른 도구와 조건
+  calls: { name: string; args: unknown; model?: string; cached?: boolean }[]; // AI가 부른 도구와 조건 (cached: 앞 모델이 받아 둔 결과 재사용)
   notes: string[]; // 모델 전환 사유 등
   thoughts?: string; // 생각 요약 앞부분 (번역본)
   answer?: string; // 답 앞부분

@@ -64,7 +64,7 @@ async function run(c) {
     style,
     model: body.model,
     ms,
-    calls: calls.map((k) => `${k.name}${JSON.stringify(k.args)}`).join(" | "),
+    calls: calls.map((k) => `${k.cached ? "(재사용) " : ""}${k.name}${JSON.stringify(k.args)}`).join(" | "),
     answer: (body.text ?? "").slice(0, 120).replace(/\n/g, " "),
   };
 }
