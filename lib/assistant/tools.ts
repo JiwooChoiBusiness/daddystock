@@ -4,7 +4,7 @@
 import type { KrxDailyRow, KrxMarket } from "@/lib/krx/openapi";
 import { HISTORY_DAYS, isIndividualStock, selectMovers, type StreakRow } from "@/lib/krx/movers";
 import { selectFlowStreaks, SUBJECT_LABEL, type FlowRow, type FlowSnapshot, type FlowStreakRow, type FlowSubject } from "@/lib/krx/flows";
-import { dartConfigured, recentDisclosures } from "@/lib/dart/disclosures";
+import { recentDisclosures } from "@/lib/naver/disclosures";
 import { selectReversals } from "@/lib/krx/patterns";
 import {
   loadDerived,
@@ -753,11 +753,10 @@ async function compareStocks(ctx: Ctx, a: Record<string, unknown>): Promise<Tool
   };
 }
 
-/** 공시 (금융감독원 DART) — DART_API_KEY가 있어야 동작 */
+/** 공시 제목 (네이버 증권 — 원천은 금융감독원·거래소 공시) */
 async function disclosures(ctx: Ctx, a: Record<string, unknown>): Promise<ToolResult> {
   const row = findRow(ctx.days.at(-1)?.rows ?? [], String(a.query ?? ""));
   if (!row) return { data: { error: "종목을 찾지 못했어요" } };
-  if (!dartConfigured()) return { data: { error: "공시 조회는 아직 준비 중이에요 (DART 키 필요)" } };
   const days = Math.min(90, Math.max(1, Math.round(Number(a.days) || 30)));
   try {
     const list = await recentDisclosures(row.code, days);
@@ -767,7 +766,7 @@ async function disclosures(ctx: Ctx, a: Record<string, unknown>): Promise<ToolRe
         period: `최근 ${days}일`,
         count: list.length,
         top: table(["날짜", "제목", "제출인"], list.slice(0, 15).map((d) => [d.date, d.title, d.filer])),
-        note: "금융감독원 DART 공시 제목. 내용 해석·전망은 하지 말고 제목만 전해",
+        note: "공시 제목 (금융감독원·거래소 공시, 네이버 증권 경유). 내용 해석·전망은 하지 말고 제목·날짜만 전해",
       },
     };
   } catch (e) {
@@ -1089,7 +1088,7 @@ export const TOOL_DECLS = [
   },
   {
     name: "get_disclosures",
-    description: "종목의 최근 공시 제목 (금융감독원 DART). 공시 내용 해석·전망은 하지 말고 제목·날짜만 전해",
+    description: "종목의 최근 공시 제목·날짜 (금융감독원·거래소 공시). 공시 내용 해석·전망은 하지 말고 제목·날짜만 전해",
     parameters: {
       type: "OBJECT",
       properties: { query: S("STRING", "종목명 또는 6자리 코드"), days: S("INTEGER", "최근 며칠 (기본 30, 최대 90)") },

@@ -1,4 +1,5 @@
 // 금융감독원 DART 공시 (서버 전용) — 환경변수 DART_API_KEY (opendart.fss.or.kr에서 무료 발급)가 있어야 동작.
+// ※ 지금은 안 씀: DART가 해외 서버(Vercel 미국)의 접속을 받지 않음(연결 시간 초과). 공시는 lib/naver/disclosures.ts. 서버를 서울(icn1)로 옮기면 다시 쓸 수 있음.
 // 종목코드 → DART 고유번호(corp_code) 표는 DART가 주는 ZIP(CORPCODE.xml)을 받아 풀어서 저장소에 7일 캐시.
 import { inflateRawSync } from "node:zlib";
 import { getText, putText, storeEnabled } from "@/lib/server/objectStore";
@@ -41,7 +42,6 @@ export function parseCorpCodes(xml: string): Record<string, string> {
 
 let memo: { at: number; map: Record<string, string> } | null = null;
 const KEY = "dart/corpcodes.json";
-const STALE_MS = 7 * 86400_000;
 
 /** 저장해 둔 고유번호 표 (오래돼도 그대로 — 새로 받는 건 크론이 함) */
 async function storedCorpCodes(): Promise<{ at: number; map: Record<string, string> } | null> {
@@ -52,7 +52,7 @@ async function storedCorpCodes(): Promise<{ at: number; map: Record<string, stri
   return memo;
 }
 
-/** DART 고유번호 표(수 MB zip)를 새로 받아 저장 — 해외 서버에서 느려서 크론·관리자 라우트에서 넉넉한 시간으로 부른다 */
+/** DART 고유번호 표(수 MB zip)를 새로 받아 저장 (관리자 라우트 backfill?kind=dart) */
 export async function refreshCorpCodes(timeoutMs = 50_000): Promise<number> {
   const res = await fetch(`${API}/corpCode.xml?crtfc_key=${encodeURIComponent(process.env.DART_API_KEY!)}`, { signal: AbortSignal.timeout(timeoutMs) }).catch((e: Error & { cause?: { code?: string; message?: string } }) => {
     throw new Error(`DART 연결 실패: ${e.message} ${e.cause?.code ?? e.cause?.message ?? ""}`.trim());
@@ -63,14 +63,6 @@ export async function refreshCorpCodes(timeoutMs = 50_000): Promise<number> {
   memo = { at: Date.now(), map };
   if (storeEnabled()) await putText(KEY, JSON.stringify(memo));
   return Object.keys(map).length;
-}
-
-/** 표가 없거나 7일 넘었으면 새로 받기 (크론용, 실패해도 기존 표 유지) */
-export async function ensureCorpCodes(timeoutMs = 40_000): Promise<{ count: number; refreshed: boolean }> {
-  if (!dartConfigured()) return { count: 0, refreshed: false };
-  const saved = await storedCorpCodes();
-  if (saved && Date.now() - saved.at < STALE_MS) return { count: Object.keys(saved.map).length, refreshed: false };
-  return { count: await refreshCorpCodes(timeoutMs), refreshed: true };
 }
 
 async function corpCodes(): Promise<Record<string, string>> {

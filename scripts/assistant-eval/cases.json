@@ -414,6 +414,14 @@
         "side": "sell",
         "fromDate": "2026-11-01"
       }
+    },
+    {
+      "phase": 2,
+      "id": "disclosure",
+      "q": "삼성전자 최근 공시 알려줘",
+      "tools": [
+        "get_disclosures"
+      ]
     }
   ]
 }
