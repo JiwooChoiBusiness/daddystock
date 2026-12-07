@@ -54,7 +54,9 @@ async function storedCorpCodes(): Promise<{ at: number; map: Record<string, stri
 
 /** DART 고유번호 표(수 MB zip)를 새로 받아 저장 — 해외 서버에서 느려서 크론·관리자 라우트에서 넉넉한 시간으로 부른다 */
 export async function refreshCorpCodes(timeoutMs = 50_000): Promise<number> {
-  const res = await fetch(`${API}/corpCode.xml?crtfc_key=${encodeURIComponent(process.env.DART_API_KEY!)}`, { signal: AbortSignal.timeout(timeoutMs) });
+  const res = await fetch(`${API}/corpCode.xml?crtfc_key=${encodeURIComponent(process.env.DART_API_KEY!)}`, { signal: AbortSignal.timeout(timeoutMs) }).catch((e: Error & { cause?: { code?: string; message?: string } }) => {
+    throw new Error(`DART 연결 실패: ${e.message} ${e.cause?.code ?? e.cause?.message ?? ""}`.trim());
+  });
   if (!res.ok) throw new Error(`DART 고유번호 표 ${res.status}`);
   const map = parseCorpCodes(unzipFirst(Buffer.from(await res.arrayBuffer())).toString("utf8"));
   if (Object.keys(map).length < 1000) throw new Error("DART 고유번호 표가 비어 있음");
