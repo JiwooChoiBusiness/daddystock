@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { krxTradingDay } from "@/lib/market/krxCalendar";
 import { kakaoConfigured } from "@/lib/kakao/api";
+import { fixEveningCloses } from "@/lib/krx/closeFix";
 import { KrxPortalSession, portalConfigured } from "@/lib/krx/dataPortal";
 import { HISTORY_DAYS } from "@/lib/krx/movers";
 import { loadRecentSnapshots, loadSnapshot, saveFlowSnapshot, saveIndexSnapshot, saveSnapshot, saveStockMeta } from "@/lib/krx/snapshot";
@@ -13,7 +14,8 @@ import { notifyAdmins, sendMoversAlerts } from "@/lib/alerts/movers";
 // GitHub Actions(evening.yml)는 예비. Bearer CRON_SECRET.
 // ?force=1: 휴장일·마감 전 시각이어도 실행 (테스트용, 이미 보낸 날도 다시 보내지는 않음), ?d=YYYYMMDD: 날짜 지정, ?nosend=1: 수집만
 // ?test=1&to=닉네임: 그 사람에게만 테스트 발송 (이미 보낸 날이어도 보내고, '보낸 기준일' 기록은 남기지 않음)
-// ?refresh=1: 저장된 당일 데이터가 아직 확정 전(16~18시 수집)이면 다시 받아 덮어씀 (18:10 이후에만 확정으로 표시)
+// ?refresh=1: 저장된 당일 데이터가 아직 확정 전이면 다시 받아 덮어씀 (18:10 이후 + 야후 종가로 90% 이상 확인됐을 때만 확정)
+// 종가: 정보데이터시스템 저녁 값은 넥스트레이드 거래가 섞여 틀림(2026-12-07 확인) → lib/krx/closeFix.ts가 야후 정규장 종가로 바로잡음
 // (예전 16시대 수집분처럼) 확정 전 데이터가 저장돼 있으면 재시도(retry=1)·점검에서 확정값으로 다시 받는다.
 export const maxDuration = 60;
 
@@ -54,6 +56,7 @@ export async function POST(req: NextRequest) {
   // 1) 수집 (이미 오늘 저장돼 있으면 재사용 — 재시도 때 로그인 반복 방지)
   let prices = 0;
   let flows = 0;
+  let closeFix: { checked: number; fixed: number; of: number } | undefined;
   const existing = await loadSnapshot(basDd);
   const isPast = basDd < today.date.replace(/-/g, "");
   const finalNow = isPast || afterFinal(); // 지난 날짜는 이미 확정
@@ -61,9 +64,15 @@ export async function POST(req: NextRequest) {
   if (!existing || force || refresh) {
     try {
       const session = await KrxPortalSession.login();
-      const rows = await session.dailyPrices(basDd);
-      if (rows.length === 0) return fail("KRX 당일 데이터가 아직 공개되지 않음", 202, { ok: false, notReady: true });
-      await saveSnapshot({ basDd, rows, savedAt: Date.now(), source: "portal", final: finalNow });
+      const raw = await session.dailyPrices(basDd);
+      if (raw.length === 0) return fail("KRX 당일 데이터가 아직 공개되지 않음", 202, { ok: false, notReady: true });
+      // 저녁의 정보데이터시스템 종가는 넥스트레이드 거래가 섞여 계속 바뀜 → 그날이면 야후 정규장 종가로 바로잡음.
+      // 90% 이상 확인 못 하면 확정으로 표시하지 않아 22시대 점검이 다시 받는다.
+      const fix = isPast ? { rows: raw, checked: 0, fixed: 0 } : await fixEveningCloses(raw, basDd);
+      const rows = fix.rows;
+      closeFix = { checked: fix.checked, fixed: fix.fixed, of: raw.length };
+      const verified = fix.checked >= raw.length * 0.9;
+      await saveSnapshot({ basDd, rows, savedAt: Date.now(), source: "portal", final: isPast || (finalNow && verified) });
       prices = rows.length;
       const f = await session.dailyFlows(basDd);
       if (f.length > 0) await saveFlowSnapshot({ basDd, rows: f, savedAt: Date.now() });
@@ -82,14 +91,14 @@ export async function POST(req: NextRequest) {
   } else {
     prices = existing.rows.length;
   }
-  if (nosend || !kakaoConfigured()) return NextResponse.json({ ok: true, basDd, prices, flows, refreshed: refresh, sent: "skipped" });
+  if (nosend || !kakaoConfigured()) return NextResponse.json({ ok: true, basDd, prices, flows, closeFix, refreshed: refresh, sent: "skipped" });
 
   // 2) 알림 발송 (사람별로 같은 날짜는 한 번만)
   const days = await loadRecentSnapshots(HISTORY_DAYS, basDd);
   const results = await sendMoversAlerts(days, origin, test ? { test: true, force: true, only } : {});
   const failed = results.filter((r) => r.status === "failed").map((r) => r.nickname);
   if (failed.length > 0 && !test) return fail(`카카오톡 발송 실패 — ${failed.join(", ")} (카카오 연결이 끊겼을 수 있음)`, 200, { ok: false, prices, flows, results });
-  return NextResponse.json({ ok: true, basDd, prices, flows, results });
+  return NextResponse.json({ ok: true, basDd, prices, flows, closeFix, results });
 }
 
 // Vercel Cron은 GET으로 호출한다 (Authorization: Bearer CRON_SECRET 자동 첨부)
