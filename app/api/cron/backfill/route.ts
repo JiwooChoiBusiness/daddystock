@@ -1,9 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { fetchKrxDaily } from "@/lib/krx/openapi";
 import { KrxPortalSession } from "@/lib/krx/dataPortal";
+import type { FlowSnapshot } from "@/lib/krx/flows";
 import { flowDates, indexDates, priceDates, saveFlowSnapshot, saveIndexSnapshot, saveSnapshot, saveStockMeta } from "@/lib/krx/snapshot";
 
 // 과거 데이터 채우기 (Bearer CRON_SECRET, 수동). ?kind=prices|flows|index|meta&dates=YYYYMMDD,YYYYMMDD,...  ?kind=status: 저장된 날짜 목록
+// ?kind=upload-flows: 본문 { snapshots: [{ basDd, rows }] } 를 그대로 저장 (서버 KRX 로그인이 막혔을 때 관리자 PC에서 받아 올림)
 // prices: KRX 공식 API (시가·고가·저가·거래량·시가총액 포함) / flows: 정보데이터시스템. 60초 안에 끝나게 몇 날씩 나눠 호출.
 export const maxDuration = 60;
 
@@ -53,6 +55,15 @@ async function run(req: NextRequest) {
       const rows = await s.stockMeta(dd);
       if (Object.keys(rows).length) await saveStockMeta({ basDd: dd, rows, savedAt: Date.now() });
       done[dd] = Object.keys(rows).length;
+    }
+  } else if (kind === "upload-flows") {
+    // 서버의 KRX 로그인이 잠시 막혔을 때: 다른 곳(관리자 PC)에서 받은 수급을 그대로 저장
+    const body = (await req.json().catch(() => ({}))) as { snapshots?: { basDd?: unknown; rows?: unknown }[] };
+    for (const snap of (body.snapshots ?? []).slice(0, 15)) {
+      const dd = typeof snap.basDd === "string" && /^\d{8}$/.test(snap.basDd) ? snap.basDd : null;
+      const rows = Array.isArray(snap.rows) ? (snap.rows as FlowSnapshot["rows"]).filter((r) => r && typeof r.code === "string" && /^[0-9A-Z]{6}$/.test(r.code)) : [];
+      if (dd && rows.length) await saveFlowSnapshot({ basDd: dd, rows, savedAt: Date.now() });
+      if (dd) done[dd] = rows.length;
     }
   } else if (kind === "status") {
     const [p, f, i] = await Promise.all([priceDates(), flowDates(), indexDates()]);
