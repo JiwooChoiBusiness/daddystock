@@ -9,7 +9,11 @@ export function proxy(req: NextRequest) {
   const { pathname, search } = req.nextUrl;
   const session = verifySessionToken(req.cookies.get(SESSION_COOKIE)?.value);
 
-  if (!session && authEnforced() && !isPublicPath(pathname)) {
+  // 관리자 스크립트(시험 채점 등)는 Bearer CRON_SECRET으로 통과 — 각 API가 다시 확인함
+  const secret = process.env.CRON_SECRET;
+  const admin = !!secret && req.headers.get("authorization") === `Bearer ${secret}`;
+
+  if (!session && !admin && authEnforced() && !isPublicPath(pathname)) {
     if (pathname.startsWith("/api/")) {
       return NextResponse.json({ error: { code: "LOGIN_REQUIRED", message: "로그인이 필요해요" } }, { status: 401 });
     }
