@@ -127,6 +127,28 @@ export const saveMlScores = mlStore.save;
 export const loadMlScores = mlStore.load;
 export const mlDates = mlStore.dates;
 
+/** ML1 최근 성적 (매일 ML 크론이 계산) — 종목 [ML] 카드의 '최근 성적' 한 줄 */
+export interface MlRecent {
+  from: string; // 첫 예측일 YYYYMMDD
+  to: string; // 마지막 예측일
+  days: number;
+  top: number; // 상위 10%의 5일 평균 초과수익 (그날 대상 평균 대비)
+  bottom: number; // 하위 10%
+  topHit: number; // 상위 10% 중 중간 종목보다 나은 비율
+  savedAt: number;
+}
+const ML_RECENT_KEY = "ml/recent.json";
+export async function saveMlRecent(r: MlRecent): Promise<void> {
+  if (storeEnabled()) return putText(ML_RECENT_KEY, JSON.stringify(r));
+  const fs = await import("node:fs/promises");
+  await fs.mkdir(".ml-store", { recursive: true });
+  await fs.writeFile(".ml-store/recent.json", JSON.stringify(r), "utf8");
+}
+export async function loadMlRecent(): Promise<MlRecent | null> {
+  const t = storeEnabled() ? await getText(ML_RECENT_KEY) : await (await import("node:fs/promises")).readFile(".ml-store/recent.json", "utf8").catch(() => null);
+  return t ? (JSON.parse(t) as MlRecent) : null;
+}
+
 /** 지수 일별 (정보데이터시스템 전체지수 시세) — 코스피·코스닥·코스피200·업종 지수 등 */
 export interface IndexRow {
   family: "KOSPI" | "KOSDAQ";

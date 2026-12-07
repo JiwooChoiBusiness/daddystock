@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { loadRecentFlowSnapshots, loadRecentSnapshots, saveDerived, saveMlScores } from "@/lib/krx/snapshot";
+import { loadMlScores, loadRecentFlowSnapshots, loadRecentSnapshots, mlDates, saveDerived, saveMlRecent, saveMlScores } from "@/lib/krx/snapshot";
+import { recentMl1 } from "@/lib/ml/scorecard";
 import { computeDerived } from "@/lib/krx/derived";
 import { scoreDay } from "@/lib/ml/score";
 
@@ -23,11 +24,14 @@ export async function POST(req: NextRequest) {
   const flows = flows2.slice(-40);
   const result = scoreDay(days, flows, flows2);
   await saveMlScores(result);
+  // 종목 [ML] 카드의 '최근 성적' 한 줄: 최근 10번 예측(5일 지난 것)의 실제 결과
+  const recent = await recentMl1(all, await mlDates(), (dd) => loadMlScores(dd)).catch(() => null);
+  if (recent) await saveMlRecent(recent);
   const derived = computeDerived(all);
   if (derived) await saveDerived(derived);
   const g = (v: number) => result.rows.filter((r) => r.g === v).length;
   const ml2 = result.rows.filter((r) => r.p2 != null).length;
-  return NextResponse.json({ ok: true, ml2, basDd: result.basDd, scored: result.rows.length, derived: derived?.rows.length ?? 0, historyDays: all.length, top: g(1), caution: g(-1), days: days.length, flows: flows.length, ms: Date.now() - started });
+  return NextResponse.json({ ok: true, ml2, recent, basDd: result.basDd, scored: result.rows.length, derived: derived?.rows.length ?? 0, historyDays: all.length, top: g(1), caution: g(-1), days: days.length, flows: flows.length, ms: Date.now() - started });
 }
 
 export const GET = POST;

@@ -155,7 +155,8 @@ export function factSentence(theme: Theme, f: Facts, sign: 1 | -1 | 0 = 0): stri
 export interface Explanation {
   headline: string; // "좋은 편이에요" 등
   reason: string | null; // 이유 문장들
-  odds: string | null; // "10번 중 6번 …"
+  odds: string | null; // "100번 중 56번 …"
+  recent?: string | null; // 최근 실제 성적 한 줄 (API가 붙임)
 }
 
 const MIN_EFFECT = 0.005; // 이보다 작은 주제 기여는 이유로 쓰지 않음 (로짓)
@@ -210,4 +211,25 @@ export function explain(g: 1 | -1 | 0, sums: number[] | undefined, facts: Facts 
           : `비슷한 종목들은 과거 5일 동안 100번 중 ${k}번 정도 다른 종목보다 나았어요.`;
   }
   return { headline, reason, odds };
+}
+
+/** 최근 성적 (lib/krx/snapshot.ts MlRecent와 같은 모양 — 여기서는 필요한 값만) */
+export interface RecentPerf {
+  from: string;
+  to: string;
+  days: number;
+  top: number;
+  bottom: number;
+}
+
+const signed = (v: number) => `${v > 0 ? "+" : v < 0 ? "−" : ""}${Math.abs(v * 100).toFixed(1)}%`;
+const mdOf = (dd: string) => `${Number(dd.slice(4, 6))}/${Number(dd.slice(6))}`;
+
+/** '최근 성적' 한 줄 — 잘 맞을 때도 틀릴 때도 그대로. 3번 미만이면 없음 */
+export function recentLine(g: 1 | -1 | 0, r: RecentPerf | null | undefined): string | null {
+  if (!r || r.days < 3) return null;
+  const when = `최근 ${mdOf(r.from)}~${mdOf(r.to)}에`;
+  if (g === 1) return `${when} ML이 좋게 본 종목들은 5일 뒤 평균보다 ${signed(r.top)}였어요.${r.top < 0 ? " 요즘은 잘 안 맞고 있어요." : ""}`;
+  if (g === -1) return `${when} ML이 조심하라고 한 종목들은 5일 뒤 평균보다 ${signed(r.bottom)}였어요.${r.bottom > 0 ? " 요즘은 잘 안 맞고 있어요." : ""}`;
+  return `${when} ML 상위 종목은 5일 뒤 평균보다 ${signed(r.top)}, 주의 종목은 ${signed(r.bottom)}였어요.`;
 }

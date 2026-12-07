@@ -1,7 +1,7 @@
 // ML 성적표 (순수 함수): 예측한 날 D의 점수 → 실제 D+1 시가 매수 → D+5 종가 매도 수익률(그날 대상 평균 대비 초과)로 채점.
 // 모델별(ML1·ML2·둘 평균) 상위·하위 10% 평균 초과수익과 '중간 종목보다 나은' 비율.
 import type { KrxDailyRow } from "@/lib/krx/openapi";
-import type { MlScoreSnapshot } from "@/lib/krx/snapshot";
+import type { MlRecent, MlScoreSnapshot } from "@/lib/krx/snapshot";
 
 export type ModelKey = "ml1" | "ml2" | "ens";
 export interface DayScore {
@@ -52,4 +52,34 @@ export function summarize(days: DayScore[]) {
     out[m] = { days: ds.length, top: mean((x) => x.top), bottom: mean((x) => x.bottom), spread: mean((x) => x.top - x.bottom), topHit: mean((x) => x.topHit), topWinDays: ds.filter((x) => x.top > 0).length };
   }
   return out;
+}
+
+/**
+ * 최근 n번 예측의 ML1 성적 (5일이 지난 것만). prices: 오래된 → 최근 시세 스냅샷, mlDays: ML 점수가 있는 날짜들
+ */
+export async function recentMl1(
+  prices: { basDd: string; rows: KrxDailyRow[] }[],
+  mlDays: string[],
+  load: (dd: string) => Promise<MlScoreSnapshot | null>,
+  n = 10
+): Promise<MlRecent | null> {
+  const idx = new Map(prices.map((p, i) => [p.basDd, i]));
+  const maps = new Map<number, Map<string, KrxDailyRow>>();
+  const mapOf = (i: number) => {
+    if (!maps.has(i)) maps.set(i, new Map(prices[i].rows.map((r) => [r.code, r])));
+    return maps.get(i)!;
+  };
+  const days: DayScore[] = [];
+  for (const d of [...mlDays].sort().reverse()) {
+    const i = idx.get(d);
+    if (i == null || i + 5 >= prices.length) continue;
+    const snap = await load(d);
+    if (!snap) continue;
+    const s = scoreOneDay(snap, [1, 2, 3, 4, 5].map((k) => mapOf(i + k)));
+    if (s?.models.ml1) days.push(s);
+    if (days.length >= n) break;
+  }
+  const m = summarize(days).ml1;
+  if (!m) return null;
+  return { from: days[days.length - 1].basDd, to: days[0].basDd, days: m.days, top: m.top, bottom: m.bottom, topHit: m.topHit, savedAt: Date.now() };
 }

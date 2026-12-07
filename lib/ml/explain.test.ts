@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { explain, factSentence, themeSums, THEMES } from "./explain";
+import { explain, factSentence, recentLine, themeSums, THEMES } from "./explain";
 
 const sums = (o: Partial<Record<(typeof THEMES)[number], number>>) => THEMES.map((t) => o[t] ?? 0);
 
@@ -32,5 +32,12 @@ describe("ML 설명 문장", () => {
   });
   it("주제 합", () => {
     expect(themeSums(["ret_20", "rsi14", "x"], [0.1, -0.2, 9])).toEqual(sums({ trend: 0.1, heat: -0.2 }));
+  });
+  it("최근 성적 한 줄 (틀릴 때도 그대로)", () => {
+    const r = { from: "20261123", to: "20261130", days: 6, top: -0.0504, bottom: 0.0044 };
+    expect(recentLine(1, r)).toBe("최근 11/23~11/30에 ML이 좋게 본 종목들은 5일 뒤 평균보다 −5.0%였어요. 요즘은 잘 안 맞고 있어요.");
+    expect(recentLine(-1, r)).toBe("최근 11/23~11/30에 ML이 조심하라고 한 종목들은 5일 뒤 평균보다 +0.4%였어요. 요즘은 잘 안 맞고 있어요.");
+    expect(recentLine(0, { ...r, top: 0.012, bottom: -0.03 })).toBe("최근 11/23~11/30에 ML 상위 종목은 5일 뒤 평균보다 +1.2%, 주의 종목은 −3.0%였어요.");
+    expect(recentLine(1, { ...r, days: 2 })).toBeNull();
   });
 });

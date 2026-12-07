@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
-import { loadMlScores } from "@/lib/krx/snapshot";
+import { loadMlRecent, loadMlScores } from "@/lib/krx/snapshot";
 import { interp, percentile, type Calib } from "@/lib/ml/prob";
-import { explain, FACT_KEYS, type Facts } from "@/lib/ml/explain";
+import { explain, FACT_KEYS, recentLine, type Facts } from "@/lib/ml/explain";
 import calibJson from "@/lib/ml/calib.json";
 
 const CALIB = calibJson as Calib;
@@ -23,8 +23,9 @@ export async function GET(req: NextRequest) {
       const facts: Facts | undefined = row.f ? Object.fromEntries(FACT_KEYS.map((k, i) => [k, row.f![i]])) : undefined;
       ml = explain(row.g, row.c, facts, med);
     }
+    const recent = row ? recentLine(row.g, await loadMlRecent().catch(() => null)) : null;
     return NextResponse.json(
-      { basDd: snap.basDd, version: snap.version, grade: row ? row.g : null, ...(ml ? { explain: ml } : {}) },
+      { basDd: snap.basDd, version: snap.version, grade: row ? row.g : null, ...(ml ? { explain: { ...ml, recent } } : {}) },
       { headers: { "Cache-Control": "public, s-maxage=600, stale-while-revalidate=86400" } }
     );
   }

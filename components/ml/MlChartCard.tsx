@@ -77,6 +77,7 @@ export default function MlChartCard({ base, ml }: { base: { sigma: number | null
               )}
             </p>
           )}
+          {e?.recent && <p className="mt-1.5 rounded-lg bg-base px-2.5 py-1.5 text-[12px]">{e.recent}</p>}
           <p className="mt-1.5 text-[11px] text-tertiary">과거 비슷한 종목들의 실제 결과로 계산한 참고용 전망이에요. 장 전체가 크게 움직이면 빗나갈 수 있어요.</p>
         </>
       )}
