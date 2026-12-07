@@ -1,5 +1,6 @@
 // 종목별 지표를 하루 한 번 미리 계산 (ML 크론에서 호출) — 데이터 비서가 260일치를 매번 읽지 않게.
 // 가격은 매일 등락률을 이어 곱한 '수정주가'로 계산 (액면분할·무상증자에도 이평선·52주 고가가 튀지 않게).
+// 52주 최고·최저·신고가는 장중 고가·저가 기준 (증권 앱과 같은 숫자).
 import { isIndividualStock } from "./movers";
 import type { DerivedRow, DerivedSnapshot, KrxSnapshot } from "./snapshot";
 
@@ -51,9 +52,11 @@ export function computeDerived(days: KrxSnapshot[]): DerivedSnapshot | null {
     for (let i = n - 1; i > 0; i--) adj[i - 1] = adj[i] / (1 + (series[i].changePct || 0) / 100);
     const ma = (k: number) => (n >= k ? r2(avg(adj.slice(-k))) : undefined);
     const ret = (k: number) => (n > k ? r2((adj[n - 1] / adj[n - 1 - k] - 1) * 100) : undefined);
-    const window52 = adj.slice(-250);
-    const hi = Math.max(...window52);
-    const lo = Math.min(...window52);
+    // 52주 최고·최저: 증권 앱처럼 장중 고가·저가 기준 (수정주가 비율 적용, 고가·저가가 없는 옛 데이터는 종가)
+    const adjHigh = series.map((x, i) => (x.high && x.high > 0 ? x.high : x.close) * (adj[i] / x.close));
+    const adjLow = series.map((x, i) => (x.low && x.low > 0 ? x.low : x.close) * (adj[i] / x.close));
+    const hi = Math.max(...adjHigh.slice(-250));
+    const lo = Math.min(...adjLow.slice(-250));
     const tvs = series.map((x) => x.tradeValue ?? 0);
     const prev20 = tvs.slice(-21, -1).filter((v) => v > 0);
     const avgTv20 = prev20.length ? avg(prev20) : undefined;
@@ -71,8 +74,8 @@ export function computeDerived(days: KrxSnapshot[]): DerivedSnapshot | null {
       hi52: r2(hi),
       lo52: r2(lo),
       // 52주 신고가·신저가는 최소 120거래일 이력이 있을 때만 (막 상장한 종목이 매일 '신고가'가 되지 않게)
-      newHigh52: n >= 120 && adj[n - 1] >= hi,
-      newLow52: n >= 120 && adj[n - 1] <= lo,
+      newHigh52: n >= 120 && adjHigh[n - 1] >= hi, // 오늘 장중 고가가 52주 최고
+      newLow52: n >= 120 && adjLow[n - 1] <= lo,
       ret5: ret(5),
       ret20: ret(20),
       ret60: ret(60),

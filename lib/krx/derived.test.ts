@@ -41,4 +41,17 @@ describe("매일 계산하는 종목 지표", () => {
     expect(n.newHigh52).toBe(false);
     expect(n.ma60).toBeUndefined();
   });
+
+  it("52주 최고·최저는 장중 고가·저가 기준 (증권 앱과 같게)", () => {
+    // 130일 횡보(종가 1000), 50일째 장중 고가 1200·저가 850 — 종가 기준이면 1000/1000
+    const days = Array.from({ length: 130 }, (_, i) => {
+      const s = snap(i, [{ code: "H", close: 1000, changePct: 0 }]);
+      s.rows[0] = { ...s.rows[0], high: i === 50 ? 1200 : 1010, low: i === 50 ? 850 : 990 };
+      return s;
+    });
+    const h = computeDerived(days)!.rows[0];
+    expect(h.hi52).toBe(1200);
+    expect(h.lo52).toBe(850);
+    expect(h.newHigh52).toBe(false); // 오늘 고가 1010 < 1200
+  });
 });

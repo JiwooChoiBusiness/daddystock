@@ -396,7 +396,7 @@ export default function StockChart({
           LineSeries,
           {
             color: resolveMaColor(m.config.color),
-            lineWidth: 2,
+            lineWidth: 1, // 얇게 (봉이 잘 보이게)
             lineStyle: m.config.type === "EMA" ? LineStyle.Dashed : LineStyle.Solid,
             priceLineVisible: false,
             lastValueVisible: false,
