@@ -36,7 +36,14 @@ export async function searchKrx(q: string, limit = 20): Promise<SearchResult[]> 
 
   const starts: KrxItem[] = [];
   const contains: KrxItem[] = [];
+  // 숫자 4~6자리: 종목코드 앞부분으로 찾기 (005930 → 삼성전자)
+  const byCode = /^\d{4,6}$/.test(query);
   for (const item of index) {
+    if (byCode) {
+      if (item.symbol.startsWith(query)) starts.push(item);
+      if (starts.length >= limit) break;
+      continue;
+    }
     const name = item.name.replace(/\s+/g, "").toUpperCase();
     if (name.startsWith(query)) starts.push(item);
     else if (name.includes(query)) contains.push(item);

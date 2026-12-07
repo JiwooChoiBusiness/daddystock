@@ -37,7 +37,7 @@ export default function SearchPage() {
 
   const query = q.trim();
 
-  // 300ms 디바운스 검색: 한글 → KRX 로컬 인덱스, 그 외 → 야후 프록시
+  // 300ms 디바운스 검색: 한글·숫자 종목코드 → KRX 로컬 인덱스, 그 외(영문) → 야후 프록시
   useEffect(() => {
     if (!query) return;
     // 느린 이전 쿼리 응답이 최신 결과를 덮어쓰지 않도록 (stale 응답 무시)
@@ -45,7 +45,7 @@ export default function SearchPage() {
     const timer = setTimeout(async () => {
       try {
         let items: SearchResult[];
-        if (hasHangul(query)) {
+        if (hasHangul(query) || /^\d{4,6}$/.test(query)) {
           items = await searchKrx(query);
         } else {
           const res = await fetch(`/api/search?q=${encodeURIComponent(query)}`);
@@ -90,7 +90,7 @@ export default function SearchPage() {
             ref={inputRef}
             value={q}
             onChange={(e) => setQ(e.target.value)}
-            placeholder="종목명 또는 심볼 (삼성전자, AAPL)"
+            placeholder="종목명 또는 코드 (삼성전자, 005930)"
             className="w-full bg-transparent text-[15px] outline-none placeholder:text-tertiary"
             autoCapitalize="none"
             autoCorrect="off"

@@ -31,7 +31,7 @@ export default function HomePage() {
           <circle cx="11" cy="11" r="7" />
           <path d="m20 20-3.5-3.5" />
         </svg>
-        종목명 또는 심볼 검색
+        종목명 또는 코드 검색
       </Link>
 
       {watchlist.length > 0 && <PortfolioSummary watchlist={watchlist} levelsMap={levelsMap} />}
