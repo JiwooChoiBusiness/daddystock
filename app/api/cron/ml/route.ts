@@ -18,13 +18,16 @@ export async function POST(req: NextRequest) {
   const all = await loadRecentSnapshots(260, d);
   const days = all.slice(-130);
   if (days.length < 80) return NextResponse.json({ ok: false, error: "NOT_ENOUGH_HISTORY", days: days.length }, { status: 409 });
-  const flows = await loadRecentFlowSnapshots(40, days[days.length - 1].basDd);
-  const result = scoreDay(days, flows);
+  // ML1은 최근 40일 수급, ML2(그림자 운영)는 최근 60일 일별 값 + 거래대금 기준선용 20일 더
+  const flows2 = await loadRecentFlowSnapshots(60, days[days.length - 1].basDd);
+  const flows = flows2.slice(-40);
+  const result = scoreDay(days, flows, flows2);
   await saveMlScores(result);
   const derived = computeDerived(all);
   if (derived) await saveDerived(derived);
   const g = (v: number) => result.rows.filter((r) => r.g === v).length;
-  return NextResponse.json({ ok: true, basDd: result.basDd, scored: result.rows.length, derived: derived?.rows.length ?? 0, historyDays: all.length, top: g(1), caution: g(-1), days: days.length, flows: flows.length, ms: Date.now() - started });
+  const ml2 = result.rows.filter((r) => r.p2 != null).length;
+  return NextResponse.json({ ok: true, ml2, basDd: result.basDd, scored: result.rows.length, derived: derived?.rows.length ?? 0, historyDays: all.length, top: g(1), caution: g(-1), days: days.length, flows: flows.length, ms: Date.now() - started });
 }
 
 export const GET = POST;

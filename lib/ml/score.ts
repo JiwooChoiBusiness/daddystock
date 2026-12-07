@@ -1,10 +1,15 @@
-// 일일 ML 점수: 피처 계산 → LightGBM → 그날 10억+ 종목 중 상위 10% / 하위 10% 등급
+// 일일 ML 점수: 피처 계산 → LightGBM(ML1) → 그날 10억+ 종목 중 상위 10% / 하위 10% 등급
+// 그림자 운영: ML2(어텐션) 점수와 ML1·ML2 순위 평균도 함께 저장 (화면에는 ML1 등급만)
 import model from "./model.json";
 import type { FlowSnapshot } from "@/lib/krx/flows";
 import type { MlScoreSnapshot } from "@/lib/krx/snapshot";
 import { computeFeatures, type DaySnapshot } from "./features";
 import { contributions, rawScore, sigmoid, type FlatTree } from "./gbm";
 import { FACT_KEYS, pickFacts, themeSums } from "./explain";
+import ml2Json from "./ml2.json";
+import { buildSequences, ml2Forward, type Ml2Model } from "./ml2";
+
+const ML2 = ml2Json as unknown as Ml2Model;
 
 export const ML_MODEL = model as unknown as {
   version: string;
@@ -17,9 +22,27 @@ export const ML_MODEL = model as unknown as {
   lockbox: { auc: number; topExcess5d: number; bottomExcess5d: number; rangeCoverage80: number; rangeCoverage50: number };
 };
 
-export function scoreDay(days: DaySnapshot[], flows: FlowSnapshot[]): MlScoreSnapshot {
+/** 그날 안 백분위 (같은 값은 평균 순위) */
+function pctRanks(vals: number[]): number[] {
+  const idx = vals.map((v, i) => [v, i] as const).sort((a, b) => a[0] - b[0]);
+  const out = new Array<number>(vals.length);
+  for (let i = 0; i < idx.length; ) {
+    let j = i;
+    while (j + 1 < idx.length && idx[j + 1][0] === idx[i][0]) j++;
+    const r = (i + j + 2) / 2 / vals.length;
+    for (let k = i; k <= j; k++) out[idx[k][1]] = r;
+    i = j + 1;
+  }
+  return out;
+}
+
+/**
+ * days: 오래된 → 최근 (ML1은 마지막 130일, ML2는 마지막 60일 + 거래대금 기준선 20일)
+ * flows: ML1 피처용 최근 40일 / flows2: ML2 일별 값용 최근 60일 (없으면 ML2 건너뜀)
+ */
+export function scoreDay(days: DaySnapshot[], flows: FlowSnapshot[], flows2?: FlowSnapshot[]): MlScoreSnapshot {
   const basDd = days[days.length - 1].basDd;
-  const feats = computeFeatures(days, flows, ML_MODEL.rankCols).filter((f) => f.value >= ML_MODEL.minValue);
+  const feats = computeFeatures(days.slice(-130), flows, ML_MODEL.rankCols).filter((f) => f.value >= ML_MODEL.minValue);
   const nf = ML_MODEL.features.length;
   const scored = feats.map((f) => {
     const x = ML_MODEL.features.map((c) => f.x[c] ?? null);
@@ -33,6 +56,21 @@ export function scoreDay(days: DaySnapshot[], flows: FlowSnapshot[]): MlScoreSna
       f: FACT_KEYS.map((k) => (facts[k] == null ? null : Math.round(facts[k]! * 1000) / 1000)),
     };
   });
+  // 그림자 운영: ML2 점수 + 순위 평균 (실패해도 ML1은 그대로)
+  let p2: number[] | null = null;
+  if (flows2 && days.length >= ML2.L + 20) {
+    try {
+      const seqs = buildSequences(days.slice(-(ML2.L + 40)), flows2, feats.map((f) => f.code), ML2.L);
+      p2 = feats.map((f) => ml2Forward(ML2, seqs.get(f.code)!, ML2.rankCols.map((c) => f.x[c] ?? 0.5)));
+    } catch (e) {
+      console.error("[ml2]", e);
+    }
+  }
+  const ens = p2 ? (() => {
+    const a = pctRanks(scored.map((s) => s.p));
+    const b = pctRanks(p2);
+    return a.map((v, i) => (v + b[i]) / 2);
+  })() : null;
   const k = Math.max(1, Math.floor(scored.length * 0.1));
   const order = [...scored].sort((a, b) => b.p - a.p);
   const top = new Set(order.slice(0, k).map((s) => s.code));
@@ -41,6 +79,11 @@ export function scoreDay(days: DaySnapshot[], flows: FlowSnapshot[]): MlScoreSna
     basDd,
     version: ML_MODEL.version,
     savedAt: Date.now(),
-    rows: scored.map((s) => ({ ...s, p: Math.round(s.p * 1e5) / 1e5, g: top.has(s.code) ? 1 : bottom.has(s.code) ? -1 : 0 })),
+    rows: scored.map((s, i) => ({
+      ...s,
+      p: Math.round(s.p * 1e5) / 1e5,
+      g: top.has(s.code) ? 1 : bottom.has(s.code) ? -1 : 0,
+      ...(p2 ? { p2: Math.round(p2[i] * 1e5) / 1e5, e: Math.round(ens![i] * 1e4) / 1e4 } : {}),
+    })),
   };
 }

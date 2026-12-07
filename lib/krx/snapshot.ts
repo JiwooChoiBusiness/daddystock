@@ -116,11 +116,16 @@ export interface MlScoreSnapshot {
     c?: number[];
     /** 설명용 수치 (FACT_KEYS 순서) */
     f?: (number | null)[];
+    /** 그림자 운영 (2026-12-08부터, 화면 미노출): ML2(어텐션) 점수 */
+    p2?: number;
+    /** 그림자 운영: ML1·ML2 그날 순위 평균 (0~1) */
+    e?: number;
   }[];
 }
 const mlStore = dailyStore<MlScoreSnapshot>("ml-scores/", ".ml-store", 400);
 export const saveMlScores = mlStore.save;
 export const loadMlScores = mlStore.load;
+export const mlDates = mlStore.dates;
 
 /** 지수 일별 (정보데이터시스템 전체지수 시세) — 코스피·코스닥·코스피200·업종 지수 등 */
 export interface IndexRow {

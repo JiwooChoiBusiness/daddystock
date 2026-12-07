@@ -3,6 +3,7 @@
 import { useCallback, useState } from "react";
 import AccountSection from "@/components/settings/AccountSection";
 import KakaoSection from "@/components/settings/KakaoSection";
+import MlScorecard from "@/components/settings/MlScorecard";
 import { useStorageValue } from "@/lib/hooks/useStorage";
 import {
   CHART_BARS_OPTIONS,
@@ -309,6 +310,9 @@ export default function SettingsPage() {
         <h2 className="text-[13px] font-medium text-secondary">알림</h2>
         <KakaoSection onToast={showToast} />
       </section>
+
+      {/* 관리자만: ML1·ML2 실전 비교 */}
+      <MlScorecard />
 
       {/* 신호 감지 */}
       <section className="mt-6">
