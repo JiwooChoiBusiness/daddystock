@@ -31,7 +31,7 @@ export function useMlGrade(code: string | null): MlInfo | null {
   return state;
 }
 
-/** 차트 표시용: 상위면 '오르면 보통' 가격, 주의면 '내리면 보통' 가격 (보통이면 없음) */
+/** 차트 가로 띠용: 상위면 '오르면 보통' 가격, 주의면 '내리면 보통' 가격 (보통이면 없음) */
 export function mlChartHint(ml: MlInfo | null, base: { sigma: number | null; close: number } | null): { dir: 1 | -1; price: number } | null {
   const g = ml?.grade;
   if ((g !== 1 && g !== -1) || !base?.sigma) return null;

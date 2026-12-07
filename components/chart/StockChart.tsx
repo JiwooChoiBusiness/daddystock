@@ -7,6 +7,7 @@ import {
   CrosshairMode,
   HistogramSeries,
   LineSeries,
+  BaselineSeries,
   LineStyle,
   TickMarkType,
   TrackingModeExitMode,
@@ -23,6 +24,7 @@ import type { MacdResult } from "@/lib/indicators";
 import { INTERVAL_SPECS } from "@/lib/yahoo/limits";
 import { MA_PALETTE } from "@/lib/presets";
 import { signalKey, signalsToMarkers } from "./markers";
+import { nextBusinessTimes } from "@/lib/ml/band";
 
 /** 저장된 팔레트 hex → 현재 테마의 실제 색 (라이트 모드 저명도 버전 반영) */
 function resolveMaColor(color: string): string {
@@ -77,7 +79,7 @@ interface StockChartProps {
   candleHeight: number;
   /** 처음 보이는 봉 개수 (설정 > 차트) */
   initialBars: number;
-  /** [ML] 5거래일 뒤 전망: 상위(1)·주의(-1)와 그쪽 '보통 가격' — 마지막 봉 화살표 + 옅은 점선 하나 */
+  /** [ML] 5거래일 뒤 전망: 상위(1)·주의(-1)와 그쪽 '보통 가격' — 마지막 봉 오른쪽 5영업일에 연한 가로 띠 */
   mlHint?: { dir: 1 | -1; price: number } | null;
 }
 
@@ -126,6 +128,8 @@ export default function StockChart({
   const volumeSeriesRef = useRef<ISeriesApi<"Histogram"> | null>(null);
   const lastIndexRef = useRef(-1); // 마지막 캔들 인덱스 (오른쪽 클램프용)
   const maRefs = useRef<ISeriesApi<"Line">[]>([]);
+  const zoneRef = useRef<ISeriesApi<"Baseline"> | null>(null);
+  const hadZoneRef = useRef(false);
   const rsiRef = useRef<ISeriesApi<"Line"> | null>(null);
   const macdLineRef = useRef<ISeriesApi<"Line"> | null>(null);
   const macdSignalRef = useRef<ISeriesApi<"Line"> | null>(null);
@@ -272,13 +276,13 @@ export default function StockChart({
         rangeMemoryRef.current = { datasetId: datasetIdRef.current, from: range.from, to: range.to };
       }
       const last = lastIndexRef.current;
-      if (last < 0 || range.to <= last + MAX_RIGHT_PAD || clampScheduled) return;
+      if (last < 0 || range.to <= last + MAX_RIGHT_PAD + (hadZoneRef.current ? 6 : 0) || clampScheduled) return;
       clampScheduled = true;
       setTimeout(() => {
         clampScheduled = false;
         if (disposed) return;
         const cur = chart.timeScale().getVisibleLogicalRange();
-        const limit = lastIndexRef.current + MAX_RIGHT_PAD;
+        const limit = lastIndexRef.current + MAX_RIGHT_PAD + (hadZoneRef.current ? 6 : 0);
         if (cur && cur.to > limit) {
           const width = cur.to - cur.from;
           chart.timeScale().setVisibleLogicalRange({ from: limit - width, to: limit });
@@ -302,6 +306,8 @@ export default function StockChart({
       candleSeriesRef.current = null;
       volumeSeriesRef.current = null;
       maRefs.current = [];
+      zoneRef.current = null;
+      hadZoneRef.current = false;
       rsiRef.current = null;
       macdLineRef.current = null;
       macdSignalRef.current = null;
@@ -431,22 +437,46 @@ export default function StockChart({
       },
       selectedSignal ? signalKey(selectedSignal) : null
     );
-    // [ML] 마지막 봉: 전망 좋음이면 위 화살표(빨강), 조심이면 아래 화살표(파랑)
+    markersRef.current?.setMarkers(signalMarkers);
+
+    // [ML] 마지막 봉 오른쪽 5영업일: 현재가 → '5일 뒤 보통 가격'까지 연한 가로 띠 (상위=빨강 위쪽, 주의=파랑 아래쪽)
+    if (zoneRef.current) chart.removeSeries(zoneRef.current);
+    zoneRef.current = null;
     const lastCandle = candles[candles.length - 1];
-    const mlUp = mlHint?.dir === 1;
-    const mlMarker =
-      mlHint && lastCandle
-        ? [
-            {
-              time: (lastCandle.time + gmtoffset) as UTCTimestamp,
-              position: mlUp ? ("aboveBar" as const) : ("belowBar" as const),
-              shape: mlUp ? ("arrowUp" as const) : ("arrowDown" as const),
-              color: mlUp ? cssVar("--up") : cssVar("--down"),
-              text: mlUp ? "ML 좋음" : "ML 조심",
-            },
-          ]
-        : [];
-    markersRef.current?.setMarkers([...signalMarkers, ...mlMarker].sort((a, b) => (a.time as number) - (b.time as number)));
+    if (mlHint && lastCandle && interval === "1d") {
+      const up = mlHint.dir === 1;
+      const zone = chart.addSeries(
+        BaselineSeries,
+        {
+          baseValue: { type: "price", price: lastCandle.close },
+          topLineColor: up ? "rgba(240, 68, 82, 0.45)" : "rgba(0,0,0,0)",
+          topFillColor1: up ? "rgba(240, 68, 82, 0.14)" : "rgba(0,0,0,0)",
+          topFillColor2: up ? "rgba(240, 68, 82, 0.14)" : "rgba(0,0,0,0)",
+          bottomLineColor: up ? "rgba(0,0,0,0)" : "rgba(52, 133, 250, 0.45)",
+          bottomFillColor1: up ? "rgba(0,0,0,0)" : "rgba(52, 133, 250, 0.14)",
+          bottomFillColor2: up ? "rgba(0,0,0,0)" : "rgba(52, 133, 250, 0.14)",
+          lineWidth: 1,
+          lineStyle: LineStyle.Dotted,
+          priceLineVisible: false,
+          lastValueVisible: true,
+          crosshairMarkerVisible: false,
+          title: "", // 글자 상자는 최근 봉을 가려서 빼고 가격축 숫자만 (설명은 위 카드)
+        },
+        0
+      );
+      const times = [lastCandle.time, ...nextBusinessTimes(lastCandle.time, gmtoffset, 5)];
+      zone.setData(times.map((t) => ({ time: (t + gmtoffset) as UTCTimestamp, value: mlHint.price })));
+      zoneRef.current = zone;
+      if (!hadZoneRef.current) {
+        // 켤 때 띠가 보이도록 오른쪽 끝을 늘림 (지연 적용 — 같은 틱 렌더와 충돌 방지)
+        setTimeout(() => {
+          const r = chart.timeScale().getVisibleLogicalRange();
+          const n = candleSeries.data().length;
+          if (r && r.to < n + 5) chart.timeScale().setVisibleLogicalRange({ from: r.from + (n + 5.5 - r.to), to: n + 5.5 });
+        }, 0);
+      }
+    }
+    hadZoneRef.current = !!zoneRef.current;
 
     // 포지션 가격 레벨 수평선 (목표=빨강 실선, 진입=회색 점선, 손절=파랑 점선)
     levelLinesRef.current.forEach((line) => candleSeries.removePriceLine(line));
@@ -456,10 +486,6 @@ export default function StockChart({
       levels?.entry != null && { price: levels.entry, color: cssVar("--text-secondary"), style: LineStyle.Dashed, title: "진입" },
       levels?.stop != null && { price: levels.stop, color: cssVar("--down"), style: LineStyle.Dashed, title: "손절" },
     ].filter((d): d is { price: number; color: string; style: LineStyle; title: string } => !!d);
-    // [ML] 더 가능성 높은 쪽의 '5일 뒤 보통 가격' — 옅은 점선 하나 (위아래 동시에 긋지 않음)
-    if (mlHint) {
-      levelDefs.push({ price: mlHint.price, color: mlUp ? UP_ALPHA : DOWN_ALPHA, style: LineStyle.Dotted, title: mlUp ? "5일 뒤 오르면 보통" : "5일 뒤 내리면 보통" });
-    }
     for (const d of levelDefs) {
       levelLinesRef.current.push(
         candleSeries.createPriceLine({
