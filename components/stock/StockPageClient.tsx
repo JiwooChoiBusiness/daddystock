@@ -9,6 +9,8 @@ import { disparity, macd, rsi, sma, ema } from "@/lib/indicators";
 import { formatBarDate, formatChange, formatMarketTime, formatPrice } from "@/lib/format";
 import { getKrxName } from "@/lib/krx/search";
 import { sigma20 } from "@/lib/ml/band";
+import { atr14, touchOdds, type TouchTable } from "@/lib/ml/touch";
+import touchJson from "@/lib/ml/touch.json";
 import MlChartCard, { mlChartHint, useMlGrade } from "@/components/ml/MlChartCard";
 import { addRecentSymbol } from "@/lib/storage/recent";
 import { useStorageValue } from "@/lib/hooks/useStorage";
@@ -114,6 +116,14 @@ function StockPageInner({ symbol }: { symbol: string }) {
 
   const levelsMap = useStorageValue<LevelsMap>(LEVELS_KEY, EMPTY_LEVELS);
   const levels = levelsMap[symbol];
+  // 목표가·손절가: 5거래일 안에 닿을 확률(국내 종목) + 손절가 제안용 하루 평균 진폭
+  const dailyCandles = daily.data?.candles;
+  const livePrice = daily.data?.meta.regularMarketPrice;
+  const odds = useMemo(() => {
+    if (!krxCode || !dailyCandles || !livePrice || !levels) return null;
+    return touchOdds(touchJson as unknown as TouchTable, livePrice, sigma20(dailyCandles), levels.target, levels.stop);
+  }, [krxCode, dailyCandles, livePrice, levels]);
+  const atr = useMemo(() => (dailyCandles ? atr14(dailyCandles) : null), [dailyCandles]);
   const [levelsSheetOpen, setLevelsSheetOpen] = useState(false);
   const [selectedSignal, setSelectedSignal] = useState<Signal | null>(null);
 
@@ -328,6 +338,7 @@ function StockPageInner({ symbol }: { symbol: string }) {
               price={meta.regularMarketPrice}
               currency={meta.currency}
               onEdit={() => setLevelsSheetOpen(true)}
+              odds={odds}
             />
           </div>
         ) : (
@@ -552,6 +563,8 @@ function StockPageInner({ symbol }: { symbol: string }) {
           currency={meta.currency}
           levels={levels}
           onSave={(next) => saveLevels(symbol, next)}
+          atr={atr}
+          krx={!!krxCode}
         />
       )}
     </main>

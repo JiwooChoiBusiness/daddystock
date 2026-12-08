@@ -4,6 +4,7 @@ import { useState } from "react";
 import type { StockLevels } from "@/lib/storage/levels";
 import { formatPrice } from "@/lib/format";
 import BottomSheet from "@/components/ui/BottomSheet";
+import { suggestStop } from "@/lib/ml/touch";
 
 interface LevelsSheetProps {
   open: boolean;
@@ -13,6 +14,10 @@ interface LevelsSheetProps {
   currency: string;
   levels: StockLevels | undefined;
   onSave: (levels: Omit<StockLevels, "updatedAt"> | null) => void;
+  /** 최근 14일 평균 하루 진폭 (ATR, 가격 단위) — 있으면 손절가 제안 */
+  atr?: number | null;
+  /** 국내 종목 (호가 단위로 내림) */
+  krx?: boolean;
 }
 
 type LevelsFormProps = Omit<LevelsSheetProps, "open" | "onClose">;
@@ -49,7 +54,7 @@ export default function LevelsSheet({ open, onClose, ...formProps }: LevelsSheet
   );
 }
 
-function LevelsForm({ currentPrice, currency, levels, onSave }: LevelsFormProps) {
+function LevelsForm({ currentPrice, currency, levels, onSave, atr, krx }: LevelsFormProps) {
   const [draft, setDraft] = useState<Draft>(() => toDraft(levels));
 
   function commit(next: Draft) {
@@ -66,10 +71,15 @@ function LevelsForm({ currentPrice, currency, levels, onSave }: LevelsFormProps)
   const roundPrice = (v: number) => (currency === "KRW" ? Math.round(v) : Math.round(v * 100) / 100);
   const entryBase = parseNum(draft.entry) ?? currentPrice;
 
+  // 변동성 기준 손절가 제안: 진입가 − 하루 평균 진폭 × 2
+  const atrPct = atr && currentPrice > 0 ? (atr / currentPrice) * 100 : null;
+  const suggested = atr ? suggestStop(entryBase, atr, !!krx) : null;
+
   const priceField = (
     key: "entry" | "target" | "stop",
     label: string,
-    quicks: { label: string; value: () => number }[]
+    quicks: { label: string; value: () => number }[],
+    note?: React.ReactNode
   ) => (
     <div className="border-b border-subtle py-3.5 last:border-b-0">
       <div className="flex items-center justify-between">
@@ -102,6 +112,7 @@ function LevelsForm({ currentPrice, currency, levels, onSave }: LevelsFormProps)
           </button>
         )}
       </div>
+      {note && <p className="mt-2 text-[12px] leading-relaxed text-tertiary">{note}</p>}
     </div>
   );
 
@@ -136,11 +147,24 @@ function LevelsForm({ currentPrice, currency, levels, onSave }: LevelsFormProps)
           { label: "+10%", value: () => entryBase * 1.1 },
           { label: "+20%", value: () => entryBase * 1.2 },
         ])}
-        {priceField("stop", "손절가", [
-          { label: "-3%", value: () => entryBase * 0.97 },
-          { label: "-5%", value: () => entryBase * 0.95 },
-          { label: "-10%", value: () => entryBase * 0.9 },
-        ])}
+        {priceField(
+          "stop",
+          "손절가",
+          [
+            ...(suggested != null && suggested > 0
+              ? [{ label: `제안 ${formatPrice(suggested, currency)}`, value: () => suggested }]
+              : []),
+            { label: "-3%", value: () => entryBase * 0.97 },
+            { label: "-5%", value: () => entryBase * 0.95 },
+            { label: "-10%", value: () => entryBase * 0.9 },
+          ],
+          atrPct != null && suggested != null ? (
+            <>
+              이 종목은 최근 2주 동안 하루에 보통 ±{atrPct.toFixed(1)}% 움직였어요. 그래서 진입가에서 그 2배(약 −{(((entryBase - suggested) / entryBase) * 100).toFixed(1)}%) 아래인{" "}
+              {formatPrice(suggested, currency)}을 손절가로 제안해요. 너무 가까우면 평소 출렁임에도 손절이 나요.
+            </>
+          ) : undefined
+        )}
 
         {/* 메모 */}
         <div className="py-3.5">
