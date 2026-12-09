@@ -19,6 +19,11 @@ type Part = { text?: string; thought?: boolean; functionCall?: { name: string; a
 
 const noThinking = new Set<string>();
 
+/** 한 턴에서 실제로 답한 모델들 (기록용) */
+export interface CallMeta {
+  models: string[];
+}
+
 interface Attempt {
   system: string;
   prompt: string;
@@ -28,6 +33,7 @@ interface Attempt {
   thinkingLow?: boolean;
   onText?: (delta: string) => void;
   signal?: AbortSignal;
+  meta?: CallMeta;
 }
 
 /** 모델·키 한 조합으로 한 번 (스트리밍으로 받아 글은 onText 로 흘리고, 끝나면 parts 전체) */
@@ -134,7 +140,7 @@ async function rotate(o: Attempt, onReset?: () => void): Promise<Part[]> {
       if (o.signal?.aborted) throw new Cancelled("취소");
       let streamed = false;
       try {
-        return await attempt(model, ks[ki], {
+        const parts = await attempt(model, ks[ki], {
           ...o,
           onText: o.onText
             ? (t) => {
@@ -143,6 +149,8 @@ async function rotate(o: Attempt, onReset?: () => void): Promise<Part[]> {
               }
             : undefined,
         });
+        o.meta?.models.push(model);
+        return parts;
       } catch (e) {
         if (e instanceof Cancelled) throw e;
         if (streamed) onReset?.();
@@ -158,8 +166,8 @@ async function rotate(o: Attempt, onReset?: () => void): Promise<Part[]> {
 }
 
 /** 계획: 함수 호출 (글 답 + 도구 호출 목록) */
-export async function generateCalls(system: string, prompt: string, tools: unknown[], signal?: AbortSignal) {
-  const parts = await rotate({ system, prompt, tools, idleMs: 30_000, hardMs: 60_000, thinkingLow: true, signal });
+export async function generateCalls(system: string, prompt: string, tools: unknown[], signal?: AbortSignal, meta?: CallMeta) {
+  const parts = await rotate({ system, prompt, tools, idleMs: 30_000, hardMs: 60_000, thinkingLow: true, signal, meta });
   return {
     text: parts.filter((p) => p.text).map((p) => p.text).join("").trim(),
     calls: parts.filter((p) => p.functionCall).map((p) => ({ name: p.functionCall!.name, args: p.functionCall!.args ?? {} })),
@@ -167,7 +175,7 @@ export async function generateCalls(system: string, prompt: string, tools: unkno
 }
 
 /** 작성: 글 스트리밍. onDelta 로 조각을, 다른 조합으로 다시 받기 시작하면 onReset */
-export async function streamText(system: string, prompt: string, onDelta: (t: string) => void, onReset: () => void, signal?: AbortSignal): Promise<string> {
-  const parts = await rotate({ system, prompt, idleMs: 60_000, hardMs: 200_000, onText: onDelta, signal }, onReset);
+export async function streamText(system: string, prompt: string, onDelta: (t: string) => void, onReset: () => void, signal?: AbortSignal, meta?: CallMeta): Promise<string> {
+  const parts = await rotate({ system, prompt, idleMs: 60_000, hardMs: 200_000, onText: onDelta, signal, meta }, onReset);
   return parts.filter((p) => p.text).map((p) => p.text).join("");
 }

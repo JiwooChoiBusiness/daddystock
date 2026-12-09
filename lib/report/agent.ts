@@ -16,7 +16,7 @@ import {
   sanitize,
   titleOf,
 } from "./html";
-import { Cancelled, generateCalls, streamText } from "./llm";
+import { Cancelled, generateCalls, streamText, type CallMeta } from "./llm";
 import { AUTO_INSTRUCTION, PLAN_SYSTEM, RETRY_NOTE, WRITE_DECLS, WRITER_SYSTEM } from "./prompts";
 import { DEFAULT_TITLE, MAX_HTML, MAX_SOURCES, type ReportMessage, type ReportState, type TraceEntry, type TurnEvent } from "./types";
 
@@ -62,7 +62,7 @@ function checkNote(hits: [string, string][], issues: string[]): string {
 }
 
 /** 작성기 한 번 스트리밍. live 면 문서 전체를 쓰는 동안 조각을 화면에 흘림(실시간 미리보기), 블록 고치기는 진행 표시만 */
-async function stream(prompt: string, emit: Emit, signal?: AbortSignal, live = true): Promise<string> {
+async function stream(prompt: string, emit: Emit, signal?: AbortSignal, live = true, meta?: CallMeta): Promise<string> {
   let chars = 0;
   let last = 0;
   let text = "";
@@ -102,7 +102,8 @@ async function stream(prompt: string, emit: Emit, signal?: AbortSignal, live = t
       emit({ type: "phase", stage: "retry" });
       if (live) emit({ type: "html_reset" });
     },
-    signal
+    signal,
+    meta
   );
   flush();
   return out;
@@ -115,11 +116,12 @@ async function write(
   instruction: string,
   mode: "edit" | "rewrite",
   emit: Emit,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  meta?: CallMeta
 ): Promise<[string, string, string, TraceEntry[]]> {
   const trace: TraceEntry[] = [];
   emit({ type: "phase", stage: "html" });
-  let out = parseOutput(await stream(writerPrompt(state, messages, instruction, mode), emit, signal));
+  let out = parseOutput(await stream(writerPrompt(state, messages, instruction, mode), emit, signal, true, meta));
   let summary = out.kind === "doc" ? out.summary : "";
   let change = out.change || (out.kind === "doc" ? "" : out.summary);
   let page = "";
@@ -137,7 +139,7 @@ async function write(
   if (!page) {
     emit({ type: "phase", stage: "retry" });
     emit({ type: "html_reset" });
-    out = parseOutput(await stream(writerPrompt(state, messages, instruction, "rewrite", RETRY_NOTE), emit, signal));
+    out = parseOutput(await stream(writerPrompt(state, messages, instruction, "rewrite", RETRY_NOTE), emit, signal, true, meta));
     if (out.kind !== "doc") {
       trace.push(entry("rewrite_html", false, "HTML 문서를 받지 못했어요"));
       throw new AgentError("HTML 을 만들지 못했어요. 요청을 조금 바꿔 다시 해 주세요.");
@@ -158,7 +160,7 @@ async function write(
     emit({ type: "phase", stage: "fix" });
     let fixed: string | null = null;
     try {
-      const rep = parseOutput(await stream(writerPrompt({ ...state, html: page }, [], "검사에서 찾은 문제만 고쳐 줘.", "edit", checkNote(hits, issues)), emit, signal, false));
+      const rep = parseOutput(await stream(writerPrompt({ ...state, html: page }, [], "검사에서 찾은 문제만 고쳐 줘.", "edit", checkNote(hits, issues)), emit, signal, false, meta));
       if (rep.kind === "edit") {
         const [cand, failed] = applyEdits(page, rep.blocks);
         fixed = failed.length ? null : repairSeams(cand);
@@ -192,7 +194,13 @@ export interface TurnResult {
 }
 
 /** 한 턴. auto = 계획 없이 바로 첫 화면 */
-export async function runTurn(input: ReportState, messages: ReportMessage[], message: string, emit: Emit, opts: { auto?: boolean; signal?: AbortSignal } = {}): Promise<TurnResult> {
+export async function runTurn(
+  input: ReportState,
+  messages: ReportMessage[],
+  message: string,
+  emit: Emit,
+  opts: { auto?: boolean; signal?: AbortSignal; meta?: CallMeta } = {}
+): Promise<TurnResult> {
   const state: ReportState = JSON.parse(JSON.stringify(input));
   const trace: TraceEntry[] = [];
   const record = (e: TraceEntry) => {
@@ -213,7 +221,7 @@ export async function runTurn(input: ReportState, messages: ReportMessage[], mes
         (results.length
           ? `\n\n[이번 턴 도구 실행 결과]\n${results.join("\n")}\n\n남은 일이 있으면 도구를 부르고(새 데이터는 write_html 로 화면에 넣는다), 없으면 도구 없이 답한다.`
           : "");
-      const res = await generateCalls(PLAN_SYSTEM, prompt, PLAN_TOOLS, opts.signal);
+      const res = await generateCalls(PLAN_SYSTEM, prompt, PLAN_TOOLS, opts.signal, opts.meta);
       if (res.text) reply = res.text;
       if (!res.calls.length) break;
       let queried = false;
@@ -261,7 +269,7 @@ export async function runTurn(input: ReportState, messages: ReportMessage[], mes
 
   if (writeReq) {
     const had = !!state.html;
-    const [page, summary, change, steps] = await write(state, messages, writeReq[0], had ? writeReq[1] : "rewrite", emit, opts.signal);
+    const [page, summary, change, steps] = await write(state, messages, writeReq[0], had ? writeReq[1] : "rewrite", emit, opts.signal, opts.meta);
     for (const s of steps) record(s);
     state.html = page;
     if (!had || steps.some((s) => s.tool === "write_html" || s.tool === "rewrite_html")) {

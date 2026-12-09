@@ -1,6 +1,6 @@
 "use client";
 // 홈 '내 리포트': 홈에 게시한 대시보드를 미리보기 카드로 (게시한 버전 화면을 줄여서). 누르면 전체 화면으로 열림.
-// [순서 바꾸기]로 카드 위치 조정. 게시한 게 없으면 아무것도 안 보임
+// [편집]: 카드 순서 바꾸기·홈에서 빼기. 게시한 게 없으면 아무것도 안 보임
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import ReportThumb from "@/components/report/ReportThumb";
@@ -52,7 +52,7 @@ export default function MyReports() {
       <div className="flex items-baseline justify-between">
         <h2 className="text-2xl font-bold">내 리포트</h2>
         <button onClick={() => setArrange((v) => !v)} className={`rounded-lg px-2.5 py-1 text-[13px] font-semibold ${arrange ? "bg-accent text-white" : "text-secondary hover:bg-surface"}`}>
-          {arrange ? "완료" : items.length > 1 ? "순서 바꾸기 · 빼기" : "홈에서 빼기"}
+          {arrange ? "완료" : "편집"}
         </button>
       </div>
       <ul className="mt-3 grid gap-3 sm:grid-cols-2">

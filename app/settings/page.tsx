@@ -4,6 +4,7 @@ import { useCallback, useState } from "react";
 import AccountSection from "@/components/settings/AccountSection";
 import KakaoSection from "@/components/settings/KakaoSection";
 import MlScorecard from "@/components/settings/MlScorecard";
+import AdminLogs from "@/components/settings/AdminLogs";
 import { useStorageValue } from "@/lib/hooks/useStorage";
 import {
   CHART_BARS_OPTIONS,
@@ -313,6 +314,7 @@ export default function SettingsPage() {
 
       {/* 관리자만: ML1·ML2 실전 비교 */}
       <MlScorecard />
+      <AdminLogs />
 
       {/* 신호 감지 */}
       <section className="mt-6">

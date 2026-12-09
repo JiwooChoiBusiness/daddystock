@@ -6,6 +6,9 @@ import { Cancelled, ModelBusy, reportConfigured } from "@/lib/report/llm";
 import { versionLabel } from "@/lib/report/html";
 import { loadReport, pushVersion, sameSnap, saveReport, snapOf } from "@/lib/report/store";
 import type { TurnEvent } from "@/lib/report/types";
+import { newRLogId, stepsOf, writeRLog, type RLogEntry } from "@/lib/report/rlog";
+import { uaSummary } from "@/lib/assistant/qlog";
+import type { CallMeta } from "@/lib/report/llm";
 
 // 대화 한 번 (계획 → 데이터 → HTML 작성 → 검사). 진행 상황을 NDJSON 으로 흘리고, 끝나면 저장한 문서를 보냄.
 // 화면이 끊으면(멈춤) 아무것도 저장하지 않음. 하루 한도: 계정마다 80번.
@@ -43,8 +46,25 @@ export async function POST(req: NextRequest, ctx: RouteContext<"/api/report/[id]
       };
       const before = snapOf(doc.state);
       const firstPage = !doc.state.html;
+      const t0 = Date.now();
+      const meta: CallMeta = { models: [] };
+      // 리포트 기록 (90일) — 성공·실패·멈춤 모두
+      const log = (extra: Partial<RLogEntry>) =>
+        writeRLog({
+          id: newRLogId(),
+          at: t0,
+          who: { account: a.id, name: a.name, ua: uaSummary(req.headers.get("user-agent")) },
+          report: { id: doc.id, title: doc.state.title },
+          q: message,
+          auto,
+          ms: Date.now() - t0,
+          models: meta.models,
+          steps: [],
+          result: "error",
+          ...extra,
+        });
       try {
-        const out = await runTurn(doc.state, doc.messages, message, send, { auto, signal: req.signal });
+        const out = await runTurn(doc.state, doc.messages, message, send, { auto, signal: req.signal, meta });
         if (req.signal.aborted) throw new Cancelled("취소");
         const now = Date.now();
         if (message) doc.messages.push({ role: "user", text: message, at: now });
@@ -54,11 +74,15 @@ export async function POST(req: NextRequest, ctx: RouteContext<"/api/report/[id]
         doc.messages.push({ role: "agent", text: out.reply, at: Date.now(), trace: out.trace, ...(ver ? { ver } : {}) }); // 버전 칩은 이번에 새 버전이 생긴 답에만
         await saveReport(doc);
         send({ type: "done", doc, reply: out.reply });
+        const v = ver ? doc.versions.find((x) => x.n === ver) : undefined;
+        await log({ steps: stepsOf(out.trace), result: v ? "version" : "reply", ver: v ? { n: v.n, label: v.label } : undefined, reply: out.reply.slice(0, 300) });
       } catch (e) {
-        if (!(e instanceof Cancelled)) {
+        if (e instanceof Cancelled) await log({ result: "cancelled" });
+        else {
           console.error("[report] turn", e);
           const msg = e instanceof AgentError || e instanceof ModelBusy ? e.message : "처리하지 못했어요. 잠시 후 다시 해 주세요.";
           send({ type: "error", message: msg });
+          await log({ result: "error", error: `${msg}${e instanceof AgentError || e instanceof ModelBusy ? "" : ` (${String((e as Error).message ?? e).slice(0, 200)})`}` });
         }
       } finally {
         closed = true;
