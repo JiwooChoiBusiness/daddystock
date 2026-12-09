@@ -90,13 +90,15 @@ const ALLOWED = [
 const DENIED = ["Bash(git push:*)", "Bash(curl:*)", "WebFetch", "Read(**/.env*)", "Read(**/.auth-store/**)", "Read(**/.daddystock-bot/**)"];
 const rules = () => `
 
-[텔레그램으로 받은 작업 규칙]
-- 지금 브랜치(${branch()})에서만 작업하고 커밋까지만 해. git push·배포·main 브랜치 변경은 하지 마 (사용자가 /deploy로 따로 승인).
-- 알림·카카오·예약 작업 주소를 부르지 마. 비밀값(.env 등)을 읽거나 출력하지 마.
-- 커밋 전에 npx tsc --noEmit -p . 와 npx vitest run 을 통과시켜. 커밋 메시지 끝에 'Co-Authored-By: Claude <noreply@anthropic.com>'.
-- 프로젝트 안내서: 저장소의 AGENTS.md와 ${HANDBOOK} (구조·데이터 흐름·작업 원칙). 처음이면 먼저 읽어.
-- 끝나면 한국어 해요체로 10줄 이내 보고: 한 일 · 확인한 것(시험 결과) · 못 한 것/남은 것.
-- 지시가 모호하거나 위험하면 작업하지 말고 무엇을 확인해야 하는지 물어봐.`;
+[텔레그램 대화 안내 — 사용자(daddystock 관리자, 아들)가 폰 텔레그램으로 보낸 메시지야]
+- 그냥 대화·질문·의논이면 평소처럼 자연스럽게 한국어 해요체로 대답해. 텔레그램이라 짧고 읽기 쉽게 (표 대신 글머리표).
+- 프로젝트 질문이면 저장소의 AGENTS.md와 ${HANDBOOK} (구조·데이터 흐름·작업 원칙)을 참고해서 답해.
+- 코드 작업을 요청받았을 때만 이 규칙을 지켜:
+  · 지금 브랜치(${branch()})에서만 작업하고 커밋까지만. git push·배포·main 변경은 하지 마 (사용자가 /deploy로 따로 승인).
+  · 알림·카카오·예약 작업 주소를 부르지 마. 비밀값(.env 등)을 읽거나 출력하지 마.
+  · 커밋 전에 npx tsc --noEmit -p . 와 npx vitest run 을 통과시켜. 커밋 메시지 끝에 'Co-Authored-By: Claude <noreply@anthropic.com>'.
+  · 끝나면 10줄 이내 보고: 한 일 · 확인한 것(시험 결과) · 못 한 것/남은 것.
+  · 요청이 모호하거나 위험하면 작업하지 말고 무엇을 확인해야 하는지 물어봐.`;
 
 /** 공식 설치본(claude.exe)이면 셸 없이 바로, 아니면 셸로(인자를 따옴표로 감싸서) */
 function claudeCommand(args) {
@@ -154,11 +156,22 @@ async function startTask(text) {
     const co = git("checkout", state.branch);
     if (!co.ok) return say(`작업 브랜치로 못 바꿨어요: ${co.out.slice(0, 300)}`);
   }
-  await say("받았어요, 처리 중이에요.");
-  log("작업 시작", text.slice(0, 120));
-  const r = await runClaude(text);
+  log("받음", text.slice(0, 120));
+  // 텔레그램 '입력 중…' 표시 (5초마다 다시), 1분 넘게 걸리면 한 번 알림
+  const typing = () => tg("sendChatAction", { chat_id: state.chatId, action: "typing" }).catch(() => {});
+  typing();
+  const started = Date.now();
+  let told = false;
+  const ticker = setInterval(() => {
+    typing();
+    if (!told && Date.now() - started > 60_000) {
+      told = true;
+      say("작업이 길어지고 있어요. 끝나면 알려 드릴게요 (/status로 확인, /cancel로 멈춤).");
+    }
+  }, 5000);
+  const r = await runClaude(text).finally(() => clearInterval(ticker));
   const commits = ahead();
-  log("작업 끝", r.ok ? "ok" : "fail", commits ? "커밋 있음" : "커밋 없음");
+  log("끝", r.ok ? "ok" : "fail", commits ? "커밋 있음" : "커밋 없음");
   if (!commits && clean()) {
     // 파일을 바꾸지 않은 대화·질문: 작업 브랜치를 치우고 답만
     git("checkout", "--detach", "origin/main");
@@ -222,7 +235,7 @@ async function discard() {
 }
 
 const HELP = `daddystock 작업 봇
-- 그냥 문장으로 지시하면 PC에서 작업하고 보고해요 (별도 브랜치, 커밋까지만)
+- 그냥 대화하듯 보내면 돼요. 코드 작업을 부탁하면 PC에서 작업하고 보고해요 (별도 브랜치, 커밋까지만)
 - /status 지금 상태 · /deploy 검사 후 배포 · /discard 작업 버리기
 - /cancel 진행 중인 작업 멈추기 · /new 대화 새로 시작(이전 맥락 지움)`;
 
