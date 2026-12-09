@@ -17,7 +17,55 @@ interface KakaoStatus {
   refreshExpiresAt?: number;
   /** 갱신 토큰 만료 7일 이내 (조회 시점에 계산) */
   expiringSoon?: boolean;
-  alerts?: { movers: MoversPrefs };
+  alerts?: { movers: MoversPrefs; levels?: { enabled: boolean } };
+}
+
+/** 받을 알림: 목표가·손절가 도달 — 계정에 저장된 진입가·목표가 기준 */
+function LevelsAlertSetting({
+  connectId,
+  enabled,
+  onChange,
+  onToast,
+}: {
+  connectId: string;
+  enabled: boolean;
+  onChange: (on: boolean) => void;
+  onToast: (msg: string) => void;
+}) {
+  async function toggle() {
+    const next = !enabled;
+    onChange(next); // 낙관적 반영
+    const res = await fetch(`/api/kakao/me?cid=${encodeURIComponent(connectId)}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ levels: { enabled: next } }),
+    }).catch(() => null);
+    if (!res?.ok) {
+      onChange(!next);
+      onToast("저장하지 못했어요. 잠시 후 다시 시도해 주세요");
+    }
+  }
+  return (
+    <div className="mt-2 rounded-xl bg-base p-3">
+      <div className="flex items-center justify-between gap-3">
+        <div className="min-w-0">
+          <div className="text-[14px] font-semibold">목표가·손절가 도달</div>
+          <p className="mt-0.5 text-[12px] text-tertiary">
+            종목 화면에서 정한 목표가·손절가에 장중 닿으면 · 같은 가격은 한 번만 · 저녁 (6~8시)
+          </p>
+        </div>
+        <button
+          onClick={toggle}
+          role="switch"
+          aria-checked={enabled}
+          aria-label="목표가·손절가 도달 알림"
+          className={`relative h-7 w-12 shrink-0 rounded-full transition-colors ${enabled ? "bg-accent" : "bg-fill"}`}
+        >
+          <span className={`absolute top-1 h-5 w-5 rounded-full bg-white transition-all ${enabled ? "left-6" : "left-1"}`} />
+        </button>
+      </div>
+    </div>
+  );
 }
 
 /** 받을 알림: 전날 급등락 종목 — 변경 즉시 서버에 저장 */
@@ -219,7 +267,15 @@ export default function KakaoSection({ onToast }: { onToast: (msg: string) => vo
         <MoversAlertSettings
           connectId={local.connectId}
           prefs={status.alerts.movers}
-          onChange={(movers) => setStatus((s) => (s ? { ...s, alerts: { movers } } : s))}
+          onChange={(movers) => setStatus((s) => (s?.alerts ? { ...s, alerts: { ...s.alerts, movers } } : s))}
+          onToast={onToast}
+        />
+      )}
+      {connected && status?.alerts && (
+        <LevelsAlertSetting
+          connectId={local.connectId}
+          enabled={status.alerts.levels?.enabled !== false}
+          onChange={(on) => setStatus((s) => (s?.alerts ? { ...s, alerts: { ...s.alerts, levels: { enabled: on } } } : s))}
           onToast={onToast}
         />
       )}

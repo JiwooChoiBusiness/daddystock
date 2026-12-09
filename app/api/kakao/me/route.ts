@@ -34,6 +34,7 @@ export async function GET(req: NextRequest) {
         ...user.alerts?.movers,
         streakDays: user.alerts?.movers?.streakDays ?? DEFAULT_MOVERS_PREFS.streakDays,
       },
+      levels: { enabled: user.alerts?.levels?.enabled !== false },
     },
   });
 }
@@ -43,10 +44,12 @@ export async function PATCH(req: NextRequest) {
   const user = await getKakaoUser(req.nextUrl.searchParams.get("cid") ?? "");
   if (!user) return NextResponse.json({ error: { code: "NOT_CONNECTED" } }, { status: 404 });
   const body = await req.json().catch(() => null);
-  const movers = sanitizeMovers(body?.movers);
-  if (!movers) return NextResponse.json({ error: { code: "INVALID" } }, { status: 400 });
-  await saveKakaoUser({ ...user, alerts: { ...user.alerts, movers } });
-  return NextResponse.json({ ok: true, alerts: { movers } });
+  // movers(연속 알림)와 levels(목표가·손절가 도달 알림)는 따로 저장할 수 있음
+  const movers = body?.movers !== undefined ? sanitizeMovers(body.movers) : user.alerts?.movers;
+  if (body?.movers !== undefined && !movers) return NextResponse.json({ error: { code: "INVALID" } }, { status: 400 });
+  const levels = body?.levels !== undefined ? { enabled: body.levels?.enabled !== false } : user.alerts?.levels;
+  await saveKakaoUser({ ...user, alerts: { ...user.alerts, ...(movers ? { movers } : {}), ...(levels ? { levels } : {}) } });
+  return NextResponse.json({ ok: true, alerts: { movers, levels: levels ?? { enabled: true } } });
 }
 
 /** 테스트 메시지 발송 */

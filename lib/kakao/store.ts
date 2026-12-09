@@ -17,7 +17,7 @@ export interface KakaoUser {
   connectedAt: number;
   lastSentAt?: number;
   /** 받을 알림 설정 (사람마다 따로) */
-  alerts?: { movers?: MoversPrefs };
+  alerts?: { movers?: MoversPrefs; levels?: { enabled: boolean } };
   /** 급등락 알림을 마지막으로 보낸 기준일 — 재시도 시 중복 발송 방지 */
   lastMoversDd?: string;
   /** 관리자: 알림이 못 나간 날 '안 나갔다'는 안내를 이 사람에게만 보냄 (/api/kakao/admin 으로 지정) */

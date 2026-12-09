@@ -6,6 +6,7 @@ import { KrxPortalSession, portalConfigured } from "@/lib/krx/dataPortal";
 import { HISTORY_DAYS } from "@/lib/krx/movers";
 import { loadFlowSnapshot, loadRecentSnapshots, loadSnapshot, saveFlowSnapshot, saveIndexSnapshot, saveSnapshot, saveStockMeta } from "@/lib/krx/snapshot";
 import { notifyAdmins, sendMoversAlerts } from "@/lib/alerts/movers";
+import { sendLevelAlerts } from "@/lib/alerts/levels";
 
 // 장 마감 후 당일 데이터 수집 + 카카오톡 알림 — Vercel Cron이 18시대·19시대(?retry=1) GET 호출 (vercel.json).
 // 정보데이터시스템 '종가'는 16~18시 시간외 단일가 동안 임시값이라, 18:10 이후(확정 종가)에만 수집·발송한다 (Hobby 크론은 그 시간대 아무 때나 실행 → 18:10 전이면 건너뛰고 19시대 재시도가 보냄).
@@ -117,9 +118,14 @@ export async function POST(req: NextRequest) {
   // 2) 알림 발송 (사람별로 같은 날짜는 한 번만)
   const days = await loadRecentSnapshots(HISTORY_DAYS, basDd);
   const results = await sendMoversAlerts(days, origin, test ? { test: true, force: true, only } : {});
+  // 목표가·손절가 도달 (장중 고가·저가 기준, 같은 가격은 한 번만) — 실패해도 연속 알림 결과는 그대로
+  const levelResults = await sendLevelAlerts(basDd, days[days.length - 1]?.rows ?? [], origin, test ? { test: true, only } : {}).catch((e) => {
+    console.error("[levels]", e);
+    return [];
+  });
   const failed = results.filter((r) => r.status === "failed").map((r) => r.nickname);
   if (failed.length > 0 && !test) return fail(`카카오톡 발송 실패 — ${failed.join(", ")} (카카오 연결이 끊겼을 수 있음)`, 200, { ok: false, prices, flows, results });
-  return NextResponse.json({ ok: true, basDd, prices, flows, closeFix, results });
+  return NextResponse.json({ ok: true, basDd, prices, flows, closeFix, results, levelResults });
 }
 
 // Vercel Cron은 GET으로 호출한다 (Authorization: Bearer CRON_SECRET 자동 첨부)
