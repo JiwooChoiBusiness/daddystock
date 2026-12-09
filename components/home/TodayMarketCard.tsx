@@ -1,5 +1,5 @@
 "use client";
-// 홈 '오늘 장' 카드 (마지막 거래일 마감 기준): 지수 · 오른/내린 종목 수와 상한가·신고가 · 투자자별 순매수 · 업종 · 많이 산 종목
+// 홈 '마감 시황' 카드 (마지막 거래일 마감 기준): 지수 · 오른/내린 종목 수와 상한가·신고가 · 투자자별 순매수 · 업종 · 많이 산 종목
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import type { TodayMarket } from "@/lib/market/today";
@@ -60,8 +60,8 @@ export default function TodayMarketCard() {
   return (
     <section className="rounded-2xl bg-surface p-4">
       <div className="flex items-baseline justify-between">
-        <h2 className="text-[17px] font-bold">오늘 장</h2>
-        <span className="text-[12px] text-tertiary">{md(t.basDd)} 마감</span>
+        <h2 className="text-[17px] font-bold">마감 시황</h2>
+        <span className="text-[12px] text-tertiary">{md(t.basDd)}</span>
       </div>
 
       {/* 지수 */}

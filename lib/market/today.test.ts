@@ -3,7 +3,7 @@ import { summarizeToday } from "./today";
 
 const row = (code: string, changePct: number, name = code) => ({ market: "KOSPI" as const, code, name, close: 1000, change: 0, changePct, sector: "", tradeValue: 1e9 });
 
-describe("오늘 장 요약", () => {
+describe("마감 시황 요약", () => {
   it("오른·내린 수, 지수, 외국인·기관 순매수 상위 (같은 날만)", () => {
     const prices = { basDd: "20261208", savedAt: 0, rows: [row("000001", 1.2, "가"), row("000002", -0.5, "나"), row("000003", 0, "다")] };
     const flows = { basDd: "20261208", savedAt: Date.parse("2026-12-08T13:00:00Z"), rows: [

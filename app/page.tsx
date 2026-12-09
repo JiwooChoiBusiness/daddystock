@@ -21,7 +21,7 @@ export default function HomePage() {
 
   return (
     <main className="px-5 pt-6">
-      {/* 오늘 장: 지수·오른/내린 종목·투자자별 순매수·업종·많이 산 종목 */}
+      {/* 마감 시황: 지수·오른/내린 종목·투자자별 순매수·업종·많이 산 종목 */}
       <TodayMarketCard />
       <h1 className="mt-7 text-2xl font-bold">관심종목</h1>
 
