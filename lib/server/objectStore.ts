@@ -120,8 +120,7 @@ export async function storageStats(): Promise<{ keys: number; bytes: number; byP
   let info: string | undefined;
   try {
     const [inf] = await pipeline([["INFO", "memory"]]);
-    info = String(inf).split("
-").filter((l) => /used_memory(_human)?:|maxmemory(_human)?:/.test(l)).join(" ").trim() || undefined;
+    info = String(inf).split(/\r?\n/).filter((l) => /used_memory(_human)?:|maxmemory(_human)?:/.test(l)).join(" ").trim() || undefined;
   } catch {
     info = undefined;
   }
