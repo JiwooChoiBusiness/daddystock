@@ -16,6 +16,15 @@ function money(eok: number): string {
   return a >= 10000 ? `${sign}${(a / 10000).toFixed(1)}조` : `${sign}${n(a)}억`;
 }
 
+/** 업종 타일 색: 등락 크기 구간별로 빨강(상승)·파랑(하락) 진하기. 진한 칸은 흰 글씨 */
+function tileStyle(chg: number): { bg: string; fg: string } {
+  const a = Math.abs(chg);
+  if (a < 0.3) return { bg: "var(--bg-fill)", fg: "inherit" };
+  const color = chg > 0 ? "var(--up)" : "var(--down)";
+  const mix = a < 1 ? 22 : a < 2 ? 42 : a < 3 ? 70 : 92;
+  return { bg: `color-mix(in srgb, ${color} ${mix}%, transparent)`, fg: mix >= 70 ? "#fff" : "inherit" };
+}
+
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <div className="mt-3 border-t border-subtle pt-3">
@@ -139,24 +148,55 @@ export default function TodayMarketCard() {
 
       {/* 업종 */}
       {t.sectors && (
-        <Section title="업종">
-          {(
-            [
-              ["오른 업종", t.sectors.top],
-              ["내린 업종", t.sectors.bottom],
-            ] as const
-          ).map(([label, list]) => (
-            <div key={label} className="mt-1.5 flex gap-2 text-[13px]">
-              <span className="w-14 shrink-0 text-secondary">{label}</span>
-              <span className="flex min-w-0 flex-1 flex-wrap gap-x-3 gap-y-0.5">
-                {list.map((s) => (
-                  <span key={s.name} className="whitespace-nowrap">
-                    {s.name} <span className={`tabular font-semibold ${tone(s.changePct)}`}>{pct(s.changePct)}</span>
+        <Section title="업종 · 시가총액 큰 순">
+          {/* 업종 지도: 오를수록 진한 빨강, 내릴수록 진한 파랑. 가장 큰 업종은 두 칸 */}
+          <div className="mt-2 grid grid-cols-3 gap-1">
+            {t.sectors.map.map((s, i) => {
+              const st = tileStyle(s.changePct);
+              return (
+                <div
+                  key={s.name}
+                  className={`min-w-0 rounded-lg px-2 py-1.5 ${i === 0 ? "col-span-2" : ""}`}
+                  style={{ background: st.bg, color: st.fg }}
+                >
+                  <div className="truncate text-[12px] font-medium">{s.name}</div>
+                  <div className="tabular text-[14px] font-bold">{pct(s.changePct)}</div>
+                </div>
+              );
+            })}
+          </div>
+          {(t.sectors.foreignTop || t.sectors.instTop || t.sectors.tvTop) && (
+            <div className="mt-2.5 space-y-1 text-[13px]">
+              {(t.sectors.foreignTop || t.sectors.instTop) && (
+                <div className="flex gap-2">
+                  <span className="w-[4.5rem] shrink-0 text-secondary">돈이 몰린 곳</span>
+                  <span className="flex min-w-0 flex-1 flex-wrap gap-x-3 gap-y-0.5">
+                    {(
+                      [
+                        ["외국인", t.sectors.foreignTop],
+                        ["기관", t.sectors.instTop],
+                      ] as const
+                    ).map(([who, x]) =>
+                      x ? (
+                        <span key={who} className="whitespace-nowrap">
+                          <span className="text-tertiary">{who}</span> {x.name}{" "}
+                          <span className="tabular font-semibold text-up">{money(x.eok)}</span>
+                        </span>
+                      ) : null
+                    )}
                   </span>
-                ))}
-              </span>
+                </div>
+              )}
+              {t.sectors.tvTop && (
+                <div className="flex gap-2">
+                  <span className="w-[4.5rem] shrink-0 text-secondary">거래 쏠림</span>
+                  <span className="min-w-0 flex-1">
+                    거래대금의 <span className="tabular font-semibold">{t.sectors.tvTop.share}%</span>가 {t.sectors.tvTop.name}
+                  </span>
+                </div>
+              )}
             </div>
-          ))}
+          )}
         </Section>
       )}
 
