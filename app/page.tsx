@@ -21,7 +21,9 @@ export default function HomePage() {
 
   return (
     <main className="px-5 pt-6">
-      <h1 className="text-2xl font-bold">관심종목</h1>
+      {/* 오늘 장: 지수·오른/내린 종목·투자자별 순매수·업종·많이 산 종목 */}
+      <TodayMarketCard />
+      <h1 className="mt-7 text-2xl font-bold">관심종목</h1>
 
       {/* 가짜 검색바 — 탭하면 검색 화면으로 (토스 패턴) */}
       <Link
@@ -35,8 +37,6 @@ export default function HomePage() {
         종목명 또는 코드 검색
       </Link>
 
-      {/* 오늘 장: 지수·오른/내린 종목 수·외국인·기관 순매수 상위 */}
-      <TodayMarketCard />
 
       {watchlist.length > 0 && <PortfolioSummary watchlist={watchlist} levelsMap={levelsMap} />}
 
