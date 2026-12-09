@@ -657,23 +657,31 @@ export default function ReportEditor({ id, auto = false }: { id: string; auto?: 
   // 홈 게시: 버전 번호 없이 상황에 맞는 말만 — 게시 전 [홈에 게시] / 게시 뒤 고쳤으면 [다시 홈에 게시] / [홈에서 내리기]
   const outdated = !!doc.publishedVer && !!head && head.n !== doc.publishedVer;
   const pubItems = (
-    <>
+    <div className="flex flex-col gap-2 p-1.5">
       {!doc.publishedVer && head && (
-        <button onClick={() => publishVer(head.n)} className="block w-full rounded-lg px-2.5 py-2.5 text-left font-semibold hover:bg-surface">
+        <button onClick={() => publishVer(head.n)} className="flex h-11 w-full items-center justify-center gap-1.5 rounded-xl bg-accent text-[14px] font-semibold text-white">
+          <Icon d={I_HOME} size={16} />
           홈에 게시
         </button>
       )}
       {outdated && head && (
-        <button onClick={() => publishVer(head.n)} className="block w-full rounded-lg px-2.5 py-2.5 text-left font-semibold hover:bg-surface">
-          다시 홈에 게시
-          <span className="block text-[11.5px] font-normal text-tertiary">고친 지금 화면으로 바꿔요</span>
-        </button>
+        <div>
+          <button onClick={() => publishVer(head.n)} className="flex h-11 w-full items-center justify-center gap-1.5 rounded-xl bg-accent text-[14px] font-semibold text-white">
+            <Icon d={I_HOME} size={16} />
+            다시 홈에 게시
+          </button>
+          <p className="mt-1 text-center text-[11.5px] text-tertiary">고친 지금 화면으로 바꿔요</p>
+        </div>
       )}
       {doc.publishedVer && (
-        <button onClick={unpublishIt} className="block w-full rounded-lg px-2.5 py-2.5 text-left text-down hover:bg-surface">
+        <button onClick={unpublishIt} className="flex h-11 w-full items-center justify-center rounded-xl bg-down-bg text-[14px] font-semibold text-down">
           홈에서 내리기
         </button>
       )}
+    </div>
+  );
+  const shareItems = (
+    <>
       {isAdmin && (
         <>
           <div className="my-1 border-t border-subtle" />
@@ -771,7 +779,7 @@ export default function ReportEditor({ id, auto = false }: { id: string; auto?: 
                     {doc.publishedVer ? "홈 게시 중" : "홈에 게시"}
                     {outdated && <span className="h-1.5 w-1.5 rounded-full bg-up" />}
                   </button>
-                  {pubMenu && menu(() => setPubMenu(false), pubItems, "right-0 w-60")}
+                  {pubMenu && menu(() => setPubMenu(false), <>{pubItems}{shareItems}</>, "right-0 w-60")}
                 </div>
                 <span className="relative">
                   <IconButton label="데이터 새로고침" d={I_REFRESH} onClick={refresh} disabled={refreshing || !doc.state.sources.length} />
@@ -794,7 +802,7 @@ export default function ReportEditor({ id, auto = false }: { id: string; auto?: 
             <Chip d={I_HOME} label={doc.publishedVer ? "게시 중" : "홈 게시"} onClick={() => setPubMenu(true)} disabled={!versions.length} active={!!doc.publishedVer} dot={outdated} />
             <Chip d={I_DOWNLOAD} label="내보내기" onClick={() => setExportMenu(true)} disabled={!doc.state.html} />
             {verMenu && menu(() => setVerMenu(false), verItems)}
-            {pubMenu && menu(() => setPubMenu(false), pubItems)}
+            {pubMenu && menu(() => setPubMenu(false), <>{pubItems}{shareItems}</>)}
             {exportMenu && menu(() => setExportMenu(false), exportItems)}
           </div>
         )}
