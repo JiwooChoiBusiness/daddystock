@@ -422,6 +422,145 @@
       "tools": [
         "get_disclosures"
       ]
+    },
+    {
+      "phase": 3,
+      "id": "f-range-value",
+      "q": "5~10% 상승하고 거래대금이 100억 이상",
+      "tools": [
+        "screen_stocks"
+      ],
+      "args": {
+        "minTodayChangePct": "~4..5",
+        "maxTodayChangePct": "~10..10",
+        "minTradeValueEok": ">=100"
+      }
+    },
+    {
+      "phase": 3,
+      "id": "f-ma-cross",
+      "q": "5일 이동평균선과 20일 이동평균선이 교차한 종목은",
+      "tools": [
+        "screen_stocks"
+      ],
+      "args": {
+        "maCross": "*"
+      }
+    },
+    {
+      "phase": 3,
+      "id": "f-ma-turn",
+      "q": "20일이동평균선이 저점인 종목은",
+      "tools": [
+        "screen_stocks"
+      ],
+      "args": {
+        "maTurn": "up"
+      }
+    },
+    {
+      "phase": 3,
+      "id": "f-drop-rebound",
+      "q": "5거래일동안 -20% 하락후 오늘 5%이상 상승",
+      "tools": [
+        "screen_stocks"
+      ],
+      "args": {
+        "priorDays": "~5..5",
+        "maxPriorReturnPct": "<=-20",
+        "minTodayChangePct": ">=5"
+      }
+    },
+    {
+      "phase": 3,
+      "id": "f-streak-rebound",
+      "q": "3거래일 연속 하락 후 오늘 상승한 종므ㅡㄱ",
+      "tools": [
+        "screen_stocks",
+        "find_streak_movers"
+      ],
+      "args": {}
+    },
+    {
+      "phase": 3,
+      "id": "f-lowest",
+      "q": "10거래일동안 오늘이 가장 저점인것",
+      "tools": [
+        "screen_stocks"
+      ],
+      "args": {
+        "lowestInDays": "~10..10"
+      }
+    },
+    {
+      "phase": 3,
+      "id": "f-fade",
+      "q": "오늘 상승 후 하락한 종목은",
+      "tools": [
+        "screen_stocks"
+      ],
+      "args": {
+        "minUpperWickPct": "*"
+      }
+    },
+    {
+      "phase": 3,
+      "id": "f-bear-then-up",
+      "q": "음봄 후 5%이상 상승",
+      "tools": [
+        "screen_stocks"
+      ],
+      "args": {
+        "prevCandle": "bearish",
+        "minTodayChangePct": ">=5"
+      }
+    },
+    {
+      "phase": 3,
+      "id": "f-vol-range",
+      "q": "평균거래량보다 5~9배 증가한 종목",
+      "tools": [
+        "screen_stocks"
+      ],
+      "args": {
+        "minVolRatio": ">=5",
+        "maxVolRatio": "<=9"
+      }
+    },
+    {
+      "phase": 3,
+      "id": "f-vol-down",
+      "q": "3일연속 하락 하고 거래량이 감소 하는",
+      "tools": [
+        "screen_stocks"
+      ],
+      "args": {
+        "volumeDownDays": "*"
+      }
+    },
+    {
+      "phase": 3,
+      "id": "f-both-net",
+      "q": "외국인과 기관이 동시에 100억이상 순매수",
+      "tools": [
+        "screen_stocks"
+      ],
+      "args": {
+        "minForeignNetEok": ">=100",
+        "minInstNetEok": ">=100"
+      }
+    },
+    {
+      "phase": 3,
+      "id": "f-period-range",
+      "q": "20일 동안 3~5% 상승한 종목",
+      "tools": [
+        "screen_stocks",
+        "rank_period_returns"
+      ],
+      "args": {
+        "periodDays|days": "~20..21"
+      }
     }
   ]
 }

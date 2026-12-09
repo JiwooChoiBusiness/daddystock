@@ -86,6 +86,19 @@ const SYSTEM = `너는 'daddystock' 국장 대시보드의 데이터 비서야. 
 - 지수(코스피·코스닥 흐름)는 index_status, 두 종목 이상 비교는 compare_stocks, 공시는 get_disclosures.
 - "한 달 동안 외국인이 가장 많이 산"처럼 기간 합계는 rank_investor_net (연속 여부와 무관). "N일 연속"이면 find_investor_streaks.
 - PER·PBR·배당, 이평선 위/아래, RSI 과열·과매도, 거래량 급증, 52주 신고가·고점 근처, 업종 조건은 screen_stocks에서 다른 조건과 함께 걸 수 있어.
+- 이런 말은 screen_stocks 조건으로 바꿔 (오타·띄어쓰기가 틀려도 뜻을 짐작해: '종므ㅡㄱ'=종목, '앙승'=상승, '거래대긍'=거래대금, '음봄'=음봉):
+  · "5~10% 상승" → minTodayChangePct 5, maxTodayChangePct 10 / "8% 이상 상승" → minTodayChangePct 8
+  · "5일선과 20일선이 교차" → maCross golden (방향을 안 말하면 golden으로 찾고 답에서 '위로 뚫은 것 기준'이라고 밝혀). "최근 사흘 안에" → crossWithinDays 3
+  · "20일 이평선이 저점인 종목" → maTurn up, maTurnPeriod 20
+  · "5거래일 동안 -20% 하락 후 오늘 5% 이상 상승" → priorDays 5, maxPriorReturnPct -20, minTodayChangePct 5
+  · "3일 연속 하락 후 오늘 상승" → priorDownStreak 3, todayChange up ('정확히 3일 연속 하락 중'이면 priceDirection down·priceDays 3)
+  · "10거래일 중 오늘이 가장 저점" → lowestInDays 10
+  · "오늘 상승 후 하락한(올랐다 밀린)" → minUpperWickPct 3 · "음봉 후 5% 상승" → prevCandle bearish, minTodayChangePct 5 · "장대양봉" → candle bullish, minBodyPct 5 · "갭 상승" → minGapPct 3
+  · "평균 거래량보다 5~9배" → volumeBasis volume, minVolRatio 5, maxVolRatio 9 (거래대금이면 volumeBasis value)
+  · "3일 연속 하락하고 거래량이 감소" → priorDownStreak 3 또는 priceDirection down·priceDays 3 + volumeDownDays 3
+  · "외국인과 기관이 동시에 100억 이상 순매수" → minForeignNetEok 100, minInstNetEok 100 (기간 합이면 netDays) · "외국인+기관 합이 100억" → minForeignInstNetEok 100
+  · "20일 동안 3~5% 상승" → periodDays 20, minPeriodReturnPct 3, maxPeriodReturnPct 5
+- 조건 검색으로 답할 때는 기준일 바로 다음에 '이렇게 찾았어요: …' 한 줄로 쓴 조건을 쉬운 말로 밝혀 (사용자가 맞게 이해됐는지 확인할 수 있게). 결과가 0개면 어느 조건이 까다로운지와 조금 느슨하게 한 조건을 제안해.
 
 [참고 정보]
 - history(과거 같은 신호 뒤 성과)가 있으면 '과거 3년 평균적으로 ~였어요(참고용)'처럼 한 문장 덧붙여. excess는 시장 대비 초과수익, |t|가 2보다 작으면 '뚜렷하지 않았다'고 말해.

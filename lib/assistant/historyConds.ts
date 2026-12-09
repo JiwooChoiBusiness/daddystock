@@ -1,0 +1,329 @@
+// 만능 검색(screen_stocks)의 '이력 조건' — 종목별 최근 일봉(시가·고가·저가·종가·거래량)과 투자자별 순매수로 계산하는 순수 함수.
+// 아버지 질문 기록(2026-12-07~09)에서 나온 것: 이평선 교차·방향 전환, N일 하락 후 반등, N일 최저·최고, 봉 모양,
+// 거래량 배수 범위·연속 감소, 투자자 순매수 금액(동시), 앞 N일 연속 하락 후 오늘.
+// 가격은 등락률을 이어 곱한 수정주가로 (액면분할에도 안전), 시가·고가·저가는 그날 수정 비율을 곱한다.
+import type { KrxDailyRow } from "@/lib/krx/openapi";
+import type { FlowSnapshot } from "@/lib/krx/flows";
+
+export interface HistArgs {
+  maCross?: "golden" | "dead";
+  maFast?: number; // 5 | 20 (기본 5)
+  maSlow?: number; // 20 | 60 | 120 (기본 20)
+  crossWithinDays?: number; // 오늘 포함 최근 며칠 안 (기본 1 = 오늘)
+  maTurn?: "up" | "down"; // 이평선이 고개를 듦·꺾임
+  maTurnPeriod?: number; // 5 | 20 | 60 (기본 20)
+  priorDays?: number; // 오늘 전 N거래일 (어제까지)
+  minPriorReturnPct?: number;
+  maxPriorReturnPct?: number;
+  priorDownStreak?: number; // 어제까지 N일 이상 연속 하락
+  priorUpStreak?: number;
+  lowestInDays?: number; // 오늘 장중 저가가 최근 N일 중 최저
+  highestInDays?: number;
+  candle?: "bullish" | "bearish"; // 오늘 양봉·음봉 (시가 대비 종가)
+  prevCandle?: "bullish" | "bearish"; // 어제 양봉·음봉
+  minBodyPct?: number; // 몸통 크기(전날 종가 대비 %, 절댓값)
+  minUpperWickPct?: number; // 윗꼬리 (고가 − 몸통 위) / 전날 종가 %
+  minLowerWickPct?: number;
+  minGapPct?: number; // 시가 갭 (전날 종가 대비 %)
+  maxGapPct?: number;
+  volumeBasis?: "volume" | "value"; // 배수 기준: 거래량 / 거래대금 (기본 거래대금)
+  minVolRatio?: number; // 오늘 / 직전 20일 평균
+  maxVolRatio?: number;
+  volumeDownDays?: number; // 거래량이 N일 연속 줄어듦 (오늘까지)
+  volumeUpDays?: number;
+  netDays?: number; // 순매수 금액 합 기간 (기본 1 = 오늘)
+  minForeignNetEok?: number;
+  minInstNetEok?: number;
+  minIndividualNetEok?: number;
+  minForeignInstNetEok?: number; // 외국인+기관 합
+  maxForeignNetEok?: number; // 순매도 (음수로)
+  maxInstNetEok?: number;
+}
+
+export const HIST_KEYS: (keyof HistArgs)[] = [
+  "maCross", "maTurn", "priorDays", "minPriorReturnPct", "maxPriorReturnPct", "priorDownStreak", "priorUpStreak", "lowestInDays", "highestInDays",
+  "candle", "prevCandle", "minBodyPct", "minUpperWickPct", "minLowerWickPct", "minGapPct", "maxGapPct", "minVolRatio", "maxVolRatio",
+  "volumeDownDays", "volumeUpDays",
+];
+export const FLOW_KEYS: (keyof HistArgs)[] = ["minForeignNetEok", "minInstNetEok", "minIndividualNetEok", "minForeignInstNetEok", "maxForeignNetEok", "maxInstNetEok"];
+
+export const needsHistory = (a: HistArgs) => HIST_KEYS.some((k) => a[k] != null);
+export const needsFlows = (a: HistArgs) => FLOW_KEYS.some((k) => a[k] != null);
+
+/** 필요한 일수 (이평선·평균 계산 여유 포함) */
+export function historyDaysNeeded(a: HistArgs): number {
+  let n = 25;
+  if (a.maCross) n = Math.max(n, (a.maSlow ?? 20) + (a.crossWithinDays ?? 1) + 2);
+  if (a.maTurn) n = Math.max(n, (a.maTurnPeriod ?? 20) + 3);
+  if (a.priorDays) n = Math.max(n, a.priorDays + 2);
+  if (a.lowestInDays) n = Math.max(n, a.lowestInDays + 1);
+  if (a.highestInDays) n = Math.max(n, a.highestInDays + 1);
+  return Math.min(130, n);
+}
+
+interface Series {
+  A: number[]; // 수정 종가
+  o: number[];
+  h: number[];
+  l: number[];
+  chg: number[];
+  vol: number[];
+  tv: number[];
+}
+
+/** 종목별 시리즈 (최근부터 거꾸로, 빠진 날에서 멈춤 → 오래된 → 최근) */
+export function buildSeries(days: { rows: KrxDailyRow[] }[], codes: Set<string>): Map<string, Series> {
+  const maps = days.map((d) => new Map(d.rows.map((r) => [r.code, r])));
+  const out = new Map<string, Series>();
+  for (const code of codes) {
+    const rows: KrxDailyRow[] = [];
+    for (let i = maps.length - 1; i >= 0; i--) {
+      const r = maps[i].get(code);
+      if (!r || !r.close) break;
+      rows.push(r);
+    }
+    rows.reverse();
+    const n = rows.length;
+    if (!n) continue;
+    const A = new Array<number>(n);
+    A[n - 1] = rows[n - 1].close;
+    for (let i = n - 1; i > 0; i--) A[i - 1] = A[i] / (1 + (rows[i].changePct || 0) / 100);
+    const adj = (v: number | undefined, i: number) => (v && v > 0 ? v : rows[i].close) * (A[i] / rows[i].close);
+    out.set(code, {
+      A,
+      o: rows.map((r, i) => adj(r.open, i)),
+      h: rows.map((r, i) => adj(r.high, i)),
+      l: rows.map((r, i) => adj(r.low, i)),
+      chg: rows.map((r) => r.changePct || 0),
+      vol: rows.map((r) => r.volume ?? 0),
+      tv: rows.map((r) => r.tradeValue ?? 0),
+    });
+  }
+  return out;
+}
+
+const mean = (xs: number[]) => xs.reduce((a, b) => a + b, 0) / xs.length;
+const ma = (A: number[], k: number, t: number) => (t - k + 1 >= 0 ? mean(A.slice(t - k + 1, t + 1)) : NaN);
+const r1 = (v: number) => Math.round(v * 10) / 10;
+const range = (lo?: number, hi?: number) => (lo != null && hi != null ? `${lo}%~${hi}%` : lo != null ? `${lo}% 이상` : `${hi}% 이하`);
+
+export interface HistResult {
+  keep: Set<string>;
+  conds: string[];
+  /** 표에 덧붙일 값 (열 이름 → 종목별 값) */
+  extra: Map<string, Map<string, number>>;
+}
+
+export function applyHistory(series: Map<string, Series>, a: HistArgs): HistResult {
+  const conds: string[] = [];
+  const extra = new Map<string, Map<string, number>>();
+  const col = (name: string) => {
+    if (!extra.has(name)) extra.set(name, new Map());
+    return extra.get(name)!;
+  };
+  const tests: ((s: Series, code: string) => boolean)[] = [];
+
+  if (a.maCross) {
+    const f = [5, 20].includes(Number(a.maFast)) ? Number(a.maFast) : 5;
+    const sl = [20, 60, 120].includes(Number(a.maSlow)) && Number(a.maSlow) > f ? Number(a.maSlow) : f === 20 ? 60 : 20;
+    const w = Math.min(10, Math.max(1, Math.round(Number(a.crossWithinDays) || 1)));
+    const golden = a.maCross === "golden";
+    tests.push((s) => {
+      const t = s.A.length - 1;
+      for (let k = 0; k < w; k++) {
+        const x = t - k;
+        const d0 = ma(s.A, f, x - 1) - ma(s.A, sl, x - 1);
+        const d1 = ma(s.A, f, x) - ma(s.A, sl, x);
+        if (!Number.isFinite(d0) || !Number.isFinite(d1)) return false;
+        if (golden ? d0 <= 0 && d1 > 0 : d0 >= 0 && d1 < 0) return true;
+      }
+      return false;
+    });
+    conds.push(`${w === 1 ? "오늘" : `최근 ${w}일 안`} ${f}일선이 ${sl}일선을 ${golden ? "위로 뚫음(골든크로스)" : "아래로 뚫음(데드크로스)"}`);
+  }
+  if (a.maTurn) {
+    const k = [5, 20, 60].includes(Number(a.maTurnPeriod)) ? Number(a.maTurnPeriod) : 20;
+    const up = a.maTurn === "up";
+    tests.push((s) => {
+      const t = s.A.length - 1;
+      const m0 = ma(s.A, k, t - 2), m1 = ma(s.A, k, t - 1), m2 = ma(s.A, k, t);
+      if (![m0, m1, m2].every(Number.isFinite)) return false;
+      return up ? m1 <= m0 && m2 > m1 : m1 >= m0 && m2 < m1;
+    });
+    conds.push(`${k}일선이 오늘 ${up ? "내리다 고개를 듦(저점에서 반등)" : "오르다 꺾임"}`);
+  }
+  if (a.priorDays && (a.minPriorReturnPct != null || a.maxPriorReturnPct != null)) {
+    const n = Math.min(120, Math.max(1, Math.round(a.priorDays)));
+    const col1 = col(`앞${n}일%`);
+    tests.push((s, code) => {
+      const t = s.A.length - 1;
+      if (t - 1 - n < 0) return false;
+      const r = (s.A[t - 1] / s.A[t - 1 - n] - 1) * 100;
+      col1.set(code, r1(r));
+      return (a.minPriorReturnPct == null || r >= a.minPriorReturnPct) && (a.maxPriorReturnPct == null || r <= a.maxPriorReturnPct);
+    });
+    conds.push(`어제까지 ${n}거래일 등락 ${range(a.minPriorReturnPct, a.maxPriorReturnPct)}`);
+  }
+  for (const [key, down] of [["priorDownStreak", true], ["priorUpStreak", false]] as const) {
+    const v = a[key];
+    if (!v) continue;
+    const n = Math.min(20, Math.max(1, Math.round(v)));
+    tests.push((s) => {
+      const t = s.A.length - 1;
+      let c = 0;
+      for (let i = t - 1; i >= 1 && (down ? s.chg[i] < 0 : s.chg[i] > 0); i--) c++;
+      return c >= n;
+    });
+    conds.push(`어제까지 ${n}일 이상 연속 ${down ? "하락" : "상승"}`);
+  }
+  if (a.lowestInDays) {
+    const n = Math.min(120, Math.max(2, Math.round(a.lowestInDays)));
+    tests.push((s) => {
+      const t = s.l.length - 1;
+      return t - n + 1 >= 0 && s.l[t] <= Math.min(...s.l.slice(t - n + 1, t));
+    });
+    conds.push(`오늘 장중 저가가 최근 ${n}거래일 중 최저`);
+  }
+  if (a.highestInDays) {
+    const n = Math.min(120, Math.max(2, Math.round(a.highestInDays)));
+    tests.push((s) => {
+      const t = s.h.length - 1;
+      return t - n + 1 >= 0 && s.h[t] >= Math.max(...s.h.slice(t - n + 1, t));
+    });
+    conds.push(`오늘 장중 고가가 최근 ${n}거래일 중 최고`);
+  }
+  // 봉 모양 (전날 종가 대비 %)
+  const shape = (s: Series, t: number) => {
+    const prev = s.A[t - 1];
+    const o = s.o[t], c = s.A[t], h = s.h[t], l = s.l[t];
+    return { body: ((c - o) / prev) * 100, upper: ((h - Math.max(o, c)) / prev) * 100, lower: ((Math.min(o, c) - l) / prev) * 100, gap: (o / prev - 1) * 100 };
+  };
+  if (a.candle) {
+    tests.push((s) => {
+      const t = s.A.length - 1;
+      return t >= 1 && (a.candle === "bullish" ? s.A[t] > s.o[t] : s.A[t] < s.o[t]);
+    });
+    conds.push(`오늘 ${a.candle === "bullish" ? "양봉" : "음봉"}`);
+  }
+  if (a.prevCandle) {
+    tests.push((s) => {
+      const t = s.A.length - 1;
+      return t >= 2 && (a.prevCandle === "bullish" ? s.A[t - 1] > s.o[t - 1] : s.A[t - 1] < s.o[t - 1]);
+    });
+    conds.push(`어제 ${a.prevCandle === "bullish" ? "양봉" : "음봉"}`);
+  }
+  const shapeCond = (key: "minBodyPct" | "minUpperWickPct" | "minLowerWickPct", label: string, pick: (x: ReturnType<typeof shape>) => number, colName: string) => {
+    const v = a[key];
+    if (v == null) return;
+    const c = col(colName);
+    tests.push((s, code) => {
+      const t = s.A.length - 1;
+      if (t < 1) return false;
+      const x = pick(shape(s, t));
+      c.set(code, r1(x));
+      return x >= v;
+    });
+    conds.push(`${label} ${v}% 이상`);
+  };
+  shapeCond("minBodyPct", "오늘 몸통(시가→종가) 크기", (x) => Math.abs(x.body), "몸통%");
+  shapeCond("minUpperWickPct", "윗꼬리(장중 올랐다 밀린 폭)", (x) => x.upper, "윗꼬리%");
+  shapeCond("minLowerWickPct", "아랫꼬리(장중 빠졌다 회복한 폭)", (x) => x.lower, "아랫꼬리%");
+  if (a.minGapPct != null || a.maxGapPct != null) {
+    const c = col("갭%");
+    tests.push((s, code) => {
+      const t = s.A.length - 1;
+      if (t < 1) return false;
+      const g = shape(s, t).gap;
+      c.set(code, r1(g));
+      return (a.minGapPct == null || g >= a.minGapPct) && (a.maxGapPct == null || g <= a.maxGapPct);
+    });
+    conds.push(`시가 갭 ${range(a.minGapPct, a.maxGapPct)}`);
+  }
+  if (a.minVolRatio != null || a.maxVolRatio != null) {
+    const byVol = a.volumeBasis === "volume";
+    const c = col(byVol ? "거래량배수" : "거래대금배수");
+    tests.push((s, code) => {
+      const x = byVol ? s.vol : s.tv;
+      const t = x.length - 1;
+      if (t < 10) return false;
+      const base = mean(x.slice(Math.max(0, t - 20), t).filter((v) => v > 0));
+      if (!(base > 0)) return false;
+      const r = x[t] / base;
+      c.set(code, r1(r));
+      return (a.minVolRatio == null || r >= a.minVolRatio) && (a.maxVolRatio == null || r <= a.maxVolRatio);
+    });
+    const lo = a.minVolRatio, hi = a.maxVolRatio;
+    conds.push(`오늘 ${byVol ? "거래량" : "거래대금"}이 직전 20일 평균의 ${lo != null && hi != null ? `${lo}~${hi}배` : lo != null ? `${lo}배 이상` : `${hi}배 이하`}`);
+  }
+  for (const [key, down] of [["volumeDownDays", true], ["volumeUpDays", false]] as const) {
+    const v = a[key];
+    if (!v) continue;
+    const n = Math.min(10, Math.max(1, Math.round(v)));
+    tests.push((s) => {
+      const t = s.vol.length - 1;
+      if (t - n < 0) return false;
+      for (let i = t; i > t - n; i--) if (down ? !(s.vol[i] < s.vol[i - 1]) : !(s.vol[i] > s.vol[i - 1])) return false;
+      return true;
+    });
+    conds.push(`거래량이 ${n}일 연속 ${down ? "줄어듦" : "늘어남"}`);
+  }
+
+  const keep = new Set<string>();
+  for (const [code, s] of series) if (tests.every((f) => f(s, code))) keep.add(code);
+  return { keep, conds, extra };
+}
+
+/** 투자자 순매수 금액 조건 (오늘 또는 최근 netDays일 합, 억 원) */
+export function applyFlows(flows: FlowSnapshot[], a: HistArgs): HistResult {
+  const n = Math.min(60, Math.max(1, Math.round(Number(a.netDays) || 1)));
+  const win = flows.slice(-n);
+  const sum = new Map<string, { f: number; i: number; p: number }>();
+  for (const d of win) {
+    for (const r of d.rows) {
+      const x = sum.get(r.code) ?? { f: 0, i: 0, p: 0 };
+      x.f += r.foreign?.[0] ?? 0;
+      x.i += r.institution?.[0] ?? 0;
+      x.p += r.individual?.[0] ?? 0;
+      sum.set(r.code, x);
+    }
+  }
+  const E = 1e8;
+  const when = n === 1 ? "오늘" : `최근 ${n}거래일 합`;
+  const conds: string[] = [];
+  const checks: ((x: { f: number; i: number; p: number }) => boolean)[] = [];
+  if (a.minForeignNetEok != null) {
+    checks.push((x) => x.f >= a.minForeignNetEok! * E);
+    conds.push(`${when} 외국인 순매수 ${a.minForeignNetEok}억 이상`);
+  }
+  if (a.minInstNetEok != null) {
+    checks.push((x) => x.i >= a.minInstNetEok! * E);
+    conds.push(`${when} 기관 순매수 ${a.minInstNetEok}억 이상`);
+  }
+  if (a.minIndividualNetEok != null) {
+    checks.push((x) => x.p >= a.minIndividualNetEok! * E);
+    conds.push(`${when} 개인 순매수 ${a.minIndividualNetEok}억 이상`);
+  }
+  if (a.minForeignInstNetEok != null) {
+    checks.push((x) => x.f + x.i >= a.minForeignInstNetEok! * E);
+    conds.push(`${when} 외국인+기관 순매수 합 ${a.minForeignInstNetEok}억 이상`);
+  }
+  if (a.maxForeignNetEok != null) {
+    checks.push((x) => x.f <= a.maxForeignNetEok! * E);
+    conds.push(`${when} 외국인 순매수 ${a.maxForeignNetEok}억 이하`);
+  }
+  if (a.maxInstNetEok != null) {
+    checks.push((x) => x.i <= a.maxInstNetEok! * E);
+    conds.push(`${when} 기관 순매수 ${a.maxInstNetEok}억 이하`);
+  }
+  const keep = new Set<string>();
+  const fCol = new Map<string, number>();
+  const iCol = new Map<string, number>();
+  for (const [code, x] of sum) {
+    if (checks.every((c) => c(x))) {
+      keep.add(code);
+      fCol.set(code, Math.round(x.f / E));
+      iCol.set(code, Math.round(x.i / E));
+    }
+  }
+  return { keep, conds, extra: new Map([[`외국인${n === 1 ? "" : `${n}일`}억`, fCol], [`기관${n === 1 ? "" : `${n}일`}억`, iCol]]) };
+}

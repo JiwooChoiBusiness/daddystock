@@ -5,6 +5,7 @@ import type { KrxDailyRow, KrxMarket } from "@/lib/krx/openapi";
 import { HISTORY_DAYS, isIndividualStock, selectMovers, type StreakRow } from "@/lib/krx/movers";
 import { selectFlowStreaks, SUBJECT_LABEL, type FlowRow, type FlowSnapshot, type FlowStreakRow, type FlowSubject } from "@/lib/krx/flows";
 import { recentDisclosures } from "@/lib/naver/disclosures";
+import { applyFlows, applyHistory, buildSeries, historyDaysNeeded, needsFlows, needsHistory, type HistArgs } from "./historyConds";
 import { selectReversals } from "@/lib/krx/patterns";
 import {
   loadDerived,
@@ -499,6 +500,58 @@ async function screen(ctx: Ctx, a: Record<string, unknown>): Promise<ToolResult>
     conds.push("52주 신저가");
   }
 
+  // 이력 조건 (이평선 교차·방향 전환, N일 하락 후 반등, N일 최저·최고, 봉 모양, 거래량 배수 범위·연속, 투자자 순매수 금액)
+  const h: HistArgs = {
+    maCross: a.maCross === "golden" || a.maCross === "dead" ? a.maCross : undefined,
+    maFast: num(a.maFast) ?? undefined,
+    maSlow: num(a.maSlow) ?? undefined,
+    crossWithinDays: num(a.crossWithinDays) ?? undefined,
+    maTurn: a.maTurn === "up" || a.maTurn === "down" ? a.maTurn : undefined,
+    maTurnPeriod: num(a.maTurnPeriod) ?? undefined,
+    priorDays: num(a.priorDays) ?? undefined,
+    minPriorReturnPct: num(a.minPriorReturnPct) ?? undefined,
+    maxPriorReturnPct: num(a.maxPriorReturnPct) ?? undefined,
+    priorDownStreak: num(a.priorDownStreak) ?? undefined,
+    priorUpStreak: num(a.priorUpStreak) ?? undefined,
+    lowestInDays: num(a.lowestInDays) ?? undefined,
+    highestInDays: num(a.highestInDays) ?? undefined,
+    candle: a.candle === "bullish" || a.candle === "bearish" ? a.candle : undefined,
+    prevCandle: a.prevCandle === "bullish" || a.prevCandle === "bearish" ? a.prevCandle : undefined,
+    minBodyPct: num(a.minBodyPct) ?? undefined,
+    minUpperWickPct: num(a.minUpperWickPct) ?? undefined,
+    minLowerWickPct: num(a.minLowerWickPct) ?? undefined,
+    minGapPct: num(a.minGapPct) ?? undefined,
+    maxGapPct: num(a.maxGapPct) ?? undefined,
+    volumeBasis: a.volumeBasis === "volume" ? "volume" : "value",
+    minVolRatio: num(a.minVolRatio) ?? undefined,
+    maxVolRatio: num(a.maxVolRatio) ?? undefined,
+    volumeDownDays: num(a.volumeDownDays) ?? undefined,
+    volumeUpDays: num(a.volumeUpDays) ?? undefined,
+    netDays: num(a.netDays) ?? undefined,
+    minForeignNetEok: num(a.minForeignNetEok) ?? undefined,
+    minInstNetEok: num(a.minInstNetEok) ?? undefined,
+    minIndividualNetEok: num(a.minIndividualNetEok) ?? undefined,
+    minForeignInstNetEok: num(a.minForeignInstNetEok) ?? undefined,
+    maxForeignNetEok: num(a.maxForeignNetEok) ?? undefined,
+    maxInstNetEok: num(a.maxInstNetEok) ?? undefined,
+  };
+  const extraCols = new Map<string, Map<string, number>>();
+  if (needsHistory(h)) {
+    const hist = ctx.longDays ? await ctx.longDays(historyDaysNeeded(h)) : ctx.days;
+    const res = applyHistory(buildSeries(hist, codes), h);
+    keep(res.keep);
+    conds.push(...res.conds);
+    for (const [k, v] of res.extra) extraCols.set(k, v);
+  }
+  if (needsFlows(h)) {
+    const n = Math.min(60, Math.max(1, Math.round(h.netDays ?? 1)));
+    const fl = n > ctx.flows.length && ctx.flowsUntil ? await ctx.flowsUntil(n) : ctx.flows;
+    const res = applyFlows(fl, h);
+    keep(res.keep);
+    conds.push(...res.conds);
+    for (const [k, v] of res.extra) extraCols.set(k, v);
+  }
+
   const minTv = num(a.minTradeValueEok);
   if (minTv != null) {
     keep(new Set(last.filter((r) => (r.tradeValue ?? 0) >= minTv * 1e8).map((r) => r.code)));
@@ -541,6 +594,8 @@ async function screen(ctx: Ctx, a: Record<string, unknown>): Promise<ToolResult>
   const columns = ["종목", "시장", "종가", "오늘%", "거래대금억"];
   if (pc) columns.push("기간수익률%", "기간평균거래대금억");
   if (invSum) columns.push(invLabel);
+  const extraNames = [...extraCols.keys()].slice(0, 3);
+  columns.push(...extraNames);
   columns.push("ML");
   const rowOf = (r: KrxDailyRow) => {
     const out: (string | number | null)[] = [r.name, r.market, r.close, r.changePct, eokNum(r.tradeValue ?? 0)];
@@ -549,6 +604,7 @@ async function screen(ctx: Ctx, a: Record<string, unknown>): Promise<ToolResult>
       out.push(p ? r1(p.periodPct) : null, p ? eokNum(p.avgTradeValue) : null);
     }
     if (invSum) out.push(eokNum(invSum.get(r.code) ?? 0));
+    for (const k of extraNames) out.push(extraCols.get(k)?.get(r.code) ?? null);
     out.push(gradeOf(ctx, r.code));
     return out;
   };
@@ -997,6 +1053,38 @@ export const TOOL_DECLS = [
         newLow52w: S("BOOLEAN", "오늘 52주 신저가"),
         minTodayChangePct: S("NUMBER", "오늘 등락률 최소 %"),
         maxTodayChangePct: S("NUMBER", "오늘 등락률 최대 %"),
+        maCross: S("STRING", "이동평균선 교차: golden=단기선이 장기선을 위로 뚫음(골든크로스), dead=아래로(데드크로스). '5일선과 20일선 교차'", { enum: ["golden", "dead"] }),
+        maFast: S("INTEGER", "교차 단기선 (5 또는 20, 기본 5)"),
+        maSlow: S("INTEGER", "교차 장기선 (20, 60, 120, 기본 20)"),
+        crossWithinDays: S("INTEGER", "교차가 오늘 포함 최근 며칠 안 (기본 1=오늘, 최대 10)"),
+        maTurn: S("STRING", "이동평균선 방향 전환: up=내리던 선이 오늘 고개를 듦('20일선이 저점'), down=오르던 선이 꺾임", { enum: ["up", "down"] }),
+        maTurnPeriod: S("INTEGER", "방향 전환 볼 이평선 (5, 20, 60, 기본 20)"),
+        priorDays: S("INTEGER", "'N일 동안 X% 하락 후 오늘…'의 N: 어제까지 N거래일 (오늘 제외)"),
+        minPriorReturnPct: S("NUMBER", "어제까지 N거래일 등락 최소 %"),
+        maxPriorReturnPct: S("NUMBER", "어제까지 N거래일 등락 최대 % (예: -20 = 20% 이상 하락한 것만)"),
+        priorDownStreak: S("INTEGER", "어제까지 N일 이상 연속 하락 ('3일 연속 하락 후 오늘 상승' → 3 + todayChange=up)"),
+        priorUpStreak: S("INTEGER", "어제까지 N일 이상 연속 상승"),
+        lowestInDays: S("INTEGER", "오늘 장중 저가가 최근 N거래일 중 최저 ('10일 중 오늘이 가장 저점')"),
+        highestInDays: S("INTEGER", "오늘 장중 고가가 최근 N거래일 중 최고"),
+        candle: S("STRING", "오늘 봉: bullish=양봉(종가>시가), bearish=음봉", { enum: ["bullish", "bearish"] }),
+        prevCandle: S("STRING", "어제 봉 ('음봉 후 오늘 상승' → bearish + todayChange=up)", { enum: ["bullish", "bearish"] }),
+        minBodyPct: S("NUMBER", "오늘 몸통(시가→종가) 크기 최소 % (장대양봉·장대음봉, 예: 5)"),
+        minUpperWickPct: S("NUMBER", "윗꼬리 최소 % — 장중 올랐다가 밀린 폭 ('오늘 상승 후 하락한 종목', 예: 3)"),
+        minLowerWickPct: S("NUMBER", "아랫꼬리 최소 % — 장중 빠졌다가 회복한 폭"),
+        minGapPct: S("NUMBER", "시가 갭 최소 % (갭 상승, 예: 3)"),
+        maxGapPct: S("NUMBER", "시가 갭 최대 % (갭 하락, 예: -3)"),
+        volumeBasis: S("STRING", "배수 기준: volume=거래량, value=거래대금(기본). 질문에 '거래량'이면 volume", { enum: ["volume", "value"] }),
+        minVolRatio: S("NUMBER", "오늘 거래량(또는 거래대금)이 직전 20일 평균의 몇 배 이상 — 범위 질문('5~9배')일 때"),
+        maxVolRatio: S("NUMBER", "…몇 배 이하"),
+        volumeDownDays: S("INTEGER", "거래량이 오늘까지 N일 연속 줄어듦"),
+        volumeUpDays: S("INTEGER", "거래량이 오늘까지 N일 연속 늘어남"),
+        netDays: S("INTEGER", "투자자 순매수 금액 조건의 기간: 1=오늘(기본), N=최근 N거래일 합"),
+        minForeignNetEok: S("NUMBER", "외국인 순매수 금액 최소 (억원). '외국인과 기관이 동시에 100억 이상' → 외국인 100, 기관 100"),
+        minInstNetEok: S("NUMBER", "기관 순매수 금액 최소 (억원)"),
+        minIndividualNetEok: S("NUMBER", "개인 순매수 금액 최소 (억원)"),
+        minForeignInstNetEok: S("NUMBER", "외국인+기관 순매수 합 최소 (억원)"),
+        maxForeignNetEok: S("NUMBER", "외국인 순매수 금액 최대 (억원, 순매도는 음수 예: -50)"),
+        maxInstNetEok: S("NUMBER", "기관 순매수 금액 최대 (억원, 순매도는 음수)"),
         market: MARKET,
         ml: ML,
         sortBy: S("STRING", "정렬: changeDesc=오늘 상승률(기본), changeAsc=오늘 하락률, tradeValue=오늘 거래대금, periodDesc=기간 수익률 높은 순, periodAsc=기간 수익률 낮은 순, avgTradeValue=기간 평균 거래대금, investorNet=투자자 누적 순매수(도) 금액 큰 순", {
