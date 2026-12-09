@@ -1,12 +1,14 @@
 // 리포트 저장 (계정별). 운영: Upstash / 로컬: .report-store 파일.
 // 키: report/<계정>/<id>.json (본문: 상태·대화·버전 목록) · report-ver/<계정>/<id>/<n>.json (버전 스냅, HTML 만) · report-index/<계정>.json (목록)
 import { deleteKeys, getText, putText, storeEnabled } from "@/lib/server/objectStore";
-import { MAX_MESSAGES, MAX_VERSIONS, type ReportDoc, type ReportListItem, type ReportState, type Snap } from "./types";
+import { MAX_HOME, MAX_MESSAGES, MAX_VERSIONS, type HomeItem, type ReportDoc, type ReportListItem, type ReportState, type Snap } from "./types";
 
 const DEV_DIR = ".report-store";
 const docKey = (owner: string, id: string) => `report/${owner}/${id}.json`;
 const verKey = (owner: string, id: string, n: number) => `report-ver/${owner}/${id}/${n}.json`;
 const indexKey = (owner: string) => `report-index/${owner}.json`;
+const wsKey = (owner: string) => `report-ws/${owner}.json`;
+const homeKey = (owner: string) => `report-home/${owner}.json`;
 
 async function devPath(key: string) {
   const path = await import("node:path");
@@ -63,8 +65,49 @@ export async function saveReport(doc: ReportDoc): Promise<void> {
   doc.messages = doc.messages.slice(-MAX_MESSAGES);
   await write(docKey(doc.owner, doc.id), JSON.stringify(doc));
   const items = (await listReports(doc.owner)).filter((x) => x.id !== doc.id);
-  items.push({ id: doc.id, title: doc.state.title, summary: doc.state.summary, updated: doc.updated, versions: doc.versions.length });
+  items.push({ id: doc.id, title: doc.state.title, summary: doc.state.summary, updated: doc.updated, versions: doc.versions.length, ws: doc.ws, published: doc.publishedVer ?? null });
   await saveIndex(doc.owner, items);
+  // 홈 탭 이름도 제목을 따라감
+  const home = await listHome(doc.owner);
+  const h = home.find((x) => x.id === doc.id);
+  if (h && h.title !== doc.state.title) {
+    h.title = doc.state.title;
+    await write(homeKey(doc.owner), JSON.stringify(home));
+  }
+}
+
+// ───────── 워크스페이스 (이름만 있는 묶음) ─────────
+
+export async function listWorkspaces(owner: string): Promise<string[]> {
+  return parse<string[]>(await read(wsKey(owner))) ?? [];
+}
+export async function saveWorkspaces(owner: string, list: string[]): Promise<void> {
+  await write(wsKey(owner), JSON.stringify([...new Set(list.map((x) => x.trim()).filter(Boolean))].slice(0, 30)));
+}
+
+// ───────── 홈 게시 (계정별, 최대 3개) ─────────
+
+export async function listHome(owner: string): Promise<HomeItem[]> {
+  return parse<HomeItem[]>(await read(homeKey(owner))) ?? [];
+}
+
+/** 게시 (이미 있으면 버전만 바꿈). 가득 차면 false */
+export async function publish(doc: ReportDoc, ver: number): Promise<boolean> {
+  const home = await listHome(doc.owner);
+  const h = home.find((x) => x.id === doc.id);
+  if (h) Object.assign(h, { ver, title: doc.state.title });
+  else if (home.length >= MAX_HOME) return false;
+  else home.push({ id: doc.id, ver, title: doc.state.title });
+  doc.publishedVer = ver;
+  await write(homeKey(doc.owner), JSON.stringify(home));
+  await saveReport(doc);
+  return true;
+}
+
+export async function unpublish(doc: ReportDoc): Promise<void> {
+  await write(homeKey(doc.owner), JSON.stringify((await listHome(doc.owner)).filter((x) => x.id !== doc.id)));
+  doc.publishedVer = null;
+  await saveReport(doc);
 }
 
 export function newReport(owner: string, title: string): ReportDoc {
@@ -77,19 +120,25 @@ export async function deleteReport(owner: string, id: string): Promise<void> {
   const doc = await loadReport(owner, id);
   if (!doc) return;
   await remove([docKey(owner, id), ...doc.versions.map((v) => verKey(owner, id, v.n))]);
+  await write(homeKey(owner), JSON.stringify((await listHome(owner)).filter((x) => x.id !== id)));
   await saveIndex(
     owner,
     (await listReports(owner)).filter((x) => x.id !== id)
   );
 }
 
-/** 새 버전 (스냅 따로 저장). 상한을 넘으면 가장 옛 버전부터 지움 — 번호는 이어서 */
+/** 새 버전 (스냅 따로 저장). 상한을 넘으면 가장 옛 버전부터 지움 — 번호는 이어서, 홈에 게시한 버전은 남김 */
 export async function pushVersion(doc: ReportDoc, label: string): Promise<number> {
   const n = doc.nextVer++;
   await write(verKey(doc.owner, doc.id, n), JSON.stringify(snapOf(doc.state)));
   doc.versions.push({ n, label, at: Date.now() });
-  const drop = doc.versions.length > MAX_VERSIONS ? doc.versions.splice(0, doc.versions.length - MAX_VERSIONS) : [];
-  await remove(drop.filter((v) => v.n !== doc.publishedVer).map((v) => verKey(doc.owner, doc.id, v.n)));
+  const drop: number[] = [];
+  while (doc.versions.length > MAX_VERSIONS) {
+    const i = doc.versions.findIndex((v) => v.n !== doc.publishedVer);
+    if (i < 0) break;
+    drop.push(doc.versions.splice(i, 1)[0].n);
+  }
+  await remove(drop.map((x) => verKey(doc.owner, doc.id, x)));
   return n;
 }
 

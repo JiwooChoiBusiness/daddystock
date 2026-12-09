@@ -8,7 +8,9 @@ import { EMPTY_WATCHLIST, WATCHLIST_KEY, type WatchlistItem } from "@/lib/storag
 import { EMPTY_LEVELS, LEVELS_KEY, type LevelsMap } from "@/lib/storage/levels";
 import WatchlistRow from "@/components/watchlist/WatchlistRow";
 import PortfolioSummary from "@/components/watchlist/PortfolioSummary";
+import { Suspense } from "react";
 import TodayMarketCard from "@/components/home/TodayMarketCard";
+import HomeTabs from "@/components/home/HomeTabs";
 
 export default function HomePage() {
   const recent = useStorageValue<RecentData>(RECENT_KEY, EMPTY_RECENT);
@@ -21,8 +23,10 @@ export default function HomePage() {
 
   return (
     <main className="px-5 pt-6">
-      {/* 마감 시황: 지수·오른/내린 종목·투자자별 순매수·업종·많이 산 종목 */}
-      <TodayMarketCard />
+      {/* 마감 시황 (+ 홈에 게시한 대시보드가 있으면 [마감 시황] [대시보드…] 탭) */}
+      <Suspense fallback={<TodayMarketCard />}>
+        <HomeTabs />
+      </Suspense>
       <h1 className="mt-7 text-2xl font-bold">관심종목</h1>
 
       {/* 가짜 검색바 — 탭하면 검색 화면으로 (토스 패턴) */}

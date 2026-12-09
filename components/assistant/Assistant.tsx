@@ -1,6 +1,7 @@
 "use client";
 
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
+import { useIsAdmin } from "@/lib/hooks/useIsAdmin";
 import { useEffect, useRef, useState } from "react";
 import { getKrxName } from "@/lib/krx/search";
 import { deleteChat, getCurrentChatId, listChats, newChatId, saveChat, setCurrentChat, type StoredChat } from "@/lib/storage/chats";
@@ -25,6 +26,8 @@ type Msg = {
   elapsedMs?: number;
   /** 답의 데이터 기준일 (YYYYMMDD) */
   basDd?: string;
+  /** [대시보드로 만들기] 처리 중 */
+  dashBusy?: boolean;
   /** 서버 질문 기록 번호 ("이상해요" 표시용) */
   logId?: string;
   logDay?: string;
@@ -292,6 +295,8 @@ export default function Assistant() {
 
   // 지금 화면 — 종목 화면이면 그 종목을 알고 시작 ("이거 외국인이 사?"처럼 이름 없이 물어도 됨)
   const pathname = usePathname() ?? "/";
+  const router = useRouter();
+  const isAdmin = useIsAdmin();
   const page = pathname === "/" ? "home" : pathname.startsWith("/movers") ? "movers" : pathname.startsWith("/stock/") ? "stock" : pathname.startsWith("/search") ? "search" : pathname.startsWith("/settings") ? "settings" : "other";
   const stockSymbol = page === "stock" ? decodeURIComponent(pathname.slice("/stock/".length)) : null;
   const stockCode = stockSymbol ? (/^([0-9A-Z]{6})\.(KS|KQ)$/.exec(stockSymbol)?.[1] ?? null) : null;
@@ -402,6 +407,31 @@ export default function Assistant() {
   /** 마지막(진행 중) 답 메시지를 그 자리에서 고친다 */
   const patchLast = (patch: Partial<Msg>) => setMsgs((m) => m.map((x, i) => (i === m.length - 1 ? { ...x, ...patch } : x)));
   const toggle = (idx: number) => setMsgs((m) => m.map((x, i) => (i === idx ? { ...x, open: !x.open } : x)));
+
+  /** [대시보드로 만들기] (관리자) — 이 답의 마지막 조회(도구·조건)를 데이터로 담아 리포트 에이전트에서 첫 화면을 바로 씀 */
+  async function makeDashboard(idx: number) {
+    const m = msgs[idx];
+    const q = /^(\w+) (\{[\s\S]*\})$/.exec(m?.lastQuery ?? "");
+    if (!q) return;
+    let args: Record<string, unknown> = {};
+    try {
+      args = JSON.parse(q[2]);
+    } catch {
+      return;
+    }
+    const question = [...msgs.slice(0, idx)].reverse().find((x) => x.role === "user")?.text ?? "";
+    setMsgs((all) => all.map((x, i) => (i === idx ? { ...x, dashBusy: true } : x)));
+    const r = await fetch("/api/report", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ title: question.slice(0, 40) || undefined, seed: { tool: q[1], args } }),
+    }).catch(() => null);
+    const b = r ? await r.json().catch(() => ({})) : {};
+    setMsgs((all) => all.map((x, i) => (i === idx ? { ...x, dashBusy: false } : x)));
+    if (!r?.ok || !b.id) return alert(b.error?.message ?? "대시보드를 만들지 못했어요");
+    setOpen(false);
+    router.push(`/reports/${b.id}?auto=1`);
+  }
 
   /** "이상해요" — 이 답의 질문 기록에 표시 */
   function flag(idx: number) {
@@ -676,11 +706,18 @@ export default function Assistant() {
                       {(m.model || m.elapsedMs != null) && (
                         <div className="mt-1 flex max-w-[92%] items-center justify-between gap-2 pl-1 text-[11px] text-tertiary">
                           <span>{[m.model ? modelLabel(m.model) : "", m.elapsedMs != null ? secs(m.elapsedMs) : "", m.basDd ? `${ddLabel(m.basDd)} 마감 기준` : ""].filter(Boolean).join(" · ")}</span>
-                          {m.logId && !m.pending && (
-                            <button onClick={() => flag(i)} disabled={m.flagged} className={`shrink-0 rounded-full px-2 py-0.5 ${m.flagged ? "text-accent" : "underline"}`}>
-                              {m.flagged ? "알려줘서 고마워요" : "이상해요"}
-                            </button>
-                          )}
+                          <span className="flex shrink-0 items-center gap-1">
+                            {isAdmin && m.lastQuery && !m.pending && (
+                              <button onClick={() => makeDashboard(i)} disabled={m.dashBusy} className="shrink-0 rounded-full bg-accent-bg px-2 py-0.5 font-semibold text-accent disabled:opacity-50">
+                                {m.dashBusy ? "만드는 중…" : "대시보드로 만들기"}
+                              </button>
+                            )}
+                            {m.logId && !m.pending && (
+                              <button onClick={() => flag(i)} disabled={m.flagged} className={`shrink-0 rounded-full px-2 py-0.5 ${m.flagged ? "text-accent" : "underline"}`}>
+                                {m.flagged ? "알려줘서 고마워요" : "이상해요"}
+                              </button>
+                            )}
+                          </span>
                         </div>
                       )}
                       {m.cards && m.cards.items.length > 0 && <CardList cards={m.cards} onPick={openStock} />}

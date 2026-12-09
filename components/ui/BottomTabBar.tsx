@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useIsAdmin } from "@/lib/hooks/useIsAdmin";
 
 // 리포트 탭: 시험 기간엔 관리자에게만 (서버도 관리자만 허용)
 const REPORT_TAB = {
@@ -61,17 +61,7 @@ const TABS = [
 
 export default function BottomTabBar() {
   const pathname = usePathname();
-  const [admin, setAdmin] = useState(false);
-  useEffect(() => {
-    let alive = true;
-    fetch("/api/auth/me", { cache: "no-store" })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((b: { account?: { role?: string } | null } | null) => alive && setAdmin(b?.account?.role === "admin"))
-      .catch(() => {});
-    return () => {
-      alive = false;
-    };
-  }, []);
+  const admin = useIsAdmin();
   if (pathname === "/login") return null; // 로그인 화면엔 탭 없음
   const tabs = admin ? [...TABS.slice(0, 3), REPORT_TAB, TABS[3]] : TABS;
 

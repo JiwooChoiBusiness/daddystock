@@ -4,6 +4,7 @@ import { DATA_DECLS, DATA_TOOLS, runDataTool, sourceLabel, toolTitle, typesOf } 
 import {
   applyEdits,
   dataBrief,
+  detect,
   entry,
   HARD_ISSUES,
   isDefaultTitle,
@@ -60,11 +61,21 @@ function checkNote(hits: [string, string][], issues: string[]): string {
   return lines.join("\n");
 }
 
-/** 작성기 한 번 스트리밍 (글자 수만 화면에 흘림) */
-async function stream(prompt: string, emit: Emit, signal?: AbortSignal): Promise<string> {
+/** 작성기 한 번 스트리밍. live 면 문서 전체를 쓰는 동안 조각을 화면에 흘림(실시간 미리보기), 블록 고치기는 진행 표시만 */
+async function stream(prompt: string, emit: Emit, signal?: AbortSignal, live = true): Promise<string> {
   let chars = 0;
   let last = 0;
-  return streamText(
+  let text = "";
+  let mode: "" | "doc" | "edit" = "";
+  let pending = "";
+  let lastFlush = 0;
+  const flush = () => {
+    if (!pending) return;
+    emit({ type: "html_delta", text: pending });
+    pending = "";
+    lastFlush = Date.now();
+  };
+  const out = await streamText(
     WRITER_SYSTEM,
     prompt,
     (t) => {
@@ -73,14 +84,28 @@ async function stream(prompt: string, emit: Emit, signal?: AbortSignal): Promise
         last = chars;
         emit({ type: "progress", chars });
       }
+      if (!live) return;
+      text += t;
+      if (!mode) {
+        mode = detect(text);
+        if (mode) {
+          emit({ type: "html_start", mode });
+          if (mode === "doc") pending = text;
+        }
+      } else if (mode === "doc") pending += t;
+      if (mode === "doc" && (pending.length > 2000 || Date.now() - lastFlush > 300)) flush();
     },
     () => {
-      chars = 0;
-      last = 0;
+      chars = last = 0;
+      text = pending = "";
+      mode = "";
       emit({ type: "phase", stage: "retry" });
+      if (live) emit({ type: "html_reset" });
     },
     signal
   );
+  flush();
+  return out;
 }
 
 /** HTML 쓰기 한 번 (필요하면 전체 다시 쓰기 · 고치기 포함) → [새 HTML, 요약, 바꾼 일, 실행 내역] */
@@ -111,6 +136,7 @@ async function write(
   }
   if (!page) {
     emit({ type: "phase", stage: "retry" });
+    emit({ type: "html_reset" });
     out = parseOutput(await stream(writerPrompt(state, messages, instruction, "rewrite", RETRY_NOTE), emit, signal));
     if (out.kind !== "doc") {
       trace.push(entry("rewrite_html", false, "HTML 문서를 받지 못했어요"));
@@ -132,7 +158,7 @@ async function write(
     emit({ type: "phase", stage: "fix" });
     let fixed: string | null = null;
     try {
-      const rep = parseOutput(await stream(writerPrompt({ ...state, html: page }, [], "검사에서 찾은 문제만 고쳐 줘.", "edit", checkNote(hits, issues)), emit, signal));
+      const rep = parseOutput(await stream(writerPrompt({ ...state, html: page }, [], "검사에서 찾은 문제만 고쳐 줘.", "edit", checkNote(hits, issues)), emit, signal, false));
       if (rep.kind === "edit") {
         const [cand, failed] = applyEdits(page, rep.blocks);
         fixed = failed.length ? null : repairSeams(cand);

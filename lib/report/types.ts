@@ -64,8 +64,10 @@ export interface ReportDoc {
   nextVer: number;
   created: number;
   updated: number;
-  /** 홈에 게시한 버전 (2단계) */
+  /** 홈에 게시한 버전 (계정별 홈 탭에 이 버전이 뜸) */
   publishedVer?: number | null;
+  /** 워크스페이스 이름 (없으면 '전체'에만) */
+  ws?: string;
 }
 
 export interface ReportListItem {
@@ -74,6 +76,27 @@ export interface ReportListItem {
   summary: string;
   updated: number;
   versions: number;
+  ws?: string;
+  published?: number | null;
+}
+
+/** 홈에 게시한 대시보드 (계정별, 최대 3개) */
+export interface HomeItem {
+  id: string;
+  ver: number;
+  title: string;
+}
+export const MAX_HOME = 3;
+
+/** 보기 전용 (홈 탭 · 목록 썸네일) */
+export interface ReportView {
+  id: string;
+  ver: number | null;
+  title: string;
+  summary: string;
+  html: string;
+  sources: Source[];
+  latest: string | null;
 }
 
 /** 한 턴 진행 상황 (NDJSON 으로 화면에 흘린다) */
@@ -81,6 +104,9 @@ export type TurnEvent =
   | { type: "phase"; stage: "plan" | "data" | "html" | "check" | "fix" | "retry" }
   | { type: "tool"; entry: TraceEntry }
   | { type: "progress"; chars: number }
+  | { type: "html_start"; mode: "doc" | "edit" }
+  | { type: "html_delta"; text: string }
+  | { type: "html_reset" }
   | { type: "done"; doc: ReportDoc; reply: string }
   | { type: "error"; message: string };
 

@@ -5,7 +5,9 @@
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import ReportFrame from "./ReportFrame";
-import { buildDoc, fontCss, frameData, loadChartJs, loadFonts, readTheme } from "@/lib/report/frame";
+import StreamFrame from "./StreamFrame";
+import { useRouter } from "next/navigation";
+import { buildDoc, fontCss, frameData, loadChartJs, loadFonts, printPdf, readTheme } from "@/lib/report/frame";
 import type { ReportDoc, ReportMessage, Snap, Source, TraceEntry, TurnEvent } from "@/lib/report/types";
 
 const PHASE: Record<string, string> = {
@@ -39,6 +41,8 @@ interface Running {
   phase: string;
   chars: number;
   steps: TraceEntry[];
+  /** 쓰는 중인 HTML (문서 전체를 쓸 때만 — 실시간 미리보기) */
+  live: { mode: "" | "doc" | "edit"; html: string };
 }
 
 /** 넓은 화면(좌우 분할)인지 — 채팅 패널을 한 곳에만 그리려고 */
@@ -73,11 +77,27 @@ const I_HISTORY = "M3 12a9 9 0 1 0 3-6.7M3 4v5h5M12 8v4l3 2";
 const I_SEND = "M5 12h14m-6-6 6 6-6 6";
 const I_STOP = "M7 7h10v10H7z";
 const I_CHEVRON = "m9 6 6 6-6 6";
+const I_HOME = "M3 10.5 12 3l9 7.5M5 9.5V21h14V9.5";
 
 function IconButton({ label, d, onClick, disabled, className = "" }: { label: string; d: string; onClick: () => void; disabled?: boolean; className?: string }) {
   return (
     <button onClick={onClick} disabled={disabled} aria-label={label} title={label} className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-secondary hover:bg-surface disabled:opacity-40 ${className}`}>
       <Icon d={d} />
+    </button>
+  );
+}
+
+/** 폰 도구 버튼: 아이콘 + 짧은 이름 (다섯 개가 한 줄에 다 보이게) */
+function Chip({ d, label, onClick, disabled, active, dot }: { d: string; label: string; onClick: () => void; disabled?: boolean; active?: boolean; dot?: boolean }) {
+  return (
+    <button
+      onClick={onClick}
+      disabled={disabled}
+      className={`relative flex h-12 min-w-0 flex-col items-center justify-center gap-0.5 rounded-xl text-[11px] font-semibold disabled:opacity-40 ${active ? "bg-accent-bg text-accent" : "bg-surface text-secondary"}`}
+    >
+      <Icon d={d} size={17} />
+      <span className="max-w-full truncate px-1">{label}</span>
+      {dot && <span className="absolute right-2 top-1.5 h-1.5 w-1.5 rounded-full bg-up" />}
     </button>
   );
 }
@@ -194,7 +214,11 @@ function SourceCard({ s, open, onToggle, stale }: { s: Source; open: boolean; on
 
 // ───────── 편집 화면 ─────────
 
-export default function ReportEditor({ id }: { id: string }) {
+export default function ReportEditor({ id, auto = false }: { id: string; auto?: boolean }) {
+  const router = useRouter();
+  const autoSent = useRef(false);
+  const [pubMenu, setPubMenu] = useState(false);
+  const [exportMenu, setExportMenu] = useState(false);
   const [doc, setDoc] = useState<ReportDoc | null>(null);
   const [latest, setLatest] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -236,6 +260,16 @@ export default function ReportEditor({ id }: { id: string }) {
     };
   }, [id]);
 
+  // 데이터 비서에서 [대시보드로 만들기]로 열면: 받은 데이터로 바로 첫 화면 (계획 없이)
+  useEffect(() => {
+    if (!auto || autoSent.current || !doc || doc.state.html || !doc.state.sources.length) return;
+    autoSent.current = true;
+    router.replace(`/reports/${id}`);
+    const t = setTimeout(() => send("", true), 0);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [auto, doc]);
+
   // 새 메시지·진행 상황이 오면 아래로
   useEffect(() => {
     const el = listRef.current;
@@ -263,7 +297,7 @@ export default function ReportEditor({ id }: { id: string }) {
       setPreviewVer(null);
       setTab("chat");
       setInput("");
-      setRunning({ text, phase: "plan", chars: 0, steps: [] });
+      setRunning({ text, phase: auto ? "html" : "plan", chars: 0, steps: [], live: { mode: "", html: "" } });
       let finished = false;
       try {
         const res = await fetch(`/api/report/${id}/turn`, {
@@ -283,6 +317,9 @@ export default function ReportEditor({ id }: { id: string }) {
           if (e.type === "phase") setRunning((r) => (r ? { ...r, phase: e.stage } : r));
           else if (e.type === "tool") setRunning((r) => (r ? { ...r, steps: [...r.steps, e.entry] } : r));
           else if (e.type === "progress") setRunning((r) => (r ? { ...r, chars: e.chars } : r));
+          else if (e.type === "html_start") setRunning((r) => (r ? { ...r, live: { mode: e.mode, html: "" } } : r));
+          else if (e.type === "html_delta") setRunning((r) => (r ? { ...r, live: { ...r.live, html: r.live.html + e.text } } : r));
+          else if (e.type === "html_reset") setRunning((r) => (r ? { ...r, live: { mode: "", html: "" } } : r));
           else if (e.type === "done") {
             finished = true;
             setDoc(e.doc);
@@ -334,6 +371,24 @@ export default function ReportEditor({ id }: { id: string }) {
     setFrameError(null);
   }
 
+  async function publishVer(ver?: number) {
+    setPubMenu(false);
+    const r = await fetch(`/api/report/${id}/publish`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(ver ? { ver } : {}) });
+    const b = await r.json().catch(() => ({}));
+    if (!r.ok) return setNotice(b.error?.message ?? "게시하지 못했어요");
+    setDoc(b.doc);
+    setNotice(`홈에 V${b.doc.publishedVer}을 게시했어요`);
+  }
+
+  async function unpublishIt() {
+    setPubMenu(false);
+    const r = await fetch(`/api/report/${id}/publish`, { method: "DELETE" });
+    const b = await r.json().catch(() => ({}));
+    if (!r.ok) return setNotice(b.error?.message ?? "내리지 못했어요");
+    setDoc(b.doc);
+    setNotice("홈에서 내렸어요");
+  }
+
   async function saveTitle() {
     const t = (editingTitle ?? "").trim();
     setEditingTitle(null);
@@ -361,7 +416,15 @@ export default function ReportEditor({ id }: { id: string }) {
     }
   }
 
+  async function exportPdf() {
+    setExportMenu(false);
+    if (!doc?.state.html || !data) return;
+    setNotice("PDF 준비 중… 인쇄 창에서 'PDF로 저장'을 고르세요");
+    await printPdf(doc.state.html, data, () => setNotice("이 기기에서 인쇄 창이 열리지 않았어요. PC에서 해 주세요"));
+  }
+
   async function download() {
+    setExportMenu(false);
     if (!doc?.state.html || !data) return;
     const [cj, fonts] = await Promise.all([loadChartJs().catch(() => ""), loadFonts()]);
     const blob = new Blob([buildDoc(doc.state.html, data, readTheme(), cj, fontCss(fonts))], { type: "text/html;charset=utf-8" });
@@ -537,83 +600,156 @@ export default function ReportEditor({ id }: { id: string }) {
     </div>
   );
 
+  // 메뉴 틀: 넓은 화면은 버튼 아래 드롭다운, 폰은 아래에서 올라오는 시트 (가로 스크롤 줄에 가려지지 않게)
+  const menu = (close: () => void, body: React.ReactNode, pos = "right-0 w-60") =>
+    wide ? (
+      <>
+        <div className="fixed inset-0 z-10" onClick={close} />
+        <div className={`absolute z-20 mt-1 max-h-80 overflow-y-auto rounded-xl border border-subtle bg-elevated p-1 text-[13px] shadow-lg ${pos}`}>{body}</div>
+      </>
+    ) : (
+      <>
+        <div className="fixed inset-0 z-[80] bg-black/45" onClick={close} />
+        <div className="fixed inset-x-0 bottom-0 z-[81] max-h-[70dvh] overflow-y-auto rounded-t-2xl bg-elevated p-2 pb-[calc(0.75rem+env(safe-area-inset-bottom))] text-[14px] shadow-2xl">
+          <div className="mx-auto mb-2 h-1 w-9 rounded-full bg-fill" />
+          {body}
+        </div>
+      </>
+    );
+  const verItems = (
+    <>
+      <p className="px-2.5 pb-1 pt-1 text-[11.5px] text-tertiary">버전 — 누르면 미리 보고, 그 버전으로 이어갈 수 있어요</p>
+      {[...versions].reverse().map((v) => (
+        <button key={v.n} onClick={() => openVersion(v.n)} className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2.5 text-left hover:bg-surface">
+          <span className="font-semibold">
+            V{v.n} · {v.label}
+          </span>
+          {v.n === doc.publishedVer && <span className="rounded bg-accent-bg px-1 text-[10.5px] font-semibold text-accent">홈</span>}
+          <span className="ml-auto shrink-0 text-[11.5px] text-tertiary">{stamp(v.at)}</span>
+        </button>
+      ))}
+    </>
+  );
+  const pubItems = (
+    <>
+      <p className="px-2.5 pb-1 pt-1 text-[11.5px] text-tertiary">내 홈 위쪽 탭에 떠요 (최대 3개, 계정마다 따로)</p>
+      {doc.publishedVer && <p className="px-2.5 py-1 text-[12.5px] text-secondary">지금 게시: V{doc.publishedVer}</p>}
+      {head && head.n !== doc.publishedVer && (
+        <button onClick={() => publishVer(head.n)} className="block w-full rounded-lg px-2.5 py-2.5 text-left font-semibold hover:bg-surface">
+          {doc.publishedVer ? `최신 V${head.n}로 바꾸기` : `V${head.n} 홈에 게시`}
+        </button>
+      )}
+      {doc.publishedVer && (
+        <button onClick={unpublishIt} className="block w-full rounded-lg px-2.5 py-2.5 text-left text-down hover:bg-surface">
+          홈에서 내리기
+        </button>
+      )}
+    </>
+  );
+  const exportItems = (
+    <>
+      <button onClick={download} className="block w-full rounded-lg px-2.5 py-2.5 text-left hover:bg-surface">
+        <span className="font-semibold">HTML 파일</span>
+        <span className="block text-[11.5px] text-tertiary">데이터·차트가 든 파일 하나 (인터넷 없이 열림)</span>
+      </button>
+      <button onClick={exportPdf} className="block w-full rounded-lg px-2.5 py-2.5 text-left hover:bg-surface">
+        <span className="font-semibold">PDF</span>
+        <span className="block text-[11.5px] text-tertiary">인쇄 창에서 &lsquo;PDF로 저장&rsquo; (A4 가로)</span>
+      </button>
+    </>
+  );
+
   return (
     <div className="fixed inset-0 z-[60] flex flex-col bg-base pt-[env(safe-area-inset-top)]">
-      {/* 위 도구줄 */}
-      <header className="flex h-14 shrink-0 items-center gap-1 border-b border-subtle px-2 lg:gap-2 lg:px-3">
-        <Link href="/reports" aria-label="목록으로" className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-secondary hover:bg-surface">
-          <Icon d={I_BACK} size={20} />
-        </Link>
-        {editingTitle !== null ? (
-          <input
-            autoFocus
-            value={editingTitle}
-            onChange={(e) => setEditingTitle(e.target.value)}
-            onBlur={saveTitle}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") saveTitle();
-              if (e.key === "Escape") setEditingTitle(null);
-            }}
-            className="h-9 min-w-0 flex-1 rounded-lg bg-surface px-2 text-[15px] font-bold outline-none lg:max-w-md"
-          />
-        ) : (
-          <div className="flex min-w-0 flex-1 items-center gap-1 lg:flex-none">
-            <h1 className="truncate text-[15px] font-bold lg:max-w-md">{doc.state.title}</h1>
-            <IconButton label="제목 바꾸기" d={I_EDIT} onClick={() => setEditingTitle(doc.state.title)} />
-          </div>
-        )}
-        <div className="ml-1 hidden rounded-xl bg-surface p-0.5 lg:flex">
-          {(
-            [
-              ["preview", "미리보기"],
-              ["code", "코드"],
-            ] as const
-          ).map(([k, label]) => (
-            <button key={k} onClick={() => setView(k)} className={`h-8 rounded-lg px-3 text-[13px] font-semibold ${view === k ? "bg-base text-primary shadow-sm" : "text-tertiary"}`}>
-              {label}
-            </button>
-          ))}
-        </div>
-        {/* 버전 선택 */}
-        <div className="relative">
-          <button
-            onClick={() => setVerMenu((v) => !v)}
-            disabled={!versions.length}
-            className="flex h-9 max-w-[42vw] items-center gap-1.5 rounded-xl border border-subtle px-2.5 text-[12.5px] font-semibold disabled:opacity-50 lg:max-w-xs"
-          >
-            <Icon d={I_HISTORY} size={15} />
-            <span className="truncate">{verLabel}</span>
-            <span className="rotate-90 text-tertiary">
-              <Icon d={I_CHEVRON} size={12} />
-            </span>
-          </button>
-          {verMenu && (
+      {/* 위 도구줄 — 넓은 화면: 한 줄 / 폰: 제목 줄 + 글자 붙은 버튼 줄(메뉴는 아래 시트) */}
+      <header className="shrink-0 border-b border-subtle">
+        <div className="flex h-14 items-center gap-1 px-2 lg:gap-2 lg:px-3">
+          <Link href="/reports" aria-label="목록으로" className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-secondary hover:bg-surface">
+            <Icon d={I_BACK} size={20} />
+          </Link>
+          {editingTitle !== null ? (
+            <input
+              autoFocus
+              value={editingTitle}
+              onChange={(e) => setEditingTitle(e.target.value)}
+              onBlur={saveTitle}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") saveTitle();
+                if (e.key === "Escape") setEditingTitle(null);
+              }}
+              className="h-9 min-w-0 flex-1 rounded-lg bg-surface px-2 text-[15px] font-bold outline-none lg:max-w-md"
+            />
+          ) : (
+            <div className="flex min-w-0 flex-1 items-center gap-1 lg:flex-none">
+              <h1 className="truncate text-[15px] font-bold lg:max-w-md">{doc.state.title}</h1>
+              <IconButton label="제목 바꾸기" d={I_EDIT} onClick={() => setEditingTitle(doc.state.title)} />
+            </div>
+          )}
+          {wide && (
             <>
-              <div className="fixed inset-0 z-10" onClick={() => setVerMenu(false)} />
-              <ul className="absolute right-0 z-20 mt-1 max-h-80 w-64 overflow-y-auto rounded-xl border border-subtle bg-elevated p-1 shadow-lg lg:left-0 lg:right-auto">
-                {[...versions].reverse().map((v) => (
-                  <li key={v.n}>
-                    <button onClick={() => openVersion(v.n)} className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[12.5px] hover:bg-surface">
-                      <span className="font-semibold">
-                        V{v.n} · {v.label}
-                      </span>
-                      <span className="ml-auto shrink-0 text-[11px] text-tertiary">{stamp(v.at)}</span>
-                    </button>
-                  </li>
+              <div className="ml-1 flex rounded-xl bg-surface p-0.5">
+                {(
+                  [
+                    ["preview", "미리보기"],
+                    ["code", "코드"],
+                  ] as const
+                ).map(([k, label]) => (
+                  <button key={k} onClick={() => setView(k)} className={`h-8 rounded-lg px-3 text-[13px] font-semibold ${view === k ? "bg-base text-primary shadow-sm" : "text-tertiary"}`}>
+                    {label}
+                  </button>
                 ))}
-              </ul>
+              </div>
+              <div className="relative">
+                <button
+                  onClick={() => setVerMenu((v) => !v)}
+                  disabled={!versions.length}
+                  className="flex h-9 max-w-xs items-center gap-1.5 rounded-xl border border-subtle px-2.5 text-[12.5px] font-semibold disabled:opacity-50"
+                >
+                  <Icon d={I_HISTORY} size={15} />
+                  <span className="truncate">{verLabel}</span>
+                  <span className="rotate-90 text-tertiary">
+                    <Icon d={I_CHEVRON} size={12} />
+                  </span>
+                </button>
+                {verMenu && menu(() => setVerMenu(false), verItems, "left-0 w-64")}
+              </div>
+              <div className="ml-auto flex items-center">
+                <div className="relative">
+                  <button
+                    onClick={() => setPubMenu((v) => !v)}
+                    disabled={!versions.length}
+                    className={`flex h-9 items-center gap-1 rounded-xl px-2.5 text-[12.5px] font-semibold disabled:opacity-40 ${doc.publishedVer ? "bg-accent-bg text-accent" : "text-secondary hover:bg-surface"}`}
+                  >
+                    <Icon d={I_HOME} size={16} />
+                    {doc.publishedVer ? `홈 게시 V${doc.publishedVer}` : "홈에 게시"}
+                  </button>
+                  {pubMenu && menu(() => setPubMenu(false), pubItems, "right-0 w-60")}
+                </div>
+                <span className="relative">
+                  <IconButton label="데이터 새로고침" d={I_REFRESH} onClick={refresh} disabled={refreshing || !doc.state.sources.length} />
+                  {anyStale && <span className="pointer-events-none absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-up" />}
+                </span>
+                <div className="relative">
+                  <IconButton label="내보내기 (HTML · PDF)" d={I_DOWNLOAD} onClick={() => setExportMenu((v) => !v)} disabled={!doc.state.html} />
+                  {exportMenu && menu(() => setExportMenu(false), exportItems, "right-0 w-60")}
+                </div>
+                <IconButton label="전체화면" d={I_FULL} onClick={fullscreen} disabled={!doc.state.html} />
+              </div>
             </>
           )}
         </div>
-        <div className="ml-auto flex items-center">
-          <IconButton label={view === "code" ? "미리보기" : "코드 보기"} d={I_CODE} onClick={() => setView((v) => (v === "code" ? "preview" : "code"))} className="lg:hidden" />
-          <span className="relative">
-            <IconButton label="데이터 새로고침" d={I_REFRESH} onClick={refresh} disabled={refreshing || !doc.state.sources.length} />
-            {anyStale && <span className="pointer-events-none absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-up" />}
-          </span>
-          <IconButton label="HTML 내려받기" d={I_DOWNLOAD} onClick={download} disabled={!doc.state.html} className="hidden lg:flex" />
-          <IconButton label="전체화면" d={I_FULL} onClick={fullscreen} disabled={!doc.state.html} className="hidden lg:flex" />
-        </div>
+        {!wide && (
+          <div className="grid grid-cols-5 gap-1 px-2 pb-2">
+            <Chip d={I_HISTORY} label={head ? `버전 V${head.n}` : "버전"} onClick={() => setVerMenu(true)} disabled={!versions.length} />
+            <Chip d={I_CODE} label={view === "code" ? "미리보기" : "코드"} onClick={() => setView((v) => (v === "code" ? "preview" : "code"))} disabled={!doc.state.html} active={view === "code"} />
+            <Chip d={I_REFRESH} label={refreshing ? "받는 중" : "새로고침"} onClick={refresh} disabled={refreshing || !doc.state.sources.length} dot={anyStale} />
+            <Chip d={I_HOME} label={doc.publishedVer ? `홈 V${doc.publishedVer}` : "홈 게시"} onClick={() => setPubMenu(true)} disabled={!versions.length} active={!!doc.publishedVer} />
+            <Chip d={I_DOWNLOAD} label="내보내기" onClick={() => setExportMenu(true)} disabled={!doc.state.html} />
+            {verMenu && menu(() => setVerMenu(false), verItems)}
+            {pubMenu && menu(() => setPubMenu(false), pubItems)}
+            {exportMenu && menu(() => setExportMenu(false), exportItems)}
+          </div>
+        )}
       </header>
 
       <div className="flex min-h-0 flex-1">
@@ -623,7 +759,12 @@ export default function ReportEditor({ id }: { id: string }) {
             <div className="flex shrink-0 items-center gap-2 border-b border-subtle bg-accent-bg px-3 py-2 text-[12.5px]">
               <span className="font-semibold">V{previewVer.n} 미리보기</span>
               <span className="hidden text-secondary sm:inline">· 지금 데이터로 그렸어요</span>
-              <button onClick={() => restoreVersion(previewVer.n)} className="ml-auto rounded-lg bg-accent px-2.5 py-1 font-semibold text-white">
+              {previewVer.n !== doc.publishedVer && (
+                <button onClick={() => publishVer(previewVer.n)} className="ml-auto rounded-lg px-2.5 py-1 font-semibold text-accent">
+                  이 버전 홈에 게시
+                </button>
+              )}
+              <button onClick={() => restoreVersion(previewVer.n)} className={`${previewVer.n === doc.publishedVer ? "ml-auto " : ""}rounded-lg bg-accent px-2.5 py-1 font-semibold text-white`}>
                 이 버전으로 이어가기
               </button>
               <button onClick={() => setPreviewVer(null)} className="rounded-lg px-2 py-1 text-secondary">
@@ -647,7 +788,9 @@ export default function ReportEditor({ id }: { id: string }) {
               </button>
             </div>
           )}
-          {!shownHtml ? (
+          {running?.live.mode === "doc" && running.live.html ? (
+            <StreamFrame html={running.live.html} className="h-full min-h-0 w-full flex-1" />
+          ) : !shownHtml ? (
             <div className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center">
               {running ? (
                 <>
@@ -682,10 +825,11 @@ export default function ReportEditor({ id }: { id: string }) {
           ) : (
             <ReportFrame html={shownHtml} data={data} onError={previewVer ? undefined : setFrameError} className="h-full min-h-0 w-full flex-1" />
           )}
-          {running && shownHtml && (
+          {running && (shownHtml || running.live.html) && (
             <div className="pointer-events-none absolute left-1/2 top-3 -translate-x-1/2 rounded-full bg-elevated px-3 py-1.5 text-[12px] font-semibold shadow-lg">
               <span className="mr-1.5 inline-block h-2 w-2 animate-pulse rounded-full bg-accent" />
               {PHASE[running.phase] ?? "처리 중"}
+              {running.phase === "html" && running.live.mode === "edit" ? " · 고칠 곳만 바꾸는 중" : ""}
               {running.phase === "html" && running.chars > 0 ? ` · ${running.chars.toLocaleString("ko-KR")}자` : ""}
             </div>
           )}

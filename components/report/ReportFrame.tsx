@@ -8,23 +8,34 @@ export default function ReportFrame({
   data,
   onError,
   className = "",
+  autoHeight = false,
+  minHeight = 200,
+  onReady,
 }: {
   html: string;
   data: FrameData;
   onError?: (message: string) => void;
   className?: string;
+  /** 내용 높이에 맞춤 (홈 탭·썸네일) — 아니면 칸을 채우고 안에서 스크롤 */
+  autoHeight?: boolean;
+  minHeight?: number;
+  /** 처음 다 그렸을 때 (썸네일 동시 로딩 제한용) */
+  onReady?: () => void;
 }) {
   const ref = useRef<HTMLIFrameElement>(null);
   const [src, setSrc] = useState<{ html: string; doc: string; gen: number } | null>(null);
   const gen = useRef(0);
   const [failed, setFailed] = useState<string | null>(null);
+  const [height, setHeight] = useState<number | null>(null);
   const loads = useRef(0);
   const rendered = useRef(false);
   const dataRef = useRef(data);
   const onErrorRef = useRef(onError);
+  const onReadyRef = useRef(onReady);
   useEffect(() => {
     onErrorRef.current = onError;
-  }, [onError]);
+    onReadyRef.current = onReady;
+  }, [onError, onReady]);
 
   // HTML 이 바뀌면 문서를 새로 만든다 (그때의 데이터로)
   useEffect(() => {
@@ -65,7 +76,11 @@ export default function ReportFrame({
     const onMsg = (e: MessageEvent) => {
       if (!ref.current || e.source !== ref.current.contentWindow) return;
       const m = (e.data ?? {}) as { type?: string; message?: string; render?: boolean };
-      if (m.type === "ds-ready") rendered.current = !!m.render;
+      if (m.type === "ds-ready") {
+        rendered.current = !!m.render;
+        onReadyRef.current?.();
+      }
+      else if (m.type === "ds-size" && typeof (m as { h?: unknown }).h === "number") setHeight(Math.min(20000, (m as { h: number }).h));
       else if (m.type === "ds-error" && m.message) onErrorRef.current?.(m.message);
     };
     window.addEventListener("message", onMsg);
@@ -84,6 +99,7 @@ export default function ReportFrame({
       allow="camera 'none'; microphone 'none'; geolocation 'none'; payment 'none'; usb 'none'; clipboard-read 'none'; clipboard-write 'none'; display-capture 'none'"
       srcDoc={src.doc}
       className={`block border-0 bg-base ${className}`}
+      style={autoHeight ? { height: Math.max(minHeight, height ?? minHeight) } : undefined}
       onLoad={() => {
         loads.current += 1;
         if (loads.current > 1) return setFailed("결과물이 다른 페이지로 이동하려 해서 닫았어요.");
