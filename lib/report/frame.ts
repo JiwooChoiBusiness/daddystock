@@ -29,7 +29,42 @@ export function readTheme(): Theme {
   return Object.fromEntries(THEME_MAP.map(([to, from]) => [to, cs.getPropertyValue(from).trim()]));
 }
 
-const FONT = '"Pretendard Variable",Pretendard,-apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo","Malgun Gothic",system-ui,sans-serif';
+// 기본 글꼴 Pretendard — iframe 은 외부 글꼴을 못 받으니(CSP) 부모가 woff2 를 받아 넘기고, 안에서 FontFace 로 등록한다
+const FONT = 'Pretendard,"Pretendard Variable",-apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo","Malgun Gothic",system-ui,sans-serif';
+const FONT_FILES: [number, string][] = [
+  [400, "/fonts/pretendard/Pretendard-Regular.subset.woff2"],
+  [600, "/fonts/pretendard/Pretendard-SemiBold.subset.woff2"],
+  [700, "/fonts/pretendard/Pretendard-Bold.subset.woff2"],
+];
+export type FontData = { weight: number; data: ArrayBuffer }[];
+let fontsP: Promise<FontData> | null = null;
+/** Pretendard woff2 3가지 굵기 (한 번만 받아 둠, 실패하면 빈 목록 — 기본 글꼴로) */
+export function loadFonts(): Promise<FontData> {
+  if (!fontsP) {
+    fontsP = Promise.all(
+      FONT_FILES.map(([weight, url]) =>
+        fetch(url)
+          .then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(String(r.status)))))
+          .then((data) => ({ weight, data }))
+      )
+    ).catch(() => {
+      fontsP = null;
+      return [];
+    });
+  }
+  return fontsP;
+}
+/** 내려받기용: 글꼴을 data: 주소로 문서 안에 넣는 @font-face */
+export function fontCss(fonts: FontData): string {
+  return fonts
+    .map((f) => {
+      let bin = "";
+      const bytes = new Uint8Array(f.data);
+      for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+      return `@font-face{font-family:Pretendard;font-weight:${f.weight};font-display:swap;src:url(data:font/woff2;base64,${btoa(bin)}) format("woff2")}`;
+    })
+    .join("");
+}
 const safeCss = (v: string) => v.replace(/[;{}<>]/g, "");
 const baseCss = (t: Theme) =>
   `:root{${Object.entries(t)
@@ -88,11 +123,12 @@ A.chart=function(target,config){var el=typeof target==='string'?D.getElementById
 function run(fn){try{fn();}catch(e){post({type:'ds-error',message:String((e&&e.message)||e).slice(0,300)});}}
 A.render=function(fn){if(typeof fn!=='function')return;renders.push(fn);if(ready)run(fn);};
 W.DS=A;
-if(W.Chart&&W.Chart.defaults){W.Chart.defaults.font.family=getComputedStyle(D.documentElement).fontFamily||'sans-serif';W.Chart.defaults.color=cv('--text2','#8b95a1');W.Chart.defaults.borderColor=cv('--border','#2a2e37');}
+if(W.Chart&&W.Chart.defaults){W.Chart.defaults.font.family='Pretendard,-apple-system,"Apple SD Gothic Neo","Malgun Gothic",sans-serif';W.Chart.defaults.color=cv('--text2','#8b95a1');W.Chart.defaults.borderColor=cv('--border','#2a2e37');}
 W.addEventListener('error',function(e){post({type:'ds-error',message:String((e&&e.message)||'error').slice(0,300)});});
 W.addEventListener('unhandledrejection',function(e){post({type:'ds-error',message:String((e&&e.reason&&e.reason.message)||(e&&e.reason)||'error').slice(0,300)});});
 D.addEventListener('click',function(e){var a=e.target&&e.target.closest?e.target.closest('a,area,[href]'):null;if(!a)return;var v=String(a.getAttribute('href')||'');if(v.charAt(0)!=='#')e.preventDefault();},true);
-W.addEventListener('message',function(e){if(!inFrame||e.source!==W.parent)return;var m=e.data||{};if(m.type==='ds-data'){setData(m.data);if(!renders.length){post({type:'ds-norender'});return;}charts.forEach(function(c){try{c.destroy();}catch(err){}});charts=[];renders.forEach(run);post({type:'ds-rendered'});}});
+function loadFonts(list){if(!W.FontFace||!D.fonts)return;var jobs=[];(list||[]).forEach(function(f){try{var face=new W.FontFace('Pretendard',f.data,{weight:String(f.weight||400),style:'normal'});D.fonts.add(face);jobs.push(face.load());}catch(e){}});Promise.all(jobs).then(function(){charts.forEach(function(c){try{c.update('none');}catch(e){}});},function(){});}
+W.addEventListener('message',function(e){if(!inFrame||e.source!==W.parent)return;var m=e.data||{};if(m.type==='ds-fonts'){loadFonts(m.fonts);return;}if(m.type==='ds-data'){setData(m.data);if(!renders.length){post({type:'ds-norender'});return;}charts.forEach(function(c){try{c.destroy();}catch(err){}});charts=[];renders.forEach(run);post({type:'ds-rendered'});}});
 D.addEventListener('DOMContentLoaded',function(){ready=true;renders.slice().forEach(run);post({type:'ds-ready',render:renders.length>0});});
 })();`;
 
@@ -111,12 +147,13 @@ export function loadChartJs(): Promise<string> {
 }
 
 /** 완성 문서 */
-export function buildDoc(html: string, data: FrameData, theme: Theme, chartJs: string): string {
+export function buildDoc(html: string, data: FrameData, theme: Theme, chartJs: string, embeddedFonts = ""): string {
   const chart = chartJs.replace(/\/\/# sourceMappingURL=\S*\s*$/, "").replace(/<\/script/gi, "<\\/script");
   return (
     '<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8">' +
     `<meta http-equiv="Content-Security-Policy" content="${CSP}">` +
     '<meta name="viewport" content="width=device-width,initial-scale=1">' +
+    (embeddedFonts ? `<style>${embeddedFonts}</style>` : "") +
     `<style>${baseCss(theme)}</style>` +
     (chart ? `<script>${chart}</script>` : "") +
     `<script type="application/json" id="ds-data">${safeJson(data)}</script>` +

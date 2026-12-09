@@ -5,7 +5,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import ReportFrame from "./ReportFrame";
-import { buildDoc, frameData, loadChartJs, readTheme } from "@/lib/report/frame";
+import { buildDoc, fontCss, frameData, loadChartJs, loadFonts, readTheme } from "@/lib/report/frame";
 import type { ReportDoc, ReportMessage, Snap, Source, TraceEntry, TurnEvent } from "@/lib/report/types";
 
 const PHASE: Record<string, string> = {
@@ -363,8 +363,8 @@ export default function ReportEditor({ id }: { id: string }) {
 
   async function download() {
     if (!doc?.state.html || !data) return;
-    const cj = await loadChartJs().catch(() => "");
-    const blob = new Blob([buildDoc(doc.state.html, data, readTheme(), cj)], { type: "text/html;charset=utf-8" });
+    const [cj, fonts] = await Promise.all([loadChartJs().catch(() => ""), loadFonts()]);
+    const blob = new Blob([buildDoc(doc.state.html, data, readTheme(), cj, fontCss(fonts))], { type: "text/html;charset=utf-8" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;

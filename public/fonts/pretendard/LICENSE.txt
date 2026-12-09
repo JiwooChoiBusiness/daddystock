@@ -1,0 +1,2 @@
+Pretendard (https://github.com/orioncactus/pretendard) — SIL Open Font License 1.1
+리포트 대시보드(격리된 미리보기 안)의 기본 글꼴로 사용. 자주 쓰는 한글 2,350자 + 영문 부분 글꼴(woff2-subset).

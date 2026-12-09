@@ -1,7 +1,7 @@
 "use client";
 // 대시보드 미리보기 — 격리된 iframe(srcdoc, sandbox="allow-scripts"). HTML 이 바뀌면 새로 만들고, 데이터만 바뀌면 ds-data 로 다시 그리게 함.
 import { useEffect, useRef, useState } from "react";
-import { buildDoc, loadChartJs, readTheme, SANDBOX, type FrameData } from "@/lib/report/frame";
+import { buildDoc, loadChartJs, loadFonts, readTheme, SANDBOX, type FrameData } from "@/lib/report/frame";
 
 export default function ReportFrame({
   html,
@@ -86,7 +86,10 @@ export default function ReportFrame({
       className={`block border-0 bg-base ${className}`}
       onLoad={() => {
         loads.current += 1;
-        if (loads.current > 1) setFailed("결과물이 다른 페이지로 이동하려 해서 닫았어요.");
+        if (loads.current > 1) return setFailed("결과물이 다른 페이지로 이동하려 해서 닫았어요.");
+        // 기본 글꼴 Pretendard 넘기기 (iframe 은 외부 글꼴을 못 받음)
+        const w = ref.current?.contentWindow;
+        loadFonts().then((fonts) => fonts.length && w?.postMessage({ type: "ds-fonts", fonts }, "*"));
       }}
     />
   );
