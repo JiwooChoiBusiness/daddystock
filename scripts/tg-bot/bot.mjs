@@ -58,7 +58,16 @@ async function tg(method, body) {
 async function say(text) {
   if (!state.chatId) return;
   for (let i = 0; i < text.length; i += 3900) {
-    await tg("sendMessage", { chat_id: state.chatId, text: text.slice(i, i + 3900) }).catch((e) => log("보내기 실패", e.message));
+    // 일시적인 네트워크 오류는 몇 번 다시 시도
+    for (let attempt = 1; attempt <= 4; attempt++) {
+      try {
+        await tg("sendMessage", { chat_id: state.chatId, text: text.slice(i, i + 3900) });
+        break;
+      } catch (e) {
+        log(`보내기 실패 (${attempt}/4)`, e.message);
+        if (attempt < 4) await new Promise((r) => setTimeout(r, 2000 * attempt));
+      }
+    }
   }
 }
 
@@ -145,13 +154,21 @@ async function startTask(text) {
     const co = git("checkout", state.branch);
     if (!co.ok) return say(`작업 브랜치로 못 바꿨어요: ${co.out.slice(0, 300)}`);
   }
-  await say(`작업 시작했어요 (브랜치 ${state.branch}). 끝나면 보고할게요.`);
+  await say("받았어요, 처리 중이에요.");
   log("작업 시작", text.slice(0, 120));
   const r = await runClaude(text);
   const commits = ahead();
+  log("작업 끝", r.ok ? "ok" : "fail", commits ? "커밋 있음" : "커밋 없음");
+  if (!commits && clean()) {
+    // 파일을 바꾸지 않은 대화·질문: 작업 브랜치를 치우고 답만
+    git("checkout", "--detach", "origin/main");
+    git("branch", "-D", state.branch);
+    state.branch = null;
+    saveState();
+    return say(r.text);
+  }
   const stat = git("diff", "--stat", "origin/main").out.split("\n").slice(-1)[0] ?? "";
-  log("작업 끝", r.ok ? "ok" : "fail");
-  await say(`${r.text}\n\n— 브랜치 ${state.branch}${commits ? `\n커밋:\n${commits}` : "\n(커밋 없음)"}${stat ? `\n${stat}` : ""}\n\n배포: /deploy · 버리기: /discard · 이어서 지시하면 같은 브랜치에 쌓여요`);
+  await say(`${r.text}\n\n— 브랜치 ${state.branch}${commits ? `\n커밋:\n${commits}` : "\n(커밋 안 된 변경 있음)"}${stat ? `\n${stat}` : ""}\n\n배포: /deploy · 버리기: /discard · 이어서 지시하면 같은 브랜치에 쌓여요`);
 }
 
 function check(cmd, args) {
