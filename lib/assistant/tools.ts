@@ -993,101 +993,107 @@ export const TOOL_IMPL: Record<string, Impl> = {
 // ───────── Gemini function declarations ─────────
 const S = (type: string, description: string, extra: Record<string, unknown> = {}) => ({ type, description, ...extra });
 const MARKET = S("STRING", "시장 (기본 ALL)", { enum: ["KOSPI", "KOSDAQ", "ALL"] });
-const ML = S("STRING", "ML 등급 필터: top=ML 상위 10%, caution=ML 주의 하위 10%, any=전체 (기본)", { enum: ["top", "caution", "any"] });
-const DAYS = S("INTEGER", "정확히 며칠 연속인지 (2~5)");
-const LIMIT = S("INTEGER", "표에 담을 최대 종목 수 (기본 10, 최대 20). 통계는 전체 기준");
-const INVESTOR = S("STRING", "individual=개인, foreign=외국인, institution=기관, foreignInst=외국인+기관 동시", {
+const ML = S("STRING", "ML 등급 (top 상위 10%, caution 주의 10%, any 전체=기본)", { enum: ["top", "caution", "any"] });
+const DAYS = S("INTEGER", "정확히 며칠 연속 (2~5)");
+const LIMIT = S("INTEGER", "표 종목 수 (기본 10, 최대 20; 통계는 전체)");
+const INVESTOR = S("STRING", "individual 개인, foreign 외국인, institution 기관, foreignInst 외국인+기관 동시", {
   enum: ["individual", "foreign", "institution", "foreignInst"],
 });
+const SIDE = S("STRING", "buy 순매수(기본), sell 순매도", { enum: ["buy", "sell"] });
+const PERIOD = S("INTEGER", "최근 N거래일 (1주≈5, 1달≈21, 3달≈63, 6달≈125, 1년≈250)");
+const STOCK = S("STRING", "종목명 또는 6자리 코드");
+// 이름만으로 뜻이 분명한 조건은 설명 없이 (보내는 글자 수 줄이기)
+const N = { type: "NUMBER" };
+const I = { type: "INTEGER" };
+const B = { type: "BOOLEAN" };
+const T = { type: "STRING" };
 
 export const TOOL_DECLS = [
   {
     name: "find_streak_movers",
-    description: "국장 개별주 중 '정확히 N거래일 연속' 상승/하락 종목. 묶음 통계(시장별 수, 오늘 평균 등락, 하락 비중, ML 분포)와 과거 같은 신호 뒤 성과(history) 포함",
-    parameters: { type: "OBJECT", properties: { direction: S("STRING", "up=연속 상승, down=연속 하락", { enum: ["up", "down"] }), days: DAYS, market: MARKET, ml: ML, limit: LIMIT }, required: ["direction", "days"] },
+    description: "정확히 N거래일 연속 상승/하락 종목 + 묶음 통계·과거 성과",
+    parameters: { type: "OBJECT", properties: { direction: S("STRING", "up 상승, down 하락", { enum: ["up", "down"] }), days: DAYS, market: MARKET, ml: ML, limit: LIMIT }, required: ["direction", "days"] },
   },
   {
     name: "find_investor_streaks",
-    description: "투자자별 '정확히 N거래일 연속' 순매수/순매도 종목 (금액 기준). 묶음 통계·누적 순매수 합·과거 성과(3·5일, 개별 투자자만) 포함",
-    parameters: { type: "OBJECT", properties: { investor: INVESTOR, side: S("STRING", "buy=순매수, sell=순매도", { enum: ["buy", "sell"] }), days: DAYS, market: MARKET, ml: ML, limit: LIMIT }, required: ["investor", "side", "days"] },
+    description: "투자자별 정확히 N거래일 연속 순매수/순매도 종목(금액 기준) + 누적액·과거 성과",
+    parameters: { type: "OBJECT", properties: { investor: INVESTOR, side: SIDE, days: DAYS, market: MARKET, ml: ML, limit: LIMIT }, required: ["investor", "side", "days"] },
   },
   {
     name: "find_reversal_patterns",
-    description: "최근 3거래일 반등 패턴(종가선): ① -N% 이상 하락 → ② 더 작은 하락 → ③ 상승하며 ①의 종가 위 마감",
-    parameters: { type: "OBJECT", properties: { minDrop: S("INTEGER", "①의 최소 하락폭 % (3, 5, 7 중)"), market: MARKET, ml: ML, limit: LIMIT }, required: [] },
+    description: "최근 3일 반등 패턴: ① -N% 이상 하락 → ② 더 작은 하락 → ③ 상승해 ①의 종가 위 마감",
+    parameters: { type: "OBJECT", properties: { minDrop: S("INTEGER", "①의 최소 하락폭 % (3, 5, 7)"), market: MARKET, ml: ML, limit: LIMIT }, required: [] },
   },
   {
     name: "screen_stocks",
-    description:
-      "만능 검색: 여러 조건을 동시에(AND) 만족하는 종목을 한 번에 찾고 원하는 지표로 정렬. 조건이 2개 이상 섞인 질문은 반드시 이 도구 한 번으로. 예: 외국인 3일 연속 순매수 + 최근 3개월(63거래일) 수익률 20% 이상 + 기간 평균 거래대금 100억 이상, 3개월 수익률 순. 쓰지 않는 조건은 비워 둬",
+    description: "만능 검색: 여러 조건을 모두(AND) 만족하는 종목을 찾아 정렬. 조건이 2개 이상이면 이 도구 한 번으로. 안 쓰는 조건은 비워 둬",
     parameters: {
       type: "OBJECT",
       properties: {
         priceDirection: S("STRING", "가격 연속 방향", { enum: ["up", "down"] }),
         priceDays: S("INTEGER", "가격 정확히 N일 연속 (2~5)"),
         investor: INVESTOR,
-        investorSide: S("STRING", "buy=순매수, sell=순매도", { enum: ["buy", "sell"] }),
+        investorSide: SIDE,
         investorDays: S("INTEGER", "수급 정확히 N일 연속 (2~5)"),
         reversalMinDrop: S("INTEGER", "반등 패턴 ① 최소 하락폭 (3, 5, 7)"),
-        periodDays: S("INTEGER", "기간 수익률 계산 기간 (최근 거래일 5~250; 1주≈5, 1개월≈21, 3개월≈63, 6개월≈125, 1년≈250)"),
-        periodFrom: S("STRING", "기간 수익률 달력 시작일 YYYY-MM-DD ('11월' 같은 달력 기간일 때, periodDays 대신)"),
-        periodTo: S("STRING", "기간 수익률 달력 끝 YYYY-MM-DD"),
-        minPeriodReturnPct: S("NUMBER", "기간 수익률 최소 % (예: 20 = +20% 이상, -10 = -10% 이상)"),
-        maxPeriodReturnPct: S("NUMBER", "기간 수익률 최대 % (예: -20 = 20% 넘게 하락한 것만)"),
-        minAvgTradeValueEok: S("INTEGER", "기간(periodDays, 없으면 20거래일) 평균 일 거래대금 최소 (억원)"),
-        minTradeValueEok: S("INTEGER", "오늘 거래대금 최소 (억원)"),
+        periodDays: PERIOD,
+        periodFrom: S("STRING", "기간 달력 시작 YYYY-MM-DD (periodDays 대신)"),
+        periodTo: T,
+        minPeriodReturnPct: N,
+        maxPeriodReturnPct: N,
+        minAvgTradeValueEok: S("INTEGER", "기간 평균 일 거래대금 최소 (억)"),
+        minTradeValueEok: I,
         todayChange: S("STRING", "오늘 상승/하락만", { enum: ["up", "down"] }),
-        industry: S("STRING", "업종 (KRX 업종 분류, 예: 전기·전자, 반도체, 제약, 화학, 운송장비·부품). 일부만 써도 됨"),
-        minPer: S("NUMBER", "PER 최소"),
-        maxPer: S("NUMBER", "PER 최대 (예: 10 = PER 10 이하, 적자 종목은 제외)"),
-        minPbr: S("NUMBER", "PBR 최소"),
-        maxPbr: S("NUMBER", "PBR 최대 (예: 1 = 장부가 이하)"),
-        minDividendYield: S("NUMBER", "배당수익률 최소 %"),
-        aboveMa: S("INTEGER", "종가가 이 이동평균선 위 (20, 60, 120)"),
-        belowMa: S("INTEGER", "종가가 이 이동평균선 아래 (20, 60, 120)"),
-        minRsi: S("NUMBER", "RSI(14) 최소 (예: 70 = 과열)"),
-        maxRsi: S("NUMBER", "RSI(14) 최대 (예: 30 = 과매도)"),
-        minVolumeRatio: S("NUMBER", "오늘 거래대금이 직전 20일 평균의 몇 배 이상 (거래량 급증, 예: 3)"),
-        near52wHighPct: S("NUMBER", "52주 최고가 대비 몇 % 이내 (예: 5)"),
-        newHigh52w: S("BOOLEAN", "오늘 52주 신고가"),
-        newLow52w: S("BOOLEAN", "오늘 52주 신저가"),
-        minTodayChangePct: S("NUMBER", "오늘 등락률 최소 %"),
-        maxTodayChangePct: S("NUMBER", "오늘 등락률 최대 %"),
-        maCross: S("STRING", "이동평균선 교차: golden=단기선이 장기선을 위로 뚫음(골든크로스), dead=아래로(데드크로스). '5일선과 20일선 교차'", { enum: ["golden", "dead"] }),
-        maFast: S("INTEGER", "교차 단기선 (5 또는 20, 기본 5)"),
-        maSlow: S("INTEGER", "교차 장기선 (20, 60, 120, 기본 20)"),
-        crossWithinDays: S("INTEGER", "교차가 오늘 포함 최근 며칠 안 (기본 1=오늘, 최대 10)"),
-        maTurn: S("STRING", "이동평균선 방향 전환: up=내리던 선이 오늘 고개를 듦('20일선이 저점'), down=오르던 선이 꺾임", { enum: ["up", "down"] }),
-        maTurnPeriod: S("INTEGER", "방향 전환 볼 이평선 (5, 20, 60, 기본 20)"),
-        priorDays: S("INTEGER", "'N일 동안 X% 하락 후 오늘…'의 N: 어제까지 N거래일 (오늘 제외)"),
+        minTodayChangePct: N,
+        maxTodayChangePct: N,
+        industry: S("STRING", "KRX 업종 (일부만 써도 됨, 예: 전기·전자, 반도체, 제약)"),
+        minPer: N,
+        maxPer: S("NUMBER", "PER 최대 (적자 제외)"),
+        minPbr: N,
+        maxPbr: N,
+        minDividendYield: N,
+        aboveMa: S("INTEGER", "종가가 이 이평선 위 (20, 60, 120)"),
+        belowMa: S("INTEGER", "종가가 이 이평선 아래 (20, 60, 120)"),
+        minRsi: N,
+        maxRsi: N,
+        near52wHighPct: S("NUMBER", "52주 최고가 대비 몇 % 이내"),
+        newHigh52w: B,
+        newLow52w: B,
+        maCross: S("STRING", "이평선 교차: golden 골든크로스, dead 데드크로스", { enum: ["golden", "dead"] }),
+        maFast: S("INTEGER", "교차 단기선 (5, 20; 기본 5)"),
+        maSlow: S("INTEGER", "교차 장기선 (20, 60, 120; 기본 20)"),
+        crossWithinDays: S("INTEGER", "교차가 오늘 포함 최근 며칠 안 (기본 1)"),
+        maTurn: S("STRING", "이평선 방향 전환: up 내리다 고개 듦, down 오르다 꺾임", { enum: ["up", "down"] }),
+        maTurnPeriod: S("INTEGER", "방향 전환 이평선 (5, 20, 60; 기본 20)"),
+        priorDays: S("INTEGER", "어제까지 N거래일 (오늘 제외) — 'N일 동안 X% 하락 후 오늘…'"),
         minPriorReturnPct: S("NUMBER", "어제까지 N거래일 등락 최소 %"),
-        maxPriorReturnPct: S("NUMBER", "어제까지 N거래일 등락 최대 % (예: -20 = 20% 이상 하락한 것만)"),
-        priorDownStreak: S("INTEGER", "어제까지 N일 이상 연속 하락 ('3일 연속 하락 후 오늘 상승' → 3 + todayChange=up)"),
-        priorUpStreak: S("INTEGER", "어제까지 N일 이상 연속 상승"),
-        lowestInDays: S("INTEGER", "오늘 장중 저가가 최근 N거래일 중 최저 ('10일 중 오늘이 가장 저점')"),
-        highestInDays: S("INTEGER", "오늘 장중 고가가 최근 N거래일 중 최고"),
-        candle: S("STRING", "오늘 봉: bullish=양봉(종가>시가), bearish=음봉", { enum: ["bullish", "bearish"] }),
-        prevCandle: S("STRING", "어제 봉 ('음봉 후 오늘 상승' → bearish + todayChange=up)", { enum: ["bullish", "bearish"] }),
-        minBodyPct: S("NUMBER", "오늘 몸통(시가→종가) 크기 최소 % (장대양봉·장대음봉, 예: 5)"),
-        minUpperWickPct: S("NUMBER", "윗꼬리 최소 % — 장중 올랐다가 밀린 폭 ('오늘 상승 후 하락한 종목', 예: 3)"),
-        minLowerWickPct: S("NUMBER", "아랫꼬리 최소 % — 장중 빠졌다가 회복한 폭"),
-        minGapPct: S("NUMBER", "시가 갭 최소 % (갭 상승, 예: 3)"),
-        maxGapPct: S("NUMBER", "시가 갭 최대 % (갭 하락, 예: -3)"),
-        volumeBasis: S("STRING", "배수 기준: volume=거래량, value=거래대금(기본). 질문에 '거래량'이면 volume", { enum: ["volume", "value"] }),
-        minVolRatio: S("NUMBER", "오늘 거래량(또는 거래대금)이 직전 20일 평균의 몇 배 이상 — 범위 질문('5~9배')일 때"),
-        maxVolRatio: S("NUMBER", "…몇 배 이하"),
-        volumeDownDays: S("INTEGER", "거래량이 오늘까지 N일 연속 줄어듦"),
-        volumeUpDays: S("INTEGER", "거래량이 오늘까지 N일 연속 늘어남"),
-        netDays: S("INTEGER", "투자자 순매수 금액 조건의 기간: 1=오늘(기본), N=최근 N거래일 합"),
-        minForeignNetEok: S("NUMBER", "외국인 순매수 금액 최소 (억원). '외국인과 기관이 동시에 100억 이상' → 외국인 100, 기관 100"),
-        minInstNetEok: S("NUMBER", "기관 순매수 금액 최소 (억원)"),
-        minIndividualNetEok: S("NUMBER", "개인 순매수 금액 최소 (억원)"),
-        minForeignInstNetEok: S("NUMBER", "외국인+기관 순매수 합 최소 (억원)"),
-        maxForeignNetEok: S("NUMBER", "외국인 순매수 금액 최대 (억원, 순매도는 음수 예: -50)"),
-        maxInstNetEok: S("NUMBER", "기관 순매수 금액 최대 (억원, 순매도는 음수)"),
+        maxPriorReturnPct: N,
+        priorDownStreak: S("INTEGER", "어제까지 N일 이상 연속 하락"),
+        priorUpStreak: I,
+        lowestInDays: S("INTEGER", "오늘 장중 저가가 최근 N거래일 최저"),
+        highestInDays: I,
+        candle: S("STRING", "오늘 봉 (bullish 양봉, bearish 음봉)", { enum: ["bullish", "bearish"] }),
+        prevCandle: S("STRING", "어제 봉", { enum: ["bullish", "bearish"] }),
+        minBodyPct: S("NUMBER", "오늘 몸통 크기 최소 % (장대봉)"),
+        minUpperWickPct: S("NUMBER", "윗꼬리 최소 % (올랐다 밀린 폭)"),
+        minLowerWickPct: S("NUMBER", "아랫꼬리 최소 % (빠졌다 회복한 폭)"),
+        minGapPct: S("NUMBER", "시가 갭 최소 %"),
+        maxGapPct: N,
+        volumeBasis: S("STRING", "배수 기준 (volume 거래량, value 거래대금=기본)", { enum: ["volume", "value"] }),
+        minVolRatio: S("NUMBER", "오늘 / 직전 20일 평균 배수 최소 (거래량 급증)"),
+        maxVolRatio: N,
+        volumeDownDays: S("INTEGER", "거래량 오늘까지 N일 연속 감소"),
+        volumeUpDays: I,
+        netDays: S("INTEGER", "순매수 금액 기간: 1 오늘(기본), N 최근 N일 합"),
+        minForeignNetEok: S("NUMBER", "외국인 순매수 최소 (억)"),
+        minInstNetEok: N,
+        minIndividualNetEok: N,
+        minForeignInstNetEok: S("NUMBER", "외국인+기관 합 최소 (억)"),
+        maxForeignNetEok: S("NUMBER", "외국인 순매수 최대 (억, 순매도는 음수)"),
+        maxInstNetEok: N,
         market: MARKET,
         ml: ML,
-        sortBy: S("STRING", "정렬: changeDesc=오늘 상승률(기본), changeAsc=오늘 하락률, tradeValue=오늘 거래대금, periodDesc=기간 수익률 높은 순, periodAsc=기간 수익률 낮은 순, avgTradeValue=기간 평균 거래대금, investorNet=투자자 누적 순매수(도) 금액 큰 순", {
+        sortBy: S("STRING", "정렬 (기본 changeDesc 오늘 상승률)", {
           enum: ["changeDesc", "changeAsc", "tradeValue", "periodDesc", "periodAsc", "avgTradeValue", "investorNet"],
         }),
         limit: LIMIT,
@@ -1097,21 +1103,20 @@ export const TOOL_DECLS = [
   },
   {
     name: "get_stock",
-    description: "한 종목 깊이 보기: 업종, PER·PBR·배당, 오늘 시세·평소 대비 거래대금, 가격 연속일수, 5·20·60·120일·1년 수익률, 5·20·60·120일선 이격, RSI, 52주 고점·저점, 20일 변동성, 최근 6일 종가·투자자별 순매수, 투자자별 20일 누적·연속일수, 반등 패턴, ML 등급",
-    parameters: { type: "OBJECT", properties: { query: S("STRING", "종목명 또는 6자리 종목코드") }, required: ["query"] },
+    description: "한 종목 자세히: 업종·밸류, 시세·거래대금, 기간 수익률·이평선·RSI·52주, 투자자별 수급, ML 등급",
+    parameters: { type: "OBJECT", properties: { query: STOCK }, required: ["query"] },
   },
   {
     name: "rank_period_returns",
-    description:
-      "기간 수익률 순위: 최근 N거래일 또는 달력 기간(fromDate~toDate, 예: 11월 한 달) 동안 가장 많이 오른(또는 내린) 종목. 기본으로 기간 평균 거래대금 10억 미만은 제외. 같은 시장 전체 중앙값(비교 기준) 포함",
+    description: "기간 수익률 순위 (최근 N거래일 또는 달력 기간). 기본으로 기간 평균 거래대금 10억 미만 제외",
     parameters: {
       type: "OBJECT",
       properties: {
-        days: S("INTEGER", "최근 N거래일 (5~250; 1주≈5, 1개월≈21, 3개월≈63, 6개월≈125, 1년≈250). 달력 기간이면 비우고 fromDate·toDate 사용"),
-        fromDate: S("STRING", "달력 기간 시작일 YYYY-MM-DD (예: '11월' → 2026-11-01, '지난주' → 그 주 월요일). 주면 days보다 우선"),
-        toDate: S("STRING", "달력 기간 끝 YYYY-MM-DD (예: '11월' → 2026-11-30). 비우면 최신 데이터까지"),
-        direction: S("STRING", "up=상승률 높은 순(기본), down=하락률 큰 순", { enum: ["up", "down"] }),
-        minAvgTradeValueEok: S("INTEGER", "기간 평균 일 거래대금 최소 (억원). 비우면 기본 10억 (거래 적은 종목 제외), 0이면 전체"),
+        days: PERIOD,
+        fromDate: S("STRING", "달력 기간 시작 YYYY-MM-DD (days보다 우선)"),
+        toDate: S("STRING", "달력 기간 끝 YYYY-MM-DD"),
+        direction: S("STRING", "up 상승률 순(기본), down 하락률 순", { enum: ["up", "down"] }),
+        minAvgTradeValueEok: S("INTEGER", "기간 평균 일 거래대금 최소 (억; 기본 10, 0이면 전체)"),
         market: MARKET,
         ml: ML,
         limit: LIMIT,
@@ -1121,14 +1126,13 @@ export const TOOL_DECLS = [
   },
   {
     name: "sector_summary",
-    description:
-      "업종(KRX 업종 분류) 요약. industry를 주면 그 업종의 종목 수·평균 등락·상승 비율·거래대금·외국인/기관 순매수·20일 수익률 중앙값과 종목 목록, 안 주면 업종별 순위. '반도체 어때?', '어느 업종이 많이 올랐어?'",
+    description: "업종(KRX 분류) 요약. industry를 주면 그 업종 통계·종목, 비우면 업종 순위",
     parameters: {
       type: "OBJECT",
       properties: {
-        industry: S("STRING", "업종 이름 일부 (예: 반도체, 전기·전자, 제약, 2차전지는 '전기제품'·'화학' 등 KRX 분류로)"),
+        industry: S("STRING", "업종 이름 일부"),
         market: MARKET,
-        sortBy: S("STRING", "업종 순위 정렬: changeDesc=오늘 평균 등락 높은 순(기본), changeAsc=낮은 순, tradeValue=거래대금, ret20=20일 수익률", { enum: ["changeDesc", "changeAsc", "tradeValue", "ret20"] }),
+        sortBy: S("STRING", "업종 순위 정렬 (기본 changeDesc)", { enum: ["changeDesc", "changeAsc", "tradeValue", "ret20"] }),
         limit: LIMIT,
       },
       required: [],
@@ -1136,26 +1140,25 @@ export const TOOL_DECLS = [
   },
   {
     name: "index_status",
-    description: "지수(코스피·코스닥·코스피200·코스닥150, 업종 지수) 종가·오늘 등락·5/20/60일 수익률과 최근 6일 흐름",
+    description: "지수(코스피·코스닥 등) 종가·등락·5/20/60일 수익률·최근 흐름",
     parameters: {
       type: "OBJECT",
       properties: {
-        names: S("STRING", "지수 이름 (쉼표로 여러 개, 예: '코스피, 코스닥' 또는 '코스피 200'). 비우면 대표 지수 4개"),
-        days: S("INTEGER", "추가로 볼 기간 수익률 (거래일, 예: 120)"),
+        names: S("STRING", "지수 이름 (쉼표로 여러 개, 비우면 대표 4개)"),
+        days: S("INTEGER", "추가로 볼 기간 수익률 (거래일)"),
       },
       required: [],
     },
   },
   {
     name: "rank_investor_net",
-    description:
-      "투자자 기간 누적 순매수(또는 순매도) 금액 순위 — 연속 여부와 상관없이 기간 합계. '외국인이 한 달 동안 가장 많이 산 종목', '11월 기관 순매도 상위'",
+    description: "투자자 기간 누적 순매수(도) 금액 순위 — 연속 여부와 무관한 기간 합계",
     parameters: {
       type: "OBJECT",
       properties: {
         investor: INVESTOR,
-        side: S("STRING", "buy=순매수 상위(기본), sell=순매도 상위", { enum: ["buy", "sell"] }),
-        days: S("INTEGER", "최근 N거래일 (1~250, 기본 20 = 약 한 달)"),
+        side: SIDE,
+        days: S("INTEGER", "최근 N거래일 (기본 20)"),
         fromDate: S("STRING", "달력 기간 시작 YYYY-MM-DD"),
         toDate: S("STRING", "달력 기간 끝 YYYY-MM-DD"),
         market: MARKET,
@@ -1167,25 +1170,25 @@ export const TOOL_DECLS = [
   },
   {
     name: "compare_stocks",
-    description: "종목 2~5개 나란히 비교: 업종, 종가, 오늘·20일·60일·1년 수익률, 52주 고점 대비, PER·PBR, 외국인·기관 20일 누적 순매수, 변동성, ML 등급",
+    description: "종목 2~5개 나란히 비교 (수익률·52주·밸류·수급·변동성·ML)",
     parameters: {
       type: "OBJECT",
-      properties: { queries: { type: "ARRAY", items: { type: "STRING" }, description: "종목명 또는 6자리 코드 2~5개" } },
+      properties: { queries: { type: "ARRAY", items: { type: "STRING" }, description: "종목명 또는 코드 2~5개" } },
       required: ["queries"],
     },
   },
   {
     name: "get_disclosures",
-    description: "종목의 최근 공시 제목·날짜 (금융감독원·거래소 공시). 공시 내용 해석·전망은 하지 말고 제목·날짜만 전해",
+    description: "종목 최근 공시 제목·날짜 (내용 해석·전망은 하지 마)",
     parameters: {
       type: "OBJECT",
-      properties: { query: S("STRING", "종목명 또는 6자리 코드"), days: S("INTEGER", "최근 며칠 (기본 30, 최대 90)") },
+      properties: { query: STOCK, days: S("INTEGER", "최근 며칠 (기본 30, 최대 90)") },
       required: ["query"],
     },
   },
   {
     name: "market_summary",
-    description: "오늘(마지막 거래일) 장 요약: 시장별 상승·하락 수·평균 등락·거래대금, 거래대금 상위 5, 상승·하락 상위 5, 2~5일 연속 수, 3일 연속 수급 수, 반등 패턴 수, ML 상위·주의 수",
+    description: "오늘 장 요약: 시장별 상승·하락 수, 거래대금·등락 상위, 연속·수급·반등·ML 개수",
     parameters: { type: "OBJECT", properties: {}, required: [] },
   },
 ];
