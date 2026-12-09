@@ -34,8 +34,8 @@ function Section({ title, children }: { title: string; children: React.ReactNode
   );
 }
 
-/** inTab: 홈 탭 안에 있을 때 — 이름(마감 시황)은 탭으로 올라가서 카드에선 날짜만 */
-export default function TodayMarketCard({ inTab = false }: { inTab?: boolean }) {
+/** hideTitle: 화면 제목(마감 시황)이 카드 밖에 따로 있을 때 — 카드에선 날짜만 */
+export default function TodayMarketCard({ hideTitle = false }: { hideTitle?: boolean }) {
   const [t, setT] = useState<TodayMarket | null | "none">(null);
   useEffect(() => {
     let cancelled = false;
@@ -69,7 +69,7 @@ export default function TodayMarketCard({ inTab = false }: { inTab?: boolean }) 
 
   return (
     <section className="rounded-2xl bg-surface p-4">
-      {inTab ? (
+      {hideTitle ? (
         <div className="text-right text-[12px] text-tertiary">{md(t.basDd)} 마감</div>
       ) : (
         <div className="flex items-baseline justify-between">
@@ -80,7 +80,7 @@ export default function TodayMarketCard({ inTab = false }: { inTab?: boolean }) 
 
       {/* 지수 */}
       {t.indices.length > 0 && (
-        <div className={`tabular grid grid-cols-2 gap-2 ${inTab ? "mt-1.5" : "mt-3"}`}>
+        <div className={`tabular grid grid-cols-2 gap-2 ${hideTitle ? "mt-1.5" : "mt-3"}`}>
           {t.indices.map((i) => (
             <div key={i.name} className="rounded-xl bg-base px-3 py-2.5">
               <div className="text-[12px] text-secondary">{i.name}</div>

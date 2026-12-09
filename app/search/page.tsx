@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import type { SearchResult } from "@/lib/types";
 import { hasHangul, searchKrx } from "@/lib/krx/search";
 import { useStorageValue } from "@/lib/hooks/useStorage";
+import WatchlistSection from "@/components/watchlist/WatchlistSection";
 import {
   EMPTY_RECENT,
   RECENT_KEY,
@@ -31,9 +32,7 @@ export default function SearchPage() {
   const [fetchError, setFetchError] = useState<ErrorFor | null>(null);
   const recent = useStorageValue<RecentData>(RECENT_KEY, EMPTY_RECENT);
 
-  useEffect(() => {
-    inputRef.current?.focus();
-  }, []);
+  // 검색 탭은 관심종목도 보여주는 곳이라, 들어올 때 키보드를 띄우지 않음 (입력창을 누르면 검색)
 
   const query = q.trim();
 
@@ -103,9 +102,17 @@ export default function SearchPage() {
             </button>
           )}
         </div>
-        <button onClick={() => router.back()} className="h-12 shrink-0 px-2 text-[15px] text-secondary">
-          취소
-        </button>
+        {q && (
+          <button
+            onClick={() => {
+              setQ("");
+              inputRef.current?.blur();
+            }}
+            className="h-12 shrink-0 px-2 text-[15px] text-secondary"
+          >
+            취소
+          </button>
+        )}
       </div>
 
       {/* 입력 전: 최근 검색 */}
@@ -130,6 +137,9 @@ export default function SearchPage() {
           </div>
         </section>
       )}
+
+      {/* 입력 전: 관심종목 · 최근 본 종목 (홈에서 옮겨 옴) */}
+      {!query && <WatchlistSection onSearch={() => inputRef.current?.focus()} />}
 
       {/* 결과 */}
       <section className="mt-4">
