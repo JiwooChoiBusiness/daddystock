@@ -80,13 +80,15 @@ export interface ReportListItem {
   published?: number | null;
 }
 
-/** 홈에 게시한 대시보드 (계정별, 최대 3개) */
+/** 홈에 게시한 대시보드 (계정별, 최대 6개, 순서 바꿀 수 있음) */
 export interface HomeItem {
   id: string;
   ver: number;
   title: string;
+  summary?: string;
+  updated?: number;
 }
-export const MAX_HOME = 3;
+export const MAX_HOME = 6;
 
 /** 보기 전용 (홈 탭 · 목록 썸네일) */
 export interface ReportView {

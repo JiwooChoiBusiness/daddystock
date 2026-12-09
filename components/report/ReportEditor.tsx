@@ -632,7 +632,7 @@ export default function ReportEditor({ id, auto = false }: { id: string; auto?: 
   );
   const pubItems = (
     <>
-      <p className="px-2.5 pb-1 pt-1 text-[11.5px] text-tertiary">내 홈 위쪽 탭에 떠요 (최대 3개, 계정마다 따로)</p>
+      <p className="px-2.5 pb-1 pt-1 text-[11.5px] text-tertiary">내 홈 내 홈 위쪽 탭에 떠요 (최대 3개, 계정마다 따로)lsquo;내 리포트내 홈 위쪽 탭에 떠요 (최대 3개, 계정마다 따로)rsquo;에 카드로 떠요 (최대 6개, 계정마다 따로)</p>
       {doc.publishedVer && <p className="px-2.5 py-1 text-[12.5px] text-secondary">지금 게시: V{doc.publishedVer}</p>}
       {head && head.n !== doc.publishedVer && (
         <button onClick={() => publishVer(head.n)} className="block w-full rounded-lg px-2.5 py-2.5 text-left font-semibold hover:bg-surface">

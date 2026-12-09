@@ -85,7 +85,7 @@ export async function saveWorkspaces(owner: string, list: string[]): Promise<voi
   await write(wsKey(owner), JSON.stringify([...new Set(list.map((x) => x.trim()).filter(Boolean))].slice(0, 30)));
 }
 
-// ───────── 홈 게시 (계정별, 최대 3개) ─────────
+// ───────── 홈 게시 (계정별, 최대 6개) ─────────
 
 export async function listHome(owner: string): Promise<HomeItem[]> {
   return parse<HomeItem[]>(await read(homeKey(owner))) ?? [];
@@ -102,6 +102,16 @@ export async function publish(doc: ReportDoc, ver: number): Promise<boolean> {
   await write(homeKey(doc.owner), JSON.stringify(home));
   await saveReport(doc);
   return true;
+}
+
+/** 홈 카드 순서 바꾸기 (목록에 있는 것만, 빠진 것은 뒤에 그대로) */
+export async function reorderHome(owner: string, ids: string[]): Promise<HomeItem[]> {
+  const home = await listHome(owner);
+  const byId = new Map(home.map((x) => [x.id, x]));
+  const next = [...ids.filter((id) => byId.has(id)).map((id) => byId.get(id)!), ...home.filter((x) => !ids.includes(x.id))];
+  const uniq = next.filter((x, i) => next.findIndex((y) => y.id === x.id) === i);
+  await write(homeKey(owner), JSON.stringify(uniq));
+  return uniq;
 }
 
 export async function unpublish(doc: ReportDoc): Promise<void> {

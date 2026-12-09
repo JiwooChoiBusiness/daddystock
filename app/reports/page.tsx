@@ -169,15 +169,11 @@ export default function ReportsPage() {
             <li key={x.id} className="relative rounded-2xl bg-surface p-3">
               <Link href={`/reports/${x.id}`} className="block">
                 <ReportThumb id={x.id} updated={x.updated} />
-                <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
-                  <span className="rounded-md bg-[rgba(43,196,138,0.14)] px-1.5 py-0.5 text-[11px] font-semibold text-[#2bc48a]">대시보드</span>
-                  {x.published ? <span className="rounded-md bg-accent-bg px-1.5 py-0.5 text-[11px] font-semibold text-accent">홈 게시 V{x.published}</span> : null}
-                  {x.ws && ws === ALL && <span className="rounded-md bg-fill px-1.5 py-0.5 text-[11px] text-secondary">{x.ws}</span>}
-                </div>
-                <div className="mt-1.5 truncate pr-8 text-[15px] font-bold">{x.title}</div>
+                <div className="mt-2.5 truncate pr-8 text-[15px] font-bold">{x.title}</div>
                 {x.summary && <p className="mt-1 line-clamp-2 text-[13px] leading-relaxed text-secondary">{x.summary}</p>}
-                <div className="mt-1.5 text-[11.5px] text-tertiary">
-                  {stamp(x.updated)} · 버전 {x.versions}개
+                <div className="mt-1.5 pr-8 text-[11.5px] text-tertiary">
+                  {stamp(x.updated)} · 버전 {x.versions}개{x.published ? ` · 홈 게시 V${x.published}` : ""}
+                  {x.ws && ws === ALL ? ` · ${x.ws}` : ""}
                 </div>
               </Link>
               <button onClick={() => setMenu((m) => (m === x.id ? null : x.id))} className="absolute bottom-3 right-3 rounded-lg px-2 py-1 text-[15px] text-tertiary hover:bg-fill" aria-label="대시보드 메뉴">

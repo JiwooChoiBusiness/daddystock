@@ -26,7 +26,8 @@ function acquire(): Promise<() => void> {
   });
 }
 
-export default function ReportThumb({ id, updated }: { id: string; updated: number }) {
+/** published: 홈에 게시한 버전으로 (홈 카드) */
+export default function ReportThumb({ id, updated, published = false, height = H }: { id: string; updated: number; published?: boolean; height?: number }) {
   const box = useRef<HTMLDivElement>(null);
   const [visible, setVisible] = useState(false);
   const [view, setView] = useState<ReportView | null | "none">(null);
@@ -54,7 +55,7 @@ export default function ReportThumb({ id, updated }: { id: string; updated: numb
       release.current = rel;
       timer = setTimeout(rel, 12_000); // 늦어도 다음 것에 자리 양보
       if (!alive) return rel();
-      fetch(`/api/report/${id}/view?thumb=1`, { cache: "no-store" })
+      fetch(`/api/report/${id}/view?thumb=1${published ? "&ver=published" : ""}`, { cache: "no-store" })
         .then((r) => (r.ok ? r.json() : Promise.reject()))
         .then((v: ReportView) => alive && setView(v.html ? v : "none"))
         .catch(() => {
@@ -67,14 +68,14 @@ export default function ReportThumb({ id, updated }: { id: string; updated: numb
       clearTimeout(timer);
       release.current?.();
     };
-  }, [visible, id, updated]);
+  }, [visible, id, updated, published]);
 
   return (
-    <div ref={box} className="relative overflow-hidden rounded-xl bg-base" style={{ height: H }} aria-hidden>
+    <div ref={box} className="relative overflow-hidden rounded-xl bg-base" style={{ height }} aria-hidden>
       {view && view !== "none" ? (
         <div className="pointer-events-none absolute left-0 top-0 origin-top-left" style={{ width: VIRTUAL_W, transform: `scale(${scale})` }}>
           {/* 내용 높이만큼 그리고 카드에서 잘라 보임 (썸네일 안에 스크롤바가 생기지 않게) */}
-          <ReportFrame html={view.html} data={frameData(view.title, view.sources)} className="w-full" autoHeight minHeight={Math.ceil(H / scale)} onReady={() => release.current?.()} />
+          <ReportFrame html={view.html} data={frameData(view.title, view.sources)} className="w-full" autoHeight minHeight={Math.ceil(height / scale)} onReady={() => release.current?.()} />
         </div>
       ) : view === "none" ? (
         <div className="flex h-full items-center justify-center text-[12px] text-tertiary">아직 화면이 없어요</div>
