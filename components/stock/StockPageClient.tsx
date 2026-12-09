@@ -56,6 +56,7 @@ import StrategyStatsCard from "@/components/signals/StrategyStatsCard";
 import FilterRecommendCard from "@/components/signals/FilterRecommendCard";
 import LevelsSheet from "@/components/levels/LevelsSheet";
 import PositionCard from "@/components/levels/PositionCard";
+import StockInfoTab from "@/components/stock/StockInfoTab";
 
 const INTRADAY_NOTE: Partial<Record<Interval, string>> = {
   "5m": "5분봉은 최근 60일까지 볼 수 있어요 · 이평선 기간은 봉 개수 기준이에요",
@@ -93,11 +94,14 @@ function StockPageInner({ symbol }: { symbol: string }) {
   const krxCode = /^([0-9A-Z]{6})\.(KS|KQ)$/.exec(symbol)?.[1] ?? null;
   const mlAvailable = !!krxCode && interval === "1d";
   const mlOn = mlAvailable && settings.mlOverlay;
+  // 탭: 차트(기본) / 종목 정보(국내 종목만) — 주소에 남겨 뒤로 가기·새로고침에도 유지
+  const tab: "chart" | "info" = krxCode && searchParams.get("tab") === "info" ? "info" : "chart";
+  const mlNeeded = mlOn || (tab === "info" && !!krxCode); // 종목 정보 탭엔 ML 카드를 늘 보여줌
   const mlBase = useMemo(() => {
-    const c = mlOn ? daily.data?.candles : undefined;
+    const c = mlNeeded ? daily.data?.candles : undefined;
     return c && c.length ? { sigma: sigma20(c), close: c[c.length - 1].close } : null;
-  }, [mlOn, daily.data]);
-  const mlGrade = useMlGrade(mlOn ? krxCode : null);
+  }, [mlNeeded, daily.data]);
+  const mlGrade = useMlGrade(mlNeeded ? krxCode : null);
   // 차트 표시: 상위면 ▲ + '5일 뒤 오르면 보통' 점선, 주의면 ▼ + '내리면 보통' 점선 (보통이면 없음)
   const mlHint = useMemo(() => (mlOn ? mlChartHint(mlGrade, mlBase) : null), [mlOn, mlGrade, mlBase]);
 
@@ -269,6 +273,13 @@ function StockPageInner({ symbol }: { symbol: string }) {
     router.replace(`/stock/${encodeURIComponent(symbol)}?${params.toString()}`, { scroll: false });
   }
 
+  function setTab(next: "chart" | "info") {
+    const params = new URLSearchParams(searchParams.toString());
+    if (next === "chart") params.delete("tab");
+    else params.set("tab", next);
+    router.replace(`/stock/${encodeURIComponent(symbol)}?${params.toString()}`, { scroll: false });
+  }
+
   function toggleIndicator(key: keyof DashSettings["indicators"]) {
     updateSettings({
       ...settings,
@@ -355,6 +366,32 @@ function StockPageInner({ symbol }: { symbol: string }) {
           </div>
         ))}
 
+      {/* 탭: 차트 / 종목 정보 (국내 종목만) */}
+      {krxCode && (
+        <div className="mx-5 mt-4 flex rounded-xl bg-surface p-1" role="tablist">
+          {(
+            [
+              ["chart", "차트"],
+              ["info", "종목 정보"],
+            ] as const
+          ).map(([k, label]) => (
+            <button
+              key={k}
+              role="tab"
+              aria-selected={tab === k}
+              onClick={() => setTab(k)}
+              className={`h-9 flex-1 rounded-lg text-[14px] font-semibold ${tab === k ? "bg-base text-primary shadow-sm" : "text-tertiary"}`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {tab === "info" && krxCode && <StockInfoTab code={krxCode} mlCard={<MlChartCard base={mlBase} ml={mlGrade} />} />}
+
+      {tab === "chart" && (
+        <>
       {/* 주기 선택 칩 */}
       <nav className="mt-4 flex gap-1.5 overflow-x-auto px-5 [scrollbar-width:none]">
         {INTERVAL_ORDER.map((iv) => (
@@ -534,6 +571,8 @@ function StockPageInner({ symbol }: { symbol: string }) {
           />
         )}
       </section>
+        </>
+      )}
 
       {toast && (
         <div className="fixed inset-x-0 bottom-20 z-50 flex justify-center px-5">
