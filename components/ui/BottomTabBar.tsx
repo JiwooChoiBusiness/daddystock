@@ -2,6 +2,19 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { useEffect, useState } from "react";
+
+// 리포트 탭: 시험 기간엔 관리자에게만 (서버도 관리자만 허용)
+const REPORT_TAB = {
+  href: "/reports",
+  label: "리포트",
+  icon: (
+    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+      <rect x="3.5" y="3.5" width="17" height="17" rx="3" />
+      <path d="M8 16v-4M12 16V8M16 16v-6" />
+    </svg>
+  ),
+};
 
 const TABS = [
   {
@@ -48,13 +61,25 @@ const TABS = [
 
 export default function BottomTabBar() {
   const pathname = usePathname();
+  const [admin, setAdmin] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    fetch("/api/auth/me", { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((b: { account?: { role?: string } | null } | null) => alive && setAdmin(b?.account?.role === "admin"))
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, []);
   if (pathname === "/login") return null; // 로그인 화면엔 탭 없음
+  const tabs = admin ? [...TABS.slice(0, 3), REPORT_TAB, TABS[3]] : TABS;
 
   return (
     <nav data-embed-hide className="fixed inset-x-0 bottom-0 z-40 border-t border-subtle bg-base/95 backdrop-blur-sm">
       <div className="mx-auto flex max-w-3xl items-stretch pb-[env(safe-area-inset-bottom)]">
-        {TABS.map((tab) => {
-          const active = pathname === tab.href;
+        {tabs.map((tab) => {
+          const active = tab.href === "/" ? pathname === "/" : pathname === tab.href || pathname.startsWith(tab.href + "/");
           return (
             <Link
               key={tab.href}

@@ -255,7 +255,7 @@ function patterns(ctx: Ctx, a: Record<string, unknown>): ToolResult {
   };
 }
 
-function findRow(rows: KrxDailyRow[], query: string): KrxDailyRow | null {
+export function findRow(rows: KrxDailyRow[], query: string): KrxDailyRow | null {
   const q = query.replace(/\s+/g, "").toUpperCase();
   if (!q) return null;
   const norm = (s: string) => s.replace(/\s+/g, "").toUpperCase();

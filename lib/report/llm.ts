@@ -1,0 +1,173 @@
+// 리포트 에이전트 전용 Gemini 호출 — 키는 REPORT_GEMINI_API_KEY(쉼표로 여러 개, 앞이 우선), 모델 순서는 데이터 비서와 같은 GEMINI_MODELS.
+// 데이터 비서 키와 분리해서 리포트를 많이 만들어도 아버지 데이터 비서가 막히지 않게.
+// 체인: 좋은 모델부터, 그 모델을 키 순서대로. 한도(429)·키 오류 → 다음 키 / 시간 초과·서버 오류·없는 모델 → 다음 모델.
+import { currentModelChain } from "@/lib/assistant/gemini";
+
+const BASE = "https://generativelanguage.googleapis.com/v1beta/models";
+const keys = () => (process.env.REPORT_GEMINI_API_KEY ?? "").split(",").map((k) => k.trim()).filter(Boolean);
+export const reportConfigured = () => keys().length > 0;
+
+export class Cancelled extends Error {}
+export class ModelBusy extends Error {}
+class Retry extends Error {
+  constructor(message: string, readonly scope: "key" | "model") {
+    super(message);
+  }
+}
+
+type Part = { text?: string; thought?: boolean; functionCall?: { name: string; args?: Record<string, unknown> } };
+
+const noThinking = new Set<string>();
+
+interface Attempt {
+  system: string;
+  prompt: string;
+  tools?: unknown[];
+  idleMs: number;
+  hardMs: number;
+  thinkingLow?: boolean;
+  onText?: (delta: string) => void;
+  signal?: AbortSignal;
+}
+
+/** 모델·키 한 조합으로 한 번 (스트리밍으로 받아 글은 onText 로 흘리고, 끝나면 parts 전체) */
+async function attempt(model: string, key: string, o: Attempt): Promise<Part[]> {
+  const ctrl = new AbortController();
+  const onAbort = () => ctrl.abort();
+  o.signal?.addEventListener("abort", onAbort);
+  const hard = setTimeout(() => ctrl.abort(), o.hardMs);
+  let idle = setTimeout(() => ctrl.abort(), o.idleMs);
+  const touch = () => {
+    clearTimeout(idle);
+    idle = setTimeout(() => ctrl.abort(), o.idleMs);
+  };
+  const t0 = Date.now();
+  const thinking = o.thinkingLow && !noThinking.has(model);
+  const fail = (e: unknown): never => {
+    if (o.signal?.aborted) throw new Cancelled("취소");
+    if ((e as Error).name === "AbortError" || (e as Error).name === "TimeoutError") throw new Retry(`${model} timeout ${Date.now() - t0}ms`, "model");
+    throw e;
+  };
+  try {
+    let res: Response;
+    try {
+      res = await fetch(`${BASE}/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`, {
+        method: "POST",
+        headers: { "x-goog-api-key": key, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: o.system }] },
+          contents: [{ role: "user", parts: [{ text: o.prompt }] }],
+          ...(o.tools ? { tools: [{ functionDeclarations: o.tools }] } : {}),
+          generationConfig: { temperature: o.tools ? 0.2 : 0.4, ...(thinking ? { thinkingConfig: { thinkingLevel: "low" } } : {}) },
+        }),
+        signal: ctrl.signal,
+      });
+    } catch (e) {
+      return fail(e);
+    }
+    if (res.status === 429) throw new Retry(`${model} 429`, "key");
+    if ([404, 500, 502, 503, 504].includes(res.status)) throw new Retry(`${model} ${res.status}`, "model");
+    if (!res.ok || !res.body) {
+      const body = (await res.json().catch(() => ({}))) as { error?: { message?: string } };
+      const msg = body.error?.message ?? "";
+      if (res.status === 401 || res.status === 403 || (res.status === 400 && /api key/i.test(msg))) throw new Retry(`key ${res.status}`, "key");
+      if (res.status === 400 && thinking && /think/i.test(msg)) {
+        noThinking.add(model);
+        throw new Retry(`${model} thinking 거절`, "key"); // 같은 모델을 생각 설정 없이 다시 (다음 키로 넘어가며)
+      }
+      throw new Retry(`${model} ${res.status} ${msg.slice(0, 120)}`, "model");
+    }
+    const parts: Part[] = [];
+    const reader = res.body.getReader();
+    const dec = new TextDecoder();
+    let buf = "";
+    const handle = (json: string) => {
+      const chunk = JSON.parse(json) as { candidates?: { content?: { parts?: Part[] } }[]; error?: { code?: number } };
+      if (chunk.error) throw new Retry(`${model} ${chunk.error.code ?? 500} stream`, chunk.error.code === 429 ? "key" : "model");
+      for (const p of chunk.candidates?.[0]?.content?.parts ?? []) {
+        if (p.thought) continue;
+        if (p.functionCall) parts.push({ functionCall: p.functionCall });
+        else if (p.text) {
+          o.onText?.(p.text);
+          const last = parts.at(-1);
+          if (last && last.text !== undefined && !last.functionCall) last.text += p.text;
+          else parts.push({ text: p.text });
+        }
+      }
+    };
+    try {
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (value) {
+          touch();
+          buf += dec.decode(value, { stream: true });
+          let i: number;
+          while ((i = buf.indexOf("\n")) >= 0) {
+            const line = buf.slice(0, i).trim();
+            buf = buf.slice(i + 1);
+            if (line.startsWith("data:")) handle(line.slice(5).trim());
+          }
+        }
+        if (done) break;
+      }
+      if (buf.trim().startsWith("data:")) handle(buf.trim().slice(5).trim());
+    } catch (e) {
+      return fail(e);
+    }
+    console.info(`[report-llm] ${model} 200 ${Date.now() - t0}ms`);
+    return parts;
+  } finally {
+    clearTimeout(hard);
+    clearTimeout(idle);
+    o.signal?.removeEventListener("abort", onAbort);
+  }
+}
+
+/** 모델 체인 × 키 체인을 돌며 한 번 성공할 때까지. onReset: 글을 흘리다 실패해 다음 조합으로 처음부터 다시 받을 때 */
+async function rotate(o: Attempt, onReset?: () => void): Promise<Part[]> {
+  const ks = keys();
+  if (!ks.length) throw new ModelBusy("리포트용 Gemini 키(REPORT_GEMINI_API_KEY)가 설정되지 않았어요");
+  const models = await currentModelChain();
+  const errors: string[] = [];
+  for (const model of models) {
+    for (let ki = 0; ki < ks.length; ki++) {
+      if (o.signal?.aborted) throw new Cancelled("취소");
+      let streamed = false;
+      try {
+        return await attempt(model, ks[ki], {
+          ...o,
+          onText: o.onText
+            ? (t) => {
+                streamed = true;
+                o.onText!(t);
+              }
+            : undefined,
+        });
+      } catch (e) {
+        if (e instanceof Cancelled) throw e;
+        if (streamed) onReset?.();
+        const msg = (e as Error).message;
+        errors.push(msg);
+        console.info(`[report-llm] ${msg}`);
+        if (e instanceof Retry && e.scope === "model") break; // 키를 바꿔도 소용없음 → 다음 모델
+        if (!(e instanceof Retry)) break;
+      }
+    }
+  }
+  throw new ModelBusy(`AI 모델이 모두 바쁘거나 응답하지 않았어요 (${errors.slice(-2).join(" / ")})`);
+}
+
+/** 계획: 함수 호출 (글 답 + 도구 호출 목록) */
+export async function generateCalls(system: string, prompt: string, tools: unknown[], signal?: AbortSignal) {
+  const parts = await rotate({ system, prompt, tools, idleMs: 30_000, hardMs: 60_000, thinkingLow: true, signal });
+  return {
+    text: parts.filter((p) => p.text).map((p) => p.text).join("").trim(),
+    calls: parts.filter((p) => p.functionCall).map((p) => ({ name: p.functionCall!.name, args: p.functionCall!.args ?? {} })),
+  };
+}
+
+/** 작성: 글 스트리밍. onDelta 로 조각을, 다른 조합으로 다시 받기 시작하면 onReset */
+export async function streamText(system: string, prompt: string, onDelta: (t: string) => void, onReset: () => void, signal?: AbortSignal): Promise<string> {
+  const parts = await rotate({ system, prompt, idleMs: 60_000, hardMs: 200_000, onText: onDelta, signal }, onReset);
+  return parts.filter((p) => p.text).map((p) => p.text).join("");
+}
