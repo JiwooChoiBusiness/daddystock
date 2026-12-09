@@ -60,8 +60,14 @@ describe("detectCrosses", () => {
     expect(loose.map((s) => s.direction)).toEqual(["golden", "dead"]);
 
     const strict = detect([-1, 0.01, -1], { confirmBars: 1 });
-    // 골든은 다음 봉에서 뒤집혀 폐기, 데드는 마지막 봉이라 pending
-    expect(strict.filter((s) => !s.pending)).toHaveLength(0);
+    // 골든은 다음 봉에서 뒤집혀 폐기 → 원래(아래) 방향으로 돌아온 것이라 데드크로스도 아님
+    expect(strict).toHaveLength(0);
+  });
+
+  it("휩쏘가 걸러져도 반대 방향 신호를 만들지 않음 — 골든·데드는 항상 번갈아", () => {
+    // 아래 → 한 봉 위(확정 실패) → 아래 → 진짜 위로
+    const out = detect([-1, -1, 0.5, -1, -1, 1, 2, 3], { confirmBars: 1 });
+    expect(out.map((s) => `${s.direction}@${s.barIndex}`)).toEqual(["golden@5"]);
   });
 
   it("마지막 봉 교차 → pending 플래그", () => {
@@ -75,6 +81,20 @@ describe("detectCrosses", () => {
     expect(detect([-1, 0.01, 0.02], { minGapPct: 0.1 })).toHaveLength(0);
     // 이격 1% ≥ 0.1%
     expect(detect([-1, 1, 2], { minGapPct: 0.1 })).toHaveLength(1);
+  });
+
+  it("minGapPct: 교차 봉에선 미세해도 이후 벌어지면 신호 (선이 만난 봉에 표시)", () => {
+    // 2번 봉에서 교차(0.01%) → 4번 봉에서 0.5%로 벌어짐 → 골든 1개, 위치는 2번 봉
+    const out = detect([-1, -1, 0.01, 0.05, 0.5, 1], { minGapPct: 0.1, confirmBars: 1 });
+    expect(out).toHaveLength(1);
+    expect(out[0].direction).toBe("golden");
+    expect(out[0].barIndex).toBe(2);
+    expect(out[0].pending).toBeUndefined();
+  });
+
+  it("minGapPct: 미세하게 넘었다 돌아오면 신호 없음, 그 뒤 진짜 교차는 잡음", () => {
+    const out = detect([-1, 0.02, 0.03, -1, -2, 1, 2], { minGapPct: 0.1, confirmBars: 1 });
+    expect(out.map((s) => `${s.direction}@${s.barIndex}`)).toEqual(["golden@5"]);
   });
 
   it("데드크로스 방향", () => {

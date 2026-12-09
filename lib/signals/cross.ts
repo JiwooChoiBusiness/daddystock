@@ -27,58 +27,73 @@ export function detectCrosses(
     diff[i] = fast[i] != null && slow[i] != null ? fast[i]! - slow[i]! : null;
   }
 
-  // prevSign: 마지막 0이 아닌 diff의 부호. "null → 값" 경계는 절대 크로스가 아니다
+  // state: 신호로 '확정된' 위아래 관계 (+1 짧은 선이 위, −1 아래). "null → 값" 경계는 절대 크로스가 아니다
   // (긴 MA가 처음 생기는 봉에서 짧은 MA가 이미 위에 있다고 골든크로스로 찍는 오탐 차단).
-  let prevSign = 0;
+  // 필터에 걸린 교차는 state를 바꾸지 않는다 — 그래야
+  //  · 교차 봉에선 간격이 작다가 며칠 뒤 벌어지는 진짜 교차를 놓치지 않고 (벌어지는 봉에서 확정),
+  //  · 잠깐 넘었다 돌아온 휩쏘가 '반대 방향 크로스'로 찍히지 않아 골든·데드가 항상 번갈아 나온다.
+  let state = 0;
   let seenValid = false;
+  let runStart = -1; // state와 반대 방향이 시작된 봉 (신호는 실제로 선이 만난 이 봉에 찍음)
 
   for (let i = 0; i < n; i++) {
     const d = diff[i];
     if (d == null) {
-      prevSign = 0;
+      state = 0;
       seenValid = false;
+      runStart = -1;
       continue;
     }
     if (!seenValid) {
-      if (d !== 0) prevSign = Math.sign(d);
+      if (d !== 0) state = Math.sign(d);
       seenValid = true;
       continue;
     }
-    if (d === 0) continue; // 정확히 겹친 봉 — 부호 미갱신 (터치 후 복귀 이중 카운트 방지)
+    if (d === 0) continue; // 정확히 겹친 봉 — 방향 판단 보류 (터치 후 복귀 이중 카운트 방지)
 
     const sign = Math.sign(d);
-    if (prevSign !== 0 && sign !== prevSign) {
-      const gapPct = slow[i] !== 0 ? (Math.abs(d) / Math.abs(slow[i]!)) * 100 : 0;
-      if (gapPct >= minGapPct) {
-        // 확정 검사: 교차 후 confirmBars봉 동안 부호 유지
-        let flipped = false;
-        let pending = i === n - 1; // 마지막(진행 중일 수 있는) 봉의 교차는 미확정
-        for (let j = 1; j <= confirmBars; j++) {
-          if (i + j >= n || diff[i + j] == null) {
-            pending = true;
-            break;
-          }
-          const dj = diff[i + j]!;
-          if (dj !== 0 && Math.sign(dj) !== sign) {
-            flipped = true;
-            break;
-          }
-        }
-        if (!flipped) {
-          signals.push({
-            symbol,
-            type: "ma-cross",
-            direction: sign > 0 ? "golden" : "dead",
-            pair,
-            barIndex: i,
-            time: candles[i].time,
-            price: candles[i].close,
-            ...(pending ? { pending: true } : {}),
-          });
-        }
+    if (state === 0) {
+      state = sign; // 처음부터 겹쳐 있던 경우: 첫 방향을 기준으로
+      continue;
+    }
+    if (sign === state) {
+      runStart = -1; // 원래 방향으로 돌아옴 — 크로스 아님
+      continue;
+    }
+    if (runStart < 0) runStart = i;
+
+    const gapPct = slow[i] !== 0 ? (Math.abs(d) / Math.abs(slow[i]!)) * 100 : 0;
+    if (gapPct < minGapPct) continue; // 아직 미세한 차이 — 벌어지는지 기다림
+
+    // 확정 검사: 이 봉 이후 confirmBars봉 동안 방향 유지
+    let flipped = false;
+    let pending = i === n - 1; // 마지막(진행 중일 수 있는) 봉의 교차는 미확정
+    for (let j = 1; j <= confirmBars; j++) {
+      if (i + j >= n || diff[i + j] == null) {
+        pending = true;
+        break;
+      }
+      const dj = diff[i + j]!;
+      if (dj !== 0 && Math.sign(dj) !== sign) {
+        flipped = true;
+        break;
       }
     }
-    prevSign = sign;
+    if (flipped) continue; // 곧 되돌아감 — 되돌아가는 봉에서 runStart가 풀림
+
+    const at = runStart;
+    signals.push({
+      symbol,
+      type: "ma-cross",
+      direction: sign > 0 ? "golden" : "dead",
+      pair,
+      barIndex: at,
+      time: candles[at].time,
+      price: candles[at].close,
+      ...(pending ? { pending: true } : {}),
+    });
+    state = sign;
+    runStart = -1;
   }
   return signals;
 }
