@@ -1,7 +1,7 @@
 "use client";
 
 import { usePathname, useRouter } from "next/navigation";
-import { useIsAdmin } from "@/lib/hooks/useIsAdmin";
+import { useMe } from "@/lib/hooks/useIsAdmin";
 import { useEffect, useRef, useState } from "react";
 import { getKrxName } from "@/lib/krx/search";
 import { deleteChat, getCurrentChatId, listChats, newChatId, saveChat, setCurrentChat, type StoredChat } from "@/lib/storage/chats";
@@ -296,7 +296,7 @@ export default function Assistant() {
   // 지금 화면 — 종목 화면이면 그 종목을 알고 시작 ("이거 외국인이 사?"처럼 이름 없이 물어도 됨)
   const pathname = usePathname() ?? "/";
   const router = useRouter();
-  const isAdmin = useIsAdmin();
+  const { loggedIn } = useMe();
   const page = pathname === "/" ? "home" : pathname.startsWith("/movers") ? "movers" : pathname.startsWith("/stock/") ? "stock" : pathname.startsWith("/search") ? "search" : pathname.startsWith("/settings") ? "settings" : "other";
   const stockSymbol = page === "stock" ? decodeURIComponent(pathname.slice("/stock/".length)) : null;
   const stockCode = stockSymbol ? (/^([0-9A-Z]{6})\.(KS|KQ)$/.exec(stockSymbol)?.[1] ?? null) : null;
@@ -408,7 +408,7 @@ export default function Assistant() {
   const patchLast = (patch: Partial<Msg>) => setMsgs((m) => m.map((x, i) => (i === m.length - 1 ? { ...x, ...patch } : x)));
   const toggle = (idx: number) => setMsgs((m) => m.map((x, i) => (i === idx ? { ...x, open: !x.open } : x)));
 
-  /** [대시보드로 만들기] (관리자) — 이 답의 마지막 조회(도구·조건)를 데이터로 담아 리포트 에이전트에서 첫 화면을 바로 씀 */
+  /** [대시보드로 만들기] (로그인한 누구나) — 이 답의 마지막 조회(도구·조건)를 데이터로 담아 리포트 에이전트에서 첫 화면을 바로 씀 */
   async function makeDashboard(idx: number) {
     const m = msgs[idx];
     const q = /^(\w+) (\{[\s\S]*\})$/.exec(m?.lastQuery ?? "");
@@ -707,7 +707,7 @@ export default function Assistant() {
                         <div className="mt-1 flex max-w-[92%] items-center justify-between gap-2 pl-1 text-[11px] text-tertiary">
                           <span>{[m.model ? modelLabel(m.model) : "", m.elapsedMs != null ? secs(m.elapsedMs) : "", m.basDd ? `${ddLabel(m.basDd)} 마감 기준` : ""].filter(Boolean).join(" · ")}</span>
                           <span className="flex shrink-0 items-center gap-1">
-                            {isAdmin && m.lastQuery && !m.pending && (
+                            {loggedIn && m.lastQuery && !m.pending && (
                               <button onClick={() => makeDashboard(i)} disabled={m.dashBusy} className="shrink-0 rounded-full bg-accent-bg px-2 py-0.5 font-semibold text-accent disabled:opacity-50">
                                 {m.dashBusy ? "만드는 중…" : "대시보드로 만들기"}
                               </button>

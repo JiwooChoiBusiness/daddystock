@@ -2,9 +2,9 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useIsAdmin } from "@/lib/hooks/useIsAdmin";
+import { useMe } from "@/lib/hooks/useIsAdmin";
 
-// 리포트 탭: 시험 기간엔 관리자에게만 (서버도 관리자만 허용)
+// 리포트 탭: 로그인한 누구나 (2026-12-10 전체 공개)
 const REPORT_TAB = {
   href: "/reports",
   label: "리포트",
@@ -61,9 +61,9 @@ const TABS = [
 
 export default function BottomTabBar() {
   const pathname = usePathname();
-  const admin = useIsAdmin();
+  const { loggedIn } = useMe();
   if (pathname === "/login") return null; // 로그인 화면엔 탭 없음
-  const tabs = admin ? [...TABS.slice(0, 3), REPORT_TAB, TABS[3]] : TABS;
+  const tabs = loggedIn ? [...TABS.slice(0, 3), REPORT_TAB, TABS[3]] : TABS;
 
   return (
     <nav data-embed-hide className="fixed inset-x-0 bottom-0 z-40 border-t border-subtle bg-base/95 backdrop-blur-sm">

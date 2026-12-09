@@ -68,6 +68,8 @@ export interface ReportDoc {
   publishedVer?: number | null;
   /** 워크스페이스 이름 (없으면 '전체'에만) */
   ws?: string;
+  /** 다른 계정이 보내 준 복사본이면 원본 (다시 보내면 이 복사본을 갱신) */
+  from?: { owner: string; id: string; name: string };
 }
 
 export interface ReportListItem {

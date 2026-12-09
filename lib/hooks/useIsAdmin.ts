@@ -1,25 +1,28 @@
 "use client";
-// 지금 로그인한 계정이 관리자인지 (한 번만 물어보고 같이 씀) — 리포트 탭·비서의 [대시보드로 만들기] 같은 관리자 전용 표시에
+// 지금 로그인한 계정 (한 번만 물어보고 같이 씀) — 리포트 탭·비서의 [대시보드로 만들기]는 로그인한 누구나, 다른 계정에 보내기는 관리자만
 import { useEffect, useState } from "react";
 
-let cached: Promise<boolean> | null = null;
+type Me = { loggedIn: boolean; admin: boolean };
+let cached: Promise<Me> | null = null;
 const ask = () =>
   (cached ??= fetch("/api/auth/me", { cache: "no-store" })
     .then((r) => (r.ok ? r.json() : null))
-    .then((b: { account?: { role?: string } | null } | null) => b?.account?.role === "admin")
+    .then((b: { account?: { role?: string } | null } | null) => ({ loggedIn: !!b?.account, admin: b?.account?.role === "admin" }))
     .catch(() => {
       cached = null;
-      return false;
+      return { loggedIn: false, admin: false };
     }));
 
-export function useIsAdmin(): boolean {
-  const [admin, setAdmin] = useState(false);
+export function useMe(): Me {
+  const [me, setMe] = useState<Me>({ loggedIn: false, admin: false });
   useEffect(() => {
     let alive = true;
-    ask().then((v) => alive && setAdmin(v));
+    ask().then((v) => alive && setMe(v));
     return () => {
       alive = false;
     };
   }, []);
-  return admin;
+  return me;
 }
+
+export const useIsAdmin = () => useMe().admin;

@@ -7,6 +7,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import ReportFrame from "./ReportFrame";
 import StreamFrame from "./StreamFrame";
 import { useRouter } from "next/navigation";
+import { useIsAdmin } from "@/lib/hooks/useIsAdmin";
 import { buildDoc, fontCss, frameData, loadChartJs, loadFonts, printPdf, readTheme } from "@/lib/report/frame";
 import type { ReportDoc, ReportMessage, Snap, Source, TraceEntry, TurnEvent } from "@/lib/report/types";
 
@@ -219,6 +220,8 @@ export default function ReportEditor({ id, auto = false }: { id: string; auto?: 
   const autoSent = useRef(false);
   const [pubMenu, setPubMenu] = useState(false);
   const [exportMenu, setExportMenu] = useState(false);
+  const isAdmin = useIsAdmin();
+  const [accounts, setAccounts] = useState<{ id: string; name: string }[] | null>(null);
   const [doc, setDoc] = useState<ReportDoc | null>(null);
   const [latest, setLatest] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -378,6 +381,27 @@ export default function ReportEditor({ id, auto = false }: { id: string; auto?: 
     if (!r.ok) return setNotice(b.error?.message ?? "게시하지 못했어요");
     setDoc(b.doc);
     setNotice(`홈에 V${b.doc.publishedVer}을 게시했어요`);
+  }
+
+  // 관리자: 다른 계정 목록 (게시 메뉴를 처음 열 때 한 번)
+  useEffect(() => {
+    if (!pubMenu || !isAdmin || accounts) return;
+    let alive = true;
+    fetch("/api/report/accounts", { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : { accounts: [] }))
+      .then((b: { accounts?: { id: string; name: string }[] }) => alive && setAccounts(b.accounts ?? []))
+      .catch(() => alive && setAccounts([]));
+    return () => {
+      alive = false;
+    };
+  }, [pubMenu, isAdmin, accounts]);
+
+  async function shareTo(to: { id: string; name: string }) {
+    setPubMenu(false);
+    if (!confirm(`'${doc?.state.title}'을(를) ${to.name}님 홈 '내 리포트'에 보낼까요? ${doc?.publishedVer ? `홈에 게시한 V${doc.publishedVer}` : "지금 화면"}이 데이터와 함께 복사돼요.`)) return;
+    const r = await fetch(`/api/report/${id}/share`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ to: to.id }) });
+    const b = await r.json().catch(() => ({}));
+    setNotice(r.ok ? `${to.name}님 홈에 ${b.updated ? "다시 " : ""}보냈어요` : (b.error?.message ?? "보내지 못했어요"));
   }
 
   async function unpublishIt() {
@@ -643,6 +667,23 @@ export default function ReportEditor({ id, auto = false }: { id: string; auto?: 
         <button onClick={unpublishIt} className="block w-full rounded-lg px-2.5 py-2.5 text-left text-down hover:bg-surface">
           홈에서 내리기
         </button>
+      )}
+      {isAdmin && (
+        <>
+          <div className="my-1 border-t border-subtle" />
+          <p className="px-2.5 pb-1 pt-1 text-[11.5px] text-tertiary">다른 계정 홈에 보내기 (데이터와 함께 복사, 다시 보내면 갱신)</p>
+          {accounts === null ? (
+            <p className="px-2.5 py-2 text-[12.5px] text-tertiary">불러오는 중…</p>
+          ) : accounts.length === 0 ? (
+            <p className="px-2.5 py-2 text-[12.5px] text-tertiary">보낼 계정이 없어요</p>
+          ) : (
+            accounts.map((ac) => (
+              <button key={ac.id} onClick={() => shareTo(ac)} disabled={!doc.state.html} className="block w-full rounded-lg px-2.5 py-2.5 text-left font-semibold hover:bg-surface disabled:opacity-40">
+                → {ac.name}님 홈에 보내기
+              </button>
+            ))
+          )}
+        </>
       )}
     </>
   );

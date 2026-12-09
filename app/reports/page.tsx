@@ -1,5 +1,5 @@
 "use client";
-// 리포트 목록 — 워크스페이스(이름만 있는 묶음) 칩 + 실제 화면 썸네일 카드. 지금은 관리자만.
+// 리포트 목록 — 워크스페이스(이름만 있는 묶음) 칩 + 실제 화면 썸네일 카드. 로그인한 누구나 (자기 것만).
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
