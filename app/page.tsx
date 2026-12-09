@@ -8,6 +8,7 @@ import { EMPTY_WATCHLIST, WATCHLIST_KEY, type WatchlistItem } from "@/lib/storag
 import { EMPTY_LEVELS, LEVELS_KEY, type LevelsMap } from "@/lib/storage/levels";
 import WatchlistRow from "@/components/watchlist/WatchlistRow";
 import PortfolioSummary from "@/components/watchlist/PortfolioSummary";
+import TodayMarketCard from "@/components/home/TodayMarketCard";
 
 export default function HomePage() {
   const recent = useStorageValue<RecentData>(RECENT_KEY, EMPTY_RECENT);
@@ -33,6 +34,9 @@ export default function HomePage() {
         </svg>
         종목명 또는 코드 검색
       </Link>
+
+      {/* 오늘 장: 지수·오른/내린 종목 수·외국인·기관 순매수 상위 */}
+      <TodayMarketCard />
 
       {watchlist.length > 0 && <PortfolioSummary watchlist={watchlist} levelsMap={levelsMap} />}
 
