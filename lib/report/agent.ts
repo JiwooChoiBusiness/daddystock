@@ -1,6 +1,6 @@
 // 리포트 에이전트 한 턴 (ai365 report_html.run_turn 이식): 계획(함수 호출) → 데이터 조회 → HTML 작성(스트리밍) → 숫자·안전 검사 → 한 번 고침.
 // 실패하면 예외 — 상태는 바뀌지 않는다(호출한 쪽이 복사본으로 돌림).
-import { DATA_DECLS, DATA_TOOLS, runDataTool, toolTitle, typesOf } from "./data";
+import { DATA_DECLS, DATA_TOOLS, runDataTool, sourceLabel, toolTitle, typesOf } from "./data";
 import {
   applyEdits,
   dataBrief,
@@ -199,20 +199,19 @@ export async function runTurn(input: ReportState, messages: ReportMessage[], mes
           try {
             if (state.sources.length >= MAX_SOURCES) throw new Error(`데이터는 ${MAX_SOURCES}개까지예요`);
             const r = await runDataTool(name, args);
-            const added: string[] = [];
+            const added: { id: string; label: string; rows: number }[] = [];
             for (const t of r.tables) {
               if (state.sources.length >= MAX_SOURCES) break;
               const id = `s${state.sources.reduce((m, s) => Math.max(m, Number(s.id.slice(1)) || 0), 0) + 1}`;
-              const label = `${toolTitle(name)}${r.tables.length > 1 ? ` · ${t.part}` : ""}`;
+              const label = sourceLabel(name, t.part, r.subject, r.tables.length > 1, args);
               state.sources.push({ id, label, tool: name, args, part: t.part, columns: t.columns, rows: t.rows, types: typesOf(t.columns, t.rows), fetchedAt: new Date().toISOString(), basDd: r.basDd });
-              added.push(`${id} "${label}" 행 ${t.rows.length}개`);
+              added.push({ id, label, rows: t.rows.length });
             }
-            const detail = `${toolTitle(name)} → ${added.join(", ")}`;
-            const e = entry("query_data", true, detail, `${toolTitle(name)} 데이터를 받았어요`);
-            const lastId = /^(s\d+)/.exec(added.at(-1) ?? "")?.[1];
-            if (lastId) e.source = lastId;
+            // 화면(도구 단계)에는 사람이 읽는 이름만, 계획 모델에게는 Source id 도
+            const e = entry("query_data", true, added.map((x) => `${x.label} ${x.rows}행`).join(", "), `${added[0]?.label ?? toolTitle(name)} 데이터를 받았어요`);
+            if (added.length) e.source = added.at(-1)!.id;
             record(e);
-            results.push(`${results.length + 1}. ${name} → 성공: ${detail}`);
+            results.push(`${results.length + 1}. ${name} → 성공: ${added.map((x) => `${x.id} "${x.label}" 행 ${x.rows}개`).join(", ")}`);
           } catch (err) {
             record(entry("query_data", false, `${toolTitle(name)}: ${(err as Error).message}`));
             results.push(`${results.length + 1}. ${name} → 실패: ${(err as Error).message}`);

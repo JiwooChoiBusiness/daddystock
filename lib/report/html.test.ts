@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { applyEdits, dataBrief, detect, numberHits, outline, parseOutput, safetyIssues, sanitize, titleOf, versionLabel, entry } from "./html";
 import type { Source } from "./types";
+import { sourceLabel } from "./data";
 
 const src: Source = {
   id: "s1",
@@ -91,5 +92,17 @@ describe("설명·버전 이름", () => {
     expect(versionLabel([entry("query_data", true), entry("check_html", true), entry("write_html", true)])).toBe("데이터 조회 · HTML 작성");
     expect(versionLabel([entry("write_html", false)])).toBe("변경");
     expect(versionLabel([entry("query_data", true), entry("rename_report", true), entry("edit_html", true)])).toBe("데이터 조회 · 제목 변경 외 1");
+  });
+});
+
+describe("데이터 이름 (대시보드에 보이는 출처)", () => {
+  it("영어 도구·키 이름 대신 사람 말", () => {
+    expect(sourceLabel("price_history", "history", "삼성전자", false)).toBe("삼성전자 추이");
+    expect(sourceLabel("market_summary", "tradeValueTop5", undefined, true)).toBe("장 요약 · 거래대금 상위");
+    expect(sourceLabel("market_summary", "gainersTop5_value10억이상", undefined, true)).toBe("장 요약 · 상승 상위");
+    expect(sourceLabel("get_stock", "recentDays", "SK하이닉스", true)).toBe("SK하이닉스 · 최근 시세");
+    expect(sourceLabel("screen_stocks", "top", undefined, true)).toBe("조건 검색 결과");
+    expect(sourceLabel("find_investor_streaks", "top", undefined, false, { investor: "foreign" })).toBe("외국인 연속 수급 종목");
+    expect(sourceLabel("index_history", "history", undefined, false)).toBe("코스피·코스닥 추이");
   });
 });

@@ -28,7 +28,7 @@ export const WRITER_SYSTEM = `너는 'daddystock'(한국 주식 대시보드 앱
 
 [구성]
 - 레이아웃과 디자인은 데이터에 맞게 자유롭게 정한다. 보통 머리(제목 · 기준일 · 데이터 출처) → KPI 카드 줄 → 차트 → 분석 글(핵심 발견) → 표 순서로, 한눈에 보는 대시보드와 읽는 보고서가 한 장에 이어지게 한다. 필터 · 정렬 · 탭 같은 상호작용이 도움이 되면 JS 로 만든다(받아 둔 데이터 안에서만).
-- 데이터 출처는 Source 이름(DS.source(id).label)과 기준일(DS.dd(DS.source(id).basDd) + ' 마감')으로 보인다. s1 같은 Source id 는 화면 글에 쓰지 않는다.
+- 데이터 출처는 Source 이름(DS.source(id).label)과 기준일(DS.dd(DS.source(id).basDd) + ' 마감')으로 보인다. s1 같은 Source id, 도구 이름(price_history 같은 영어 이름), 영어 컬럼 키(name · code · market 등)는 화면 글에 쓰지 않는다 — 사용자가 읽는 말(종목명 · 코드 · 시장)로 바꿔 보인다.
 - 제목 · 설명 · 카드 틀 · 차트 자리는 HTML 로 먼저 쓰고 숫자 · 차트 · 표 행만 JS 로 채운다. <style> 은 <head> 에, <script> 는 </body> 바로 앞에 하나만 둔다.
 - 탭을 쓰면 접근성 표시를 단다: 탭 줄 role="tablist", 탭마다 role="tab" · aria-controls="패널 id" · aria-selected, 패널마다 role="tabpanel" · id. 모든 패널은 DOM 에 그대로 두고 hidden 속성이나 클래스로만 숨긴다.
 - 차트는 높이를 정한 div(position:relative; height:220px 안팎) 안에 canvas 를 두고 options.maintainAspectRatio 는 false. 격자 열은 minmax(0, 1fr) 로 (차트가 칸을 밀어 넘치지 않게).
