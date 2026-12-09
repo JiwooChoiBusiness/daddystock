@@ -47,7 +47,9 @@ export async function POST(req: NextRequest) {
   const history = sanitize(body.history);
   if (!history) return NextResponse.json({ error: { code: "BAD_REQUEST" } }, { status: 400 });
 
-  if (storeEnabled()) {
+  const isAdmin = !!process.env.CRON_SECRET && req.headers.get("authorization") === `Bearer ${process.env.CRON_SECRET}`;
+  if (storeEnabled() && !isAdmin) {
+    // 관리자(시험 채점 등)는 IP·전체 제한에서 뺀다
     const ip = (req.headers.get("x-forwarded-for") ?? "").split(",")[0].trim() || "unknown";
     const hour = new Date().toISOString().slice(0, 13);
     const [perIp, perDay] = await Promise.all([hitCounter(`rl:assist:${ip}:${hour}`, 3600), hitCounter(`rl:assist:day:${hour.slice(0, 10)}`, 86400)]);
