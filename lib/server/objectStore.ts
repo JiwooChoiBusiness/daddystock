@@ -92,3 +92,38 @@ export async function readList(key: string): Promise<string[]> {
   const [items] = await pipeline([["LRANGE", key, 0, -1]]);
   return ((items as unknown[]) ?? []).map(decode).filter((t): t is string => t !== null);
 }
+
+/** 관리자 점검용: 폴더(키 앞부분)별 키 수와 저장 크기(바이트, 압축된 값 기준) + 전체 키 수 */
+export async function storageStats(): Promise<{ keys: number; bytes: number; byPrefix: Record<string, { keys: number; bytes: number }>; info?: string }> {
+  const [dbsize] = await pipeline([["DBSIZE"]]);
+  const all: string[] = [];
+  let cursor = "0";
+  do {
+    const [res] = (await pipeline([["SCAN", cursor, "COUNT", 1000]])) as [[string, string[]]];
+    cursor = res[0];
+    all.push(...res[1]);
+  } while (cursor !== "0" && all.length < 50_000);
+  const types = (await pipeline(all.map((k) => ["TYPE", k]))) as string[];
+  const sizes = (await pipeline(all.map((k, i) => (types[i] === "string" ? ["STRLEN", k] : types[i] === "list" ? ["LLEN", k] : ["SCARD", k])))) as number[];
+  // 목록(질문 기록 등)은 항목 수만 알 수 있어 항목당 평균 크기를 표본으로 추정
+  const listKeys = all.filter((_, i) => types[i] === "list");
+  const samples = listKeys.length ? ((await pipeline(listKeys.map((k) => ["LINDEX", k, 0]))) as (string | null)[]) : [];
+  const listAvg = new Map(listKeys.map((k, i) => [k, samples[i]?.length ?? 0]));
+  const byPrefix: Record<string, { keys: number; bytes: number }> = {};
+  let bytes = 0;
+  all.forEach((k, i) => {
+    const prefix = k.startsWith("idx:") ? "idx:" : k.includes("/") ? k.slice(0, k.indexOf("/") + 1) : k.includes(":") ? k.slice(0, k.indexOf(":") + 1) : k;
+    const b = types[i] === "string" ? sizes[i] : types[i] === "list" ? sizes[i] * (listAvg.get(k) ?? 0) : sizes[i] * 40;
+    byPrefix[prefix] = { keys: (byPrefix[prefix]?.keys ?? 0) + 1, bytes: (byPrefix[prefix]?.bytes ?? 0) + b };
+    bytes += b;
+  });
+  let info: string | undefined;
+  try {
+    const [inf] = await pipeline([["INFO", "memory"]]);
+    info = String(inf).split("
+").filter((l) => /used_memory(_human)?:|maxmemory(_human)?:/.test(l)).join(" ").trim() || undefined;
+  } catch {
+    info = undefined;
+  }
+  return { keys: Number(dbsize), bytes, byPrefix, info };
+}
