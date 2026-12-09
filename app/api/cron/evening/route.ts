@@ -4,7 +4,7 @@ import { kakaoConfigured } from "@/lib/kakao/api";
 import { fixEveningCloses } from "@/lib/krx/closeFix";
 import { KrxPortalSession, portalConfigured } from "@/lib/krx/dataPortal";
 import { HISTORY_DAYS } from "@/lib/krx/movers";
-import { loadRecentSnapshots, loadSnapshot, saveFlowSnapshot, saveIndexSnapshot, saveSnapshot, saveStockMeta } from "@/lib/krx/snapshot";
+import { loadFlowSnapshot, loadRecentSnapshots, loadSnapshot, saveFlowSnapshot, saveIndexSnapshot, saveSnapshot, saveStockMeta } from "@/lib/krx/snapshot";
 import { notifyAdmins, sendMoversAlerts } from "@/lib/alerts/movers";
 
 // 장 마감 후 당일 데이터 수집 + 카카오톡 알림 — Vercel Cron이 18시대·19시대(?retry=1) GET 호출 (vercel.json).
@@ -37,6 +37,27 @@ export async function POST(req: NextRequest) {
   if (!force && !afterFinal()) return NextResponse.json({ ok: true, skipped: "before-final", date: today.date }); // 18:10 전 — 19시대 재시도가 처리
   const d = req.nextUrl.searchParams.get("d");
   const basDd = d && /^\d{8}$/.test(d) ? d : today.date.replace(/-/g, "");
+
+  // ?only=flows: 수급만 다시 받아 덮어쓰기 (22시대 점검이 부름). 저녁 수급은 넥스트레이드 마감(20시) 전엔 계속 바뀜
+  // (2026-12-08 확인: 18:53 저장분이 다음 날과 2,210종목 다름, 20:01 저장분은 완전히 같음)
+  if (req.nextUrl.searchParams.get("only") === "flows") {
+    try {
+      const session = await KrxPortalSession.login();
+      const f = await session.dailyFlows(basDd);
+      if (f.length === 0) return NextResponse.json({ ok: false, basDd, notReady: true }, { status: 202 });
+      const prev = await loadFlowSnapshot(basDd);
+      const old = new Map((prev?.rows ?? []).map((r) => [`${r.market}:${r.code}`, r]));
+      const same = (a?: [number, number], b?: [number, number]) => (a?.[0] ?? 0) === (b?.[0] ?? 0);
+      const changed = f.filter((r) => {
+        const o = old.get(`${r.market}:${r.code}`);
+        return !o || !same(o.individual, r.individual) || !same(o.foreign, r.foreign) || !same(o.institution, r.institution);
+      }).length;
+      await saveFlowSnapshot({ basDd, rows: f, savedAt: Date.now() });
+      return NextResponse.json({ ok: true, basDd, flows: f.length, changed });
+    } catch (e) {
+      return NextResponse.json({ ok: false, basDd, error: (e as Error).message }, { status: 502 });
+    }
+  }
 
   const retry = req.nextUrl.searchParams.get("retry") === "1";
   const test = req.nextUrl.searchParams.get("test") === "1";

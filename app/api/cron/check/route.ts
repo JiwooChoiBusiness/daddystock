@@ -9,7 +9,7 @@ import { notifyAdmins } from "@/lib/alerts/movers";
 // 1) 오늘 장 마감 데이터 저장  2) 알림 켠 사람 모두에게 오늘 알림 발송  3) 오늘 ML 점수 계산
 // 빠진 게 있으면 해당 작업(/api/cron/evening, /api/cron/ml)을 다시 실행하고, 그런 날에만 관리자에게 요약 카톡.
 // 모두 정상이면 조용히 끝난다. ?dry=1: 확인만 (보충·카톡 없음), ?d=YYYYMMDD&force=1: 날짜·시간 조건 무시 (테스트)
-// 4) 당일 데이터가 확정 전(16~18시 수집)이면 확정 종가로 다시 받고 ML 점수도 다시 계산 — 조용히 (관리자 카톡 없음)
+// 4) 당일 데이터가 확정 전이면 다시 받고, 수급(20시 이후 확정)은 항상 다시 받아 바뀌었으면 ML 점수도 다시 계산 — 조용히 (관리자 카톡 없음)
 export const maxDuration = 60;
 
 function afterSeven(now = new Date()): boolean {
@@ -55,10 +55,18 @@ export async function POST(req: NextRequest) {
   const finalize: Record<string, unknown> = {};
   if (!dry) {
     const snap = await loadSnapshot(basDd);
+    let needMl = false;
     if (snap && snap.source === "portal" && !snap.final) {
       finalize.evening = await call(`/api/cron/evening?d=${basDd}&refresh=1&nosend=1`);
-      finalize.ml = await call(`/api/cron/ml?d=${basDd}`);
+      needMl = true;
     }
+    // 수급은 저녁 8시(넥스트레이드 마감) 뒤에야 확정 → 다시 받아 덮어쓰고, 달라졌으면 ML도 다시 계산
+    if (snap) {
+      const fl = await call(`/api/cron/evening?d=${basDd}&only=flows`);
+      finalize.flows = fl;
+      if (Number(fl.body.changed ?? 0) > 0) needMl = true;
+    }
+    if (needMl) finalize.ml = await call(`/api/cron/ml?d=${basDd}`);
   }
 
   const before = await state(basDd);
