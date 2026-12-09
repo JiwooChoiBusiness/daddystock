@@ -172,7 +172,7 @@ export default function ReportsPage() {
                 <div className="mt-2.5 truncate pr-8 text-[15px] font-bold">{x.title}</div>
                 {x.summary && <p className="mt-1 line-clamp-2 text-[13px] leading-relaxed text-secondary">{x.summary}</p>}
                 <div className="mt-1.5 pr-8 text-[11.5px] text-tertiary">
-                  {stamp(x.updated)} · 버전 {x.versions}개{x.published ? ` · 홈 게시 V${x.published}` : ""}
+                  {stamp(x.updated)} · 버전 {x.versions}개{x.published ? " · 홈 게시 중" : ""}
                   {x.ws && ws === ALL ? ` · ${x.ws}` : ""}
                 </div>
               </Link>

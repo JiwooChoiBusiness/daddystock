@@ -380,7 +380,7 @@ export default function ReportEditor({ id, auto = false }: { id: string; auto?: 
     const b = await r.json().catch(() => ({}));
     if (!r.ok) return setNotice(b.error?.message ?? "게시하지 못했어요");
     setDoc(b.doc);
-    setNotice(`홈에 V${b.doc.publishedVer}을 게시했어요`);
+    setNotice("홈 '내 리포트'에 올렸어요");
   }
 
   // 관리자: 다른 계정 목록 (게시 메뉴를 처음 열 때 한 번)
@@ -654,13 +654,19 @@ export default function ReportEditor({ id, auto = false }: { id: string; auto?: 
       ))}
     </>
   );
+  // 홈 게시: 버전 번호 없이 상황에 맞는 말만 — 게시 전 [홈에 게시] / 게시 뒤 고쳤으면 [다시 홈에 게시] / [홈에서 내리기]
+  const outdated = !!doc.publishedVer && !!head && head.n !== doc.publishedVer;
   const pubItems = (
     <>
-      <p className="px-2.5 pb-1 pt-1 text-[11.5px] text-tertiary">내 홈 내 홈 위쪽 탭에 떠요 (최대 3개, 계정마다 따로)lsquo;내 리포트내 홈 위쪽 탭에 떠요 (최대 3개, 계정마다 따로)rsquo;에 카드로 떠요 (최대 6개, 계정마다 따로)</p>
-      {doc.publishedVer && <p className="px-2.5 py-1 text-[12.5px] text-secondary">지금 게시: V{doc.publishedVer}</p>}
-      {head && head.n !== doc.publishedVer && (
+      {!doc.publishedVer && head && (
         <button onClick={() => publishVer(head.n)} className="block w-full rounded-lg px-2.5 py-2.5 text-left font-semibold hover:bg-surface">
-          {doc.publishedVer ? `최신 V${head.n}로 바꾸기` : `V${head.n} 홈에 게시`}
+          홈에 게시
+        </button>
+      )}
+      {outdated && head && (
+        <button onClick={() => publishVer(head.n)} className="block w-full rounded-lg px-2.5 py-2.5 text-left font-semibold hover:bg-surface">
+          다시 홈에 게시
+          <span className="block text-[11.5px] font-normal text-tertiary">고친 지금 화면으로 바꿔요</span>
         </button>
       )}
       {doc.publishedVer && (
@@ -671,7 +677,7 @@ export default function ReportEditor({ id, auto = false }: { id: string; auto?: 
       {isAdmin && (
         <>
           <div className="my-1 border-t border-subtle" />
-          <p className="px-2.5 pb-1 pt-1 text-[11.5px] text-tertiary">다른 계정 홈에 보내기 (데이터와 함께 복사, 다시 보내면 갱신)</p>
+          <p className="px-2.5 pb-1 pt-1 text-[11.5px] text-tertiary">다른 계정에 보내기</p>
           {accounts === null ? (
             <p className="px-2.5 py-2 text-[12.5px] text-tertiary">불러오는 중…</p>
           ) : accounts.length === 0 ? (
@@ -762,7 +768,8 @@ export default function ReportEditor({ id, auto = false }: { id: string; auto?: 
                     className={`flex h-9 items-center gap-1 rounded-xl px-2.5 text-[12.5px] font-semibold disabled:opacity-40 ${doc.publishedVer ? "bg-accent-bg text-accent" : "text-secondary hover:bg-surface"}`}
                   >
                     <Icon d={I_HOME} size={16} />
-                    {doc.publishedVer ? `홈 게시 V${doc.publishedVer}` : "홈에 게시"}
+                    {doc.publishedVer ? "홈 게시 중" : "홈에 게시"}
+                    {outdated && <span className="h-1.5 w-1.5 rounded-full bg-up" />}
                   </button>
                   {pubMenu && menu(() => setPubMenu(false), pubItems, "right-0 w-60")}
                 </div>
@@ -784,7 +791,7 @@ export default function ReportEditor({ id, auto = false }: { id: string; auto?: 
             <Chip d={I_HISTORY} label={head ? `버전 V${head.n}` : "버전"} onClick={() => setVerMenu(true)} disabled={!versions.length} />
             <Chip d={I_CODE} label={view === "code" ? "미리보기" : "코드"} onClick={() => setView((v) => (v === "code" ? "preview" : "code"))} disabled={!doc.state.html} active={view === "code"} />
             <Chip d={I_REFRESH} label={refreshing ? "받는 중" : "새로고침"} onClick={refresh} disabled={refreshing || !doc.state.sources.length} dot={anyStale} />
-            <Chip d={I_HOME} label={doc.publishedVer ? `홈 V${doc.publishedVer}` : "홈 게시"} onClick={() => setPubMenu(true)} disabled={!versions.length} active={!!doc.publishedVer} />
+            <Chip d={I_HOME} label={doc.publishedVer ? "게시 중" : "홈 게시"} onClick={() => setPubMenu(true)} disabled={!versions.length} active={!!doc.publishedVer} dot={outdated} />
             <Chip d={I_DOWNLOAD} label="내보내기" onClick={() => setExportMenu(true)} disabled={!doc.state.html} />
             {verMenu && menu(() => setVerMenu(false), verItems)}
             {pubMenu && menu(() => setPubMenu(false), pubItems)}
@@ -802,7 +809,7 @@ export default function ReportEditor({ id, auto = false }: { id: string; auto?: 
               <span className="hidden text-secondary sm:inline">· 지금 데이터로 그렸어요</span>
               {previewVer.n !== doc.publishedVer && (
                 <button onClick={() => publishVer(previewVer.n)} className="ml-auto rounded-lg px-2.5 py-1 font-semibold text-accent">
-                  이 버전 홈에 게시
+                  이 화면으로 홈에 게시
                 </button>
               )}
               <button onClick={() => restoreVersion(previewVer.n)} className={`${previewVer.n === doc.publishedVer ? "ml-auto " : ""}rounded-lg bg-accent px-2.5 py-1 font-semibold text-white`}>

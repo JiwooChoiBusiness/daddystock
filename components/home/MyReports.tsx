@@ -34,16 +34,26 @@ export default function MyReports() {
     setSaving(false);
   }
 
+  /** 홈에서 빼기 — 리포트 탭 목록에는 남음 (보내 준 사람의 원본은 그대로) */
+  async function unpublish(x: HomeItem) {
+    if (!confirm(`'${x.title}'을(를) 홈에서 뺄까요? 리포트 탭 목록에는 그대로 남아요.`)) return;
+    setSaving(true);
+    const r = await fetch(`/api/report/${x.id}/publish`, { method: "DELETE" }).catch(() => null);
+    setSaving(false);
+    if (!r?.ok) return alert("빼지 못했어요. 잠시 후 다시 해 주세요");
+    const next = (items ?? []).filter((y) => y.id !== x.id);
+    setItems(next);
+    if (next.length < 2) setArrange(false);
+  }
+
   if (!items?.length) return null;
   return (
     <section className="mt-9 pb-4">
       <div className="flex items-baseline justify-between">
         <h2 className="text-2xl font-bold">내 리포트</h2>
-        {items.length > 1 && (
-          <button onClick={() => setArrange((v) => !v)} className={`rounded-lg px-2.5 py-1 text-[13px] font-semibold ${arrange ? "bg-accent text-white" : "text-secondary hover:bg-surface"}`}>
-            {arrange ? "완료" : "순서 바꾸기"}
-          </button>
-        )}
+        <button onClick={() => setArrange((v) => !v)} className={`rounded-lg px-2.5 py-1 text-[13px] font-semibold ${arrange ? "bg-accent text-white" : "text-secondary hover:bg-surface"}`}>
+          {arrange ? "완료" : items.length > 1 ? "순서 바꾸기 · 빼기" : "홈에서 빼기"}
+        </button>
       </div>
       <ul className="mt-3 grid gap-3 sm:grid-cols-2">
         {items.map((x, i) => (
@@ -54,13 +64,20 @@ export default function MyReports() {
               {x.summary && <p className="mt-1 line-clamp-2 text-[13px] leading-relaxed text-secondary">{x.summary}</p>}
             </Link>
             {arrange && (
-              <div className="absolute inset-x-3 bottom-3 flex justify-end gap-1.5">
+              <div className="absolute inset-x-3 bottom-3 flex flex-wrap justify-end gap-1.5">
+                <button onClick={() => unpublish(x)} disabled={saving} className="mr-auto h-9 rounded-xl bg-elevated px-3 text-[13px] font-semibold text-down shadow disabled:opacity-40">
+                  홈에서 빼기
+                </button>
+                {items.length > 1 && (
+                  <>
                 <button onClick={() => move(i, -1)} disabled={i === 0 || saving} className="h-9 rounded-xl bg-elevated px-3 text-[13px] font-semibold shadow disabled:opacity-40" aria-label="앞으로">
                   ↑ 앞으로
                 </button>
                 <button onClick={() => move(i, 1)} disabled={i === items.length - 1 || saving} className="h-9 rounded-xl bg-elevated px-3 text-[13px] font-semibold shadow disabled:opacity-40" aria-label="뒤로">
                   ↓ 뒤로
                 </button>
+                  </>
+                )}
               </div>
             )}
           </li>
