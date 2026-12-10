@@ -561,6 +561,97 @@
       "args": {
         "periodDays|days": "~20..21"
       }
+    },
+    {
+      "phase": 3,
+      "id": "d10-low-vs-open",
+      "q": "시가대비 5%하락한 저가",
+      "tools": [
+        "screen_stocks"
+      ],
+      "args": {
+        "maxLowVsOpenPct": "<=-5"
+      }
+    },
+    {
+      "phase": 3,
+      "id": "d10-low-vs-open2",
+      "q": "시가보다 10%하락한 저가",
+      "tools": [
+        "screen_stocks"
+      ],
+      "args": {
+        "maxLowVsOpenPct": "<=-10"
+      }
+    },
+    {
+      "phase": 3,
+      "id": "d10-close-vs-high",
+      "q": "오늘 고가에서 5%하락한것",
+      "tools": [
+        "screen_stocks"
+      ],
+      "args": {
+        "maxCloseVsHighPct": "<=-5"
+      }
+    },
+    {
+      "phase": 3,
+      "id": "d10-wick-body",
+      "q": "아랫꼬리가 몸통보다 3배",
+      "tools": [
+        "screen_stocks"
+      ],
+      "args": {
+        "minLowerWickToBody": ">=3"
+      }
+    },
+    {
+      "phase": 3,
+      "id": "d10-lower-wick",
+      "q": "아랫꼬리가 5%이상 길었던 종목",
+      "tools": [
+        "screen_stocks"
+      ],
+      "args": {
+        "minLowerWickPct": ">=5"
+      }
+    },
+    {
+      "phase": 3,
+      "id": "d10-month-20",
+      "q": "한달동안  -20%",
+      "tools": [
+        "screen_stocks",
+        "rank_period_returns"
+      ],
+      "args": {
+        "maxPeriodReturnPct|maxReturnPct": "<=-20"
+      }
+    },
+    {
+      "phase": 3,
+      "id": "d10-2d-range",
+      "q": "2일동안 5~10%  상승",
+      "tools": [
+        "screen_stocks",
+        "rank_period_returns"
+      ],
+      "args": {
+        "minPeriodReturnPct": ">=5",
+        "maxPeriodReturnPct": "<=10"
+      }
+    },
+    {
+      "phase": 3,
+      "id": "d10-prev-flat",
+      "q": "전일보합 후 오늘 5%상승",
+      "tools": [
+        "screen_stocks"
+      ],
+      "args": {
+        "minTodayChangePct": ">=5"
+      }
     }
   ]
 }
