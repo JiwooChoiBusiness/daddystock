@@ -24,6 +24,11 @@ export interface HistArgs {
   minBodyPct?: number; // 몸통 크기(전날 종가 대비 %, 절댓값)
   minUpperWickPct?: number; // 윗꼬리 (고가 − 몸통 위) / 전날 종가 %
   minLowerWickPct?: number;
+  // 2026-12-10 아버지 질문에서: "시가대비 5% 하락한 저가", "고가에서 5% 하락", "아랫꼬리가 몸통보다 3배"
+  maxLowVsOpenPct?: number; // 장중 저가가 시가보다 N% 이상 낮았음 (음수, 예: -5)
+  maxCloseVsHighPct?: number; // 종가가 장중 고가보다 N% 이상 낮음 (음수)
+  minLowerWickToBody?: number; // 아랫꼬리 길이 ÷ 몸통 길이 N배 이상 (망치형)
+  minUpperWickToBody?: number;
   minGapPct?: number; // 시가 갭 (전날 종가 대비 %)
   maxGapPct?: number;
   volumeBasis?: "volume" | "value"; // 배수 기준: 거래량 / 거래대금 (기본 거래대금)
@@ -42,7 +47,8 @@ export interface HistArgs {
 
 export const HIST_KEYS: (keyof HistArgs)[] = [
   "maCross", "maTurn", "priorDays", "minPriorReturnPct", "maxPriorReturnPct", "priorDownStreak", "priorUpStreak", "lowestInDays", "highestInDays",
-  "candle", "prevCandle", "minBodyPct", "minUpperWickPct", "minLowerWickPct", "minGapPct", "maxGapPct", "minVolRatio", "maxVolRatio",
+  "candle", "prevCandle", "minBodyPct", "minUpperWickPct", "minLowerWickPct", "maxLowVsOpenPct", "maxCloseVsHighPct", "minLowerWickToBody", "minUpperWickToBody",
+  "minGapPct", "maxGapPct", "minVolRatio", "maxVolRatio",
   "volumeDownDays", "volumeUpDays",
 ];
 export const FLOW_KEYS: (keyof HistArgs)[] = ["minForeignNetEok", "minInstNetEok", "minIndividualNetEok", "minForeignInstNetEok", "maxForeignNetEok", "maxInstNetEok"];
@@ -228,6 +234,40 @@ export function applyHistory(series: Map<string, Series>, a: HistArgs): HistResu
   shapeCond("minBodyPct", "오늘 몸통(시가→종가) 크기", (x) => Math.abs(x.body), "몸통%");
   shapeCond("minUpperWickPct", "윗꼬리(장중 올랐다 밀린 폭)", (x) => x.upper, "윗꼬리%");
   shapeCond("minLowerWickPct", "아랫꼬리(장중 빠졌다 회복한 폭)", (x) => x.lower, "아랫꼬리%");
+  // 시가 대비 저가 · 고가 대비 종가 (부호를 잘못 줘도 '그만큼 낮음'으로)
+  const dropCond = (v: number | undefined, label: string, colName: string, pick: (s: Series, t: number) => number) => {
+    if (v == null || !Number.isFinite(v) || v === 0) return;
+    const lim = -Math.abs(v);
+    const c = col(colName);
+    tests.push((s, code) => {
+      const t = s.A.length - 1;
+      if (t < 0 || !(s.o[t] > 0) || !(s.h[t] > 0)) return false;
+      const x = pick(s, t);
+      c.set(code, r1(x));
+      return x <= lim;
+    });
+    conds.push(`${label} ${Math.abs(lim)}% 이상 낮음`);
+  };
+  dropCond(a.maxLowVsOpenPct, "장중 저가가 시가보다", "시가대비저가%", (s, t) => (s.l[t] / s.o[t] - 1) * 100);
+  dropCond(a.maxCloseVsHighPct, "종가가 장중 고가보다", "고가대비종가%", (s, t) => (s.A[t] / s.h[t] - 1) * 100);
+  // 꼬리 ÷ 몸통 배수 (몸통이 거의 없으면 꼬리가 있는 한 통과)
+  const ratioCond = (v: number | undefined, which: "lower" | "upper", label: string, colName: string) => {
+    if (v == null || !(v > 0)) return;
+    const c = col(colName);
+    tests.push((s, code) => {
+      const t = s.A.length - 1;
+      if (t < 1) return false;
+      const x = shape(s, t);
+      const wick = which === "lower" ? x.lower : x.upper;
+      const body = Math.abs(x.body);
+      const ratio = body < 0.05 ? (wick > 0.3 ? 99 : 0) : wick / body;
+      c.set(code, Math.round(Math.min(99, ratio) * 10) / 10);
+      return ratio >= v;
+    });
+    conds.push(`${label}가 몸통의 ${v}배 이상`);
+  };
+  ratioCond(a.minLowerWickToBody, "lower", "아랫꼬리", "아랫꼬리/몸통");
+  ratioCond(a.minUpperWickToBody, "upper", "윗꼬리", "윗꼬리/몸통");
   if (a.minGapPct != null || a.maxGapPct != null) {
     const c = col("갭%");
     tests.push((s, code) => {

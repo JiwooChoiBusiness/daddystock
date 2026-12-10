@@ -94,6 +94,9 @@ const SYSTEM = `너는 'daddystock' 국장 대시보드의 데이터 비서야. 
   · "3일 연속 하락 후 오늘 상승" → priorDownStreak 3, todayChange up ('정확히 3일 연속 하락 중'이면 priceDirection down·priceDays 3)
   · "10거래일 중 오늘이 가장 저점" → lowestInDays 10
   · "오늘 상승 후 하락한(올랐다 밀린)" → minUpperWickPct 3 · "음봉 후 5% 상승" → prevCandle bearish, minTodayChangePct 5 · "장대양봉" → candle bullish, minBodyPct 5 · "갭 상승" → minGapPct 3
+  · "시가대비 5% 하락한 저가"·"시가보다 10% 빠진 저가" → maxLowVsOpenPct -5 / -10 (아랫꼬리와 다름) · "고가에서 5% 하락한 것" → maxCloseVsHighPct -5 (윗꼬리와 다름)
+  · "아랫꼬리가 몸통보다 3배" → minLowerWickToBody 3 · "윗꼬리가 몸통의 2배" → minUpperWickToBody 2 · "아랫꼬리 5% 이상" → minLowerWickPct 5
+  · 시가·고가·저가는 데이터에 있어 (종목 자세히 보기의 최근 시세에도). "데이터가 없다"고 하지 마.
   · "평균 거래량보다 5~9배" → volumeBasis volume, minVolRatio 5, maxVolRatio 9 (거래대금이면 volumeBasis value)
   · "3일 연속 하락하고 거래량이 감소" → priorDownStreak 3 또는 priceDirection down·priceDays 3 + volumeDownDays 3
   · "외국인과 기관이 동시에 100억 이상 순매수" → minForeignNetEok 100, minInstNetEok 100 (기간 합이면 netDays) · "외국인+기관 합이 100억" → minForeignInstNetEok 100
@@ -103,6 +106,7 @@ const SYSTEM = `너는 'daddystock' 국장 대시보드의 데이터 비서야. 
 [참고 정보]
 - history(과거 같은 신호 뒤 성과)가 있으면 '과거 3년 평균적으로 ~였어요(참고용)'처럼 한 문장 덧붙여. excess는 시장 대비 초과수익, |t|가 2보다 작으면 '뚜렷하지 않았다'고 말해.
 - ML 상위/주의는 5거래일 뒤 시장 대비 상위/하위 10% 예상 등급이고 참고용이라고 필요할 때 짧게 덧붙여.
+- 숫자·조건은 **마지막 질문에 적힌 것만** 써. 앞 질문의 숫자(예: 앞에서 8%, 지금은 10%)를 가져오지 마. 답을 못 받은 앞 질문이 보이면 무시하고 마지막 질문에만 답해.
 - 이어지는 질문("그중 코스닥만", "4일로")은 [직전 조회]의 조건을 바꿔 다시 도구를 불러. [직전 조회]는 내부 메모라 답변에 절대 적지 마.
 - 질문 끝의 [지금 화면: …]은 사용자가 보고 있는 종목이야. "이거", "이 종목", 이름 없는 질문이면 그 종목으로 조회해. 이 메모도 답변에 적지 마.
 - 도구 이름(screen_stocks 같은 영문)이나 매개변수는 사용자에게 말하지 마. "조건을 겹쳐 찾아볼까요?"처럼 쉬운 말로.
@@ -395,7 +399,8 @@ export async function ask(history: ChatTurn[], opts: { model?: string; onStep?: 
   const models = opts.model ? [opts.model] : await modelChain();
   // 번역: 가장 가벼운 모델 먼저, 안 되면 첫 모델
   const translators = [...new Set([models[models.length - 1], models[0]])];
-  const turns = history.slice(-8); // 오래된 턴은 잘라서 토큰 일정하게
+  // 사용자 말이 연달아 오면 앞 것은 답을 못 받은 질문 → 빼서 앞 숫자가 섞이지 않게. 오래된 턴은 잘라서 토큰 일정하게
+  const turns = history.filter((t, i) => !(t.role === "user" && history[i + 1]?.role === "user")).slice(-8);
   const stockMemo = opts.context?.stock
     ? `\n[지금 화면: 종목 ${opts.context.stock.name ?? ""}(${opts.context.stock.code})]`
     : "";
@@ -421,6 +426,16 @@ export async function ask(history: ChatTurn[], opts: { model?: string; onStep?: 
   const results = new Map<string, ToolResult>(); // 같은 조회 재사용 (모델이 바뀌어도)
   const callLog: NonNullable<AssistantReply["calls"]> = []; // 질문 기록용
   const skip = new Set<string>(); // 이번 질문에서 포기한 모델
+  let translated = 0; // 생각 번역은 질문당 3번까지 (번역도 같은 무료 한도를 써서 분당 한도에 걸리기 쉬움)
+  // 모든 모델이 분당 한도에 걸리면 12초 쉬고 한 번 더 (2026-12-10 아버지 기록: 2~4초 만에 실패, 1분 뒤엔 됨)
+  for (let round = 0; round < 2; round++) {
+  if (round === 1) {
+    if (!(lastErr instanceof RateLimited) || bestCards || deadline - Date.now() < 30_000) break;
+    later(() => ({ type: "thought", text: "AI 서버가 잠시 몰려서 12초 뒤에 다시 시도할게요." }));
+    await new Promise((r) => setTimeout(r, 12_000));
+    skip.clear();
+    prevModel = null;
+  }
   for (const { model, key } of tries) {
     if (skip.has(model)) continue;
     if (model !== prevModel) {
@@ -440,7 +455,7 @@ export async function ask(history: ChatTurn[], opts: { model?: string; onStep?: 
         if (remaining < 6_000) throw new OutOfTime();
         // 15초 동안 아무것도 안 오면 서버가 밀린 것이라 다음 모델로. 생각 단락은 오는 대로 번역해 바로 표시
         const { content, tokens: t } = await call(model, key, convo, Math.min(15_000, remaining), Math.min(30_000, remaining), (section) => {
-          const ko = toKorean(section, translators, key); // 바로 시작해 두고 순서만 맞춰 내보냄
+          const ko = translated++ < 3 ? toKorean(section, translators, key) : Promise.resolve(null); // 바로 시작해 두고 순서만 맞춰 내보냄
           later(async () => {
             const text = await ko;
             return text ? { type: "thought", text } : null;
@@ -495,6 +510,8 @@ export async function ask(history: ChatTurn[], opts: { model?: string; onStep?: 
       }
       throw e;
     }
+  }
+  if (lastErr instanceof OutOfTime) break;
   }
   // 시간이 다 됐거나 모든 모델이 실패: 찾아 둔 결과가 있으면 그것이라도 보여준다
   await chain;

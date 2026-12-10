@@ -50,6 +50,24 @@ describe("만능 검색 이력 조건", () => {
     expect([...r.keep]).toEqual(["A"]);
   });
 
+  it("시가 대비 저가 −5% · 고가 대비 종가 −5% (꼬리와 다른 조건, 부호를 잘못 줘도 '낮음'으로)", () => {
+    // A: 시가 100 → 저가 94 → 종가 99 (아랫꼬리는 5% 남짓이지만 시가 대비 저가 −6%)
+    // B: 시가 100 → 고가 108 → 종가 101 (고가 대비 종가 −6.5%)
+    const d = days({ A: [100, 100, 99], B: [100, 100, 101] }, { A: [{}, {}, { open: 100, low: 94, high: 100 }], B: [{}, {}, { open: 100, high: 108, low: 100 }] });
+    expect([...run(d, { maxLowVsOpenPct: -5 }).keep]).toEqual(["A"]);
+    expect([...run(d, { maxLowVsOpenPct: 5 }).keep]).toEqual(["A"]);
+    expect([...run(d, { maxCloseVsHighPct: -5 }).keep]).toEqual(["B"]);
+    expect(run(d, { maxLowVsOpenPct: -5 }).conds[0]).toContain("장중 저가가 시가보다 5% 이상 낮음");
+  });
+
+  it("아랫꼬리가 몸통의 3배 이상 (망치형)", () => {
+    // A: 시가 100 종가 101(몸통 1) 저가 96(아랫꼬리 4) → 4배 / B: 시가 100 종가 104(몸통 4) 저가 98(아랫꼬리 2) → 0.5배
+    const d = days({ A: [100, 100, 101], B: [100, 100, 104] }, { A: [{}, {}, { open: 100, low: 96, high: 101 }], B: [{}, {}, { open: 100, low: 98, high: 104 }] });
+    const r = run(d, { minLowerWickToBody: 3 });
+    expect([...r.keep]).toEqual(["A"]);
+    expect(r.extra.get("아랫꼬리/몸통")!.get("A")).toBe(4);
+  });
+
   it("거래량 배수 범위 + 거래량 연속 감소", () => {
     const vol = (xs: number[]) => xs.map((v) => ({ volume: v, tradeValue: v * 1e6 }));
     const d = days({ A: Array(25).fill(100), B: Array(25).fill(100) }, { A: vol([...Array(24).fill(100), 700]), B: vol([...Array(22).fill(100), 90, 80, 70]) });

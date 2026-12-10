@@ -490,9 +490,14 @@ export default function Assistant() {
     if (!q || busy) return;
     touched.current = true;
     if (!chatId) setChatId(newChatId()); // 첫 질문에 대화를 만든다
-    const history = [...msgs, { role: "user" as const, text: q }]
-      .filter((m) => !m.error && !m.pending)
-      .map(({ role, text, lastQuery }) => ({ role, text, lastQuery }));
+    // 답을 못 받은 질문(바로 뒤가 오류·빈 답)은 빼고 보낸다 — 남겨 두면 AI가 앞 질문의 숫자를 섞어 씀 (2026-12-10 아버지 기록: '10% 하락' → 8%로 찾음)
+    const answered = msgs.filter((m, i) => {
+      if (m.error || m.pending) return false;
+      if (m.role !== "user") return true;
+      const next = msgs[i + 1];
+      return !!next && next.role === "assistant" && !next.error && !next.pending && !!next.text;
+    });
+    const history = [...answered, { role: "user" as const, text: q }].map(({ role, text, lastQuery }) => ({ role, text, lastQuery }));
     // 질문 + 생각 중인 답 자리 (생각 과정이 여기서 펼쳐졌다가 답이 오면 접힘)
     setMsgs((m) => [...m, { role: "user", text: q }, { role: "assistant", text: "", pending: true, open: true, steps: [] }]);
     setInput("");
