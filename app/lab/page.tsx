@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { describeSrc } from "@/lib/lab/formula";
 import type { LabIndexItem } from "@/lib/lab/store";
+import StockPicker, { type PickedStock } from "@/components/lab/StockPicker";
 
 const sign = (v: number) => `${v > 0 ? "+" : v < 0 ? "−" : ""}${Math.abs(v).toLocaleString("ko-KR", { maximumFractionDigits: 1 })}%`;
 const tone = (v: number) => (v > 0 ? "text-up" : v < 0 ? "text-down" : "text-secondary");
@@ -38,12 +39,14 @@ export default function LabListPage() {
     };
   }, []);
 
+  const [picking, setPicking] = useState(false);
   const busy = useRef(false); // 두 번 눌러도 하나만
-  async function create() {
+  const create = () => setPicking(true);
+  async function createWith(p: PickedStock) {
     if (busy.current) return;
     busy.current = true;
     setCreating(true);
-    const r = await fetch("/api/lab", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+    const r = await fetch("/api/lab", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code: p.code }) });
     const b = await r.json().catch(() => ({}));
     if (r.ok) router.push(`/lab/${b.id}`);
     else {
@@ -83,7 +86,7 @@ export default function LabListPage() {
         <div className="mt-6 rounded-2xl bg-surface p-5">
           <p className="text-[16px] font-bold">이렇게 써요</p>
           <ol className="mt-2 space-y-1.5 text-[13.5px] leading-relaxed text-secondary">
-            <li>1. [새 전략]을 누르고 “5일선이 20일선을 뚫으면 사고, 다시 내려가면 팔아”처럼 적어요.</li>
+            <li>1. [새 전략]을 누르고 종목을 고른 뒤, “5일선이 20일선을 뚫으면 사고, 다시 내려가면 팔아”처럼 적어요.</li>
             <li>2. 차트에 산 날▲·판 날▼이 찍히고, 그냥 들고 있었을 때와 비교해 줘요.</li>
             <li>3. “손절 -5%도 넣어줘”처럼 이어서 고치면 v2, v3로 저장돼요.</li>
             <li>4. [종목 바꾸기]로 다른 종목에 입혀 보거나, [여러 종목]에서 수백 종목에 한꺼번에 돌려 봐요.</li>
@@ -134,6 +137,13 @@ export default function LabListPage() {
           ))}
         </ul>
       )}
+      <StockPicker
+        open={picking}
+        onClose={() => setPicking(false)}
+        onPick={createWith}
+        tried={items ? [...new Map(items.map((x) => [x.code, { code: x.code, name: x.name }])).values()] : []}
+        title="어떤 종목으로 시작할까요?"
+      />
     </main>
   );
 }

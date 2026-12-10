@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useStorageValue } from "@/lib/hooks/useStorage";
 import { EMPTY_WATCHLIST, WATCHLIST_KEY, type WatchlistItem } from "@/lib/storage/watchlist";
+import { EMPTY_RECENT, RECENT_KEY, type RecentData } from "@/lib/storage/recent";
 
 export interface PickedStock {
   code: string;
@@ -50,6 +51,7 @@ export default function StockPicker({
   const [q, setQ] = useState("");
   const [items, setItems] = useState<PickedStock[]>([]);
   const watch = watchCodes(useStorageValue<WatchlistItem[]>(WATCHLIST_KEY, EMPTY_WATCHLIST));
+  const recent = watchCodes(useStorageValue<RecentData>(RECENT_KEY, EMPTY_RECENT).symbols.map((r) => ({ symbol: r.symbol, name: r.name, addedAt: 0 })));
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -77,10 +79,14 @@ export default function StockPicker({
       onClose();
     }
   };
+  // 위 묶음에 이미 나온 종목은 아래 묶음에서 뺌
+  const seen = new Set<string>();
+  const uniq = (xs: PickedStock[]) => xs.filter((x) => !seen.has(x.code) && (seen.add(x.code), true));
   const groups: [string, PickedStock[]][] = [
-    ["관심 종목", watch],
-    ["입혀 본 종목", tried.filter((t) => !watch.some((w) => w.code === t.code))],
-    ["많이 보는 종목", POPULAR],
+    ["관심 종목", uniq(watch)],
+    ["최근 본 종목", uniq(recent).slice(0, 8)],
+    ["입혀 본 종목", uniq(tried)],
+    ["많이 보는 종목", uniq(POPULAR)],
   ];
 
   return (

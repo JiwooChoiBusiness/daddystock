@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import LabChart, { lineColor, type LabChartData } from "./LabChart";
 import StockPicker, { watchCodes, type PickedStock } from "./StockPicker";
-import { describeSrc } from "@/lib/lab/formula";
+import { describeSrc, josa } from "@/lib/lab/formula";
 import type { Rule, SimResult } from "@/lib/lab/sim";
 import type { BulkRun, Strategy, Tried } from "@/lib/lab/store";
 import type { Universe } from "@/lib/lab/data";
@@ -309,6 +309,8 @@ export default function LabStrategy({ id }: { id: string }) {
     if (!s) return;
     setS({ ...s, code: p.code, name: p.name, market: p.market ?? s.market });
     setTab("chart");
+    // 전략이 아직 없으면 계산이 안 돌아 서버에 종목이 안 남음 → 따로 저장
+    if (!s.versions.length) void fetch(`/api/lab/${id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code: p.code }) });
   }
 
   async function rename() {
@@ -436,7 +438,11 @@ export default function LabStrategy({ id }: { id: string }) {
           {!rule ? (
             <Card title="어떤 전략을 실험할까요?">
               <p className="text-[13.5px] leading-relaxed text-secondary">
-                언제 사고 언제 팔지 아래 입력창에 말로 적어 주세요. 차트에 사고판 자리가 찍히고, 그냥 들고 있었을 때와 비교해 드려요. 지금 종목은 <b className="text-primary">{s.name}</b>이에요.
+                언제 사고 언제 팔지 아래 입력창에 말로 적어 주세요. 차트에 사고판 자리가 찍히고, 그냥 들고 있었을 때와 비교해 드려요. 지금 종목은 <b className="text-primary">{s.name}</b>
+                {josa(s.name, "이에요", "예요")}.{" "}
+                <button onClick={() => setPicker("chart")} className="rounded-lg bg-base px-2 py-0.5 text-[12px] font-semibold text-secondary">
+                  바꾸기
+                </button>
               </p>
               <div className="mt-3 space-y-1.5">
                 {EXAMPLES.map((x) => (
