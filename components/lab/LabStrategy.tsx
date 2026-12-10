@@ -423,8 +423,8 @@ export default function LabStrategy({ id }: { id: string }) {
       <div className="mx-auto flex w-full max-w-2xl gap-1.5 px-4 pb-2 pt-1">
         {(
           [
-            ["chart", "한 종목에 써 보기", "차트로 사고판 자리"],
-            ["bulk", "여러 종목에 써 보기", "차트 없이 결과만"],
+            ["chart", "한 종목에 써 보기", "차트로 볼 수 있어요"],
+            ["bulk", "여러 종목에 써 보기", "결과만 나와요"],
           ] as const
         ).map(([k, label, sub]) => {
           // 전략이 생기기 전엔 여러 종목에 써 보기는 잠금 (누르면 안내만)
