@@ -1,5 +1,5 @@
 // 실험실 대화: 사용자의 말 → 살 때·팔 때 식 (AI 한 번, 식이 틀리면 한 번 더 고침). 리포트용 키를 같이 씀
-import { generateCalls } from "@/lib/report/llm";
+import { generateCalls, type CallMeta } from "@/lib/report/llm";
 import { describeSrc, FormulaError } from "./formula";
 import { checkRule, DEFAULT_RULE, type Rule } from "./sim";
 import type { Strategy } from "./store";
@@ -107,8 +107,8 @@ export function ruleText(r: Rule): string {
   return lines.join("\n");
 }
 
-/** base = 사용자가 보고 있던 버전의 규칙 (없으면 최신) */
-export async function strategyTurn(s: Strategy, text: string, lastResult: string | null, signal?: AbortSignal, base?: Rule | null): Promise<TurnOut> {
+/** base = 사용자가 보고 있던 버전의 규칙 (없으면 최신), meta = 답한 모델 (기록용) */
+export async function strategyTurn(s: Strategy, text: string, lastResult: string | null, signal?: AbortSignal, base?: Rule | null, meta?: CallMeta): Promise<TurnOut> {
   const cur = base ?? s.versions.at(-1)?.rule ?? null;
   const chat = s.chat
     .slice(-8)
@@ -126,7 +126,7 @@ export async function strategyTurn(s: Strategy, text: string, lastResult: string
 
   let ask = prompt;
   for (let attempt = 0; attempt < 2; attempt++) {
-    const res = await generateCalls(SYSTEM, ask, [DECL], signal);
+    const res = await generateCalls(SYSTEM, ask, [DECL], signal, meta);
     const call = res.calls.find((c) => c.name === "set_strategy");
     if (!call) return { reply: res.text || "다시 한 번 말씀해 주세요.", rule: null };
     const a = call.args as Record<string, unknown>;

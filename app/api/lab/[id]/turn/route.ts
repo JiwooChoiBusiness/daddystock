@@ -2,11 +2,12 @@ import { NextRequest, NextResponse } from "next/server";
 import { notFound, NO_STORE, reportViewer } from "@/lib/report/access";
 import { hitCounter, storeEnabled } from "@/lib/server/objectStore";
 import { getStrategy, saveStrategy } from "@/lib/lab/store";
-import { strategyTurn } from "@/lib/lab/ai";
+import { ruleText, strategyTurn } from "@/lib/lab/ai";
+import { llogWho, writeLLog } from "@/lib/lab/llog";
 import { latestRows, searchRows } from "@/lib/lab/data";
-import { ModelBusy, reportConfigured } from "@/lib/report/llm";
+import { ModelBusy, reportConfigured, type CallMeta } from "@/lib/report/llm";
 
-// 실험실 대화 한 번: {text} → AI가 전략(식)을 만들거나 고치거나 되물음. 고치면 새 버전. 하루 계정마다 80번
+// 실험실 대화 한 번: {text} → AI가 전략(식)을 만들거나 고치거나 되물음. 고치면 새 버전. 하루 계정마다 80번. 실험실 기록에 남김
 export const maxDuration = 120;
 const DAILY = 80;
 
@@ -34,9 +35,13 @@ export async function POST(req: NextRequest, ctx: RouteContext<"/api/lab/[id]/tu
         })
         .join("\n")
     : null;
+  const t0 = Date.now();
+  const meta: CallMeta = { models: [] };
+  const log = (x: { error?: string; changed?: boolean; n?: number; rule?: string; reply?: string }) =>
+    writeLLog({ at: t0, who: llogWho(a, req), kind: "turn", strategy: { id: s.id, title: s.title }, stock: { code: s.code, name: s.name }, ms: Date.now() - t0, q: text, models: meta.models, ...x });
   try {
     const base = typeof b.n === "number" ? (s.versions[b.n - 1]?.rule ?? null) : null;
-    const out = await strategyTurn(s, text, last, req.signal, base);
+    const out = await strategyTurn(s, text, last, req.signal, base, meta);
     const now = Date.now();
     s.chat.push({ role: "user", text, at: now });
     let n: number | undefined;
@@ -56,11 +61,16 @@ export async function POST(req: NextRequest, ctx: RouteContext<"/api/lab/[id]/tu
     s.chat.push({ role: "ai", text: out.reply, n, options: out.options, at: now });
     await saveStrategy(a.id, s);
     console.info(`[lab] turn ${a.id} ${s.id} changed=${!!out.rule} stock=${stockChanged}`);
+    await log(out.rule ? { changed: true, n, rule: ruleText(out.rule) } : { changed: false, reply: out.reply.slice(0, 200) });
     return NextResponse.json({ strategy: s, changed: !!out.rule, stockChanged }, { headers: NO_STORE });
   } catch (e) {
-    if (req.signal.aborted) return new NextResponse(null, { status: 499 });
+    if (req.signal.aborted) {
+      await log({ error: "멈춤 (화면을 나감)" });
+      return new NextResponse(null, { status: 499 });
+    }
     console.error("[lab] turn failed", e);
     const busy = e instanceof ModelBusy;
+    await log({ error: busy ? "AI 모델이 모두 바쁨" : String((e as Error)?.message ?? e).slice(0, 160) });
     return NextResponse.json({ error: { code: busy ? "BUSY" : "FAILED", message: busy ? "AI가 잠시 바빠요. 조금 뒤 다시 해 주세요" : "답을 만들지 못했어요. 다시 해 주세요" } }, { status: 503, headers: NO_STORE });
   }
 }

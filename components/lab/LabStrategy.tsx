@@ -270,7 +270,7 @@ export default function LabStrategy({ id }: { id: string }) {
     const key = `${prevN}:${code}:${years}`;
     if (cache.current.has(key)) return;
     let alive = true;
-    fetch(`/api/lab/${id}/sim`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ n: prevN, code, years }) })
+    fetch(`/api/lab/${id}/sim`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ n: prevN, code, years, quiet: true }) })
       .then((r) => (r.ok ? r.json() : null))
       .then((b: SimResp | null) => {
         if (!b || !alive) return;

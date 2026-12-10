@@ -1,7 +1,8 @@
 "use client";
-// 설정 화면(관리자만): 리포트 기록 최근 7일 + 월간 보관본·질문 기록 바로가기
+// 설정 화면(관리자만): 리포트 기록 · 실험실 기록 최근 7일 + 월간 보관본·질문 기록 바로가기
 import { useEffect, useState } from "react";
 import type { RLogEntry } from "@/lib/report/rlog";
+import { LLOG_KIND, llogLines, type LLogEntry } from "@/lib/lab/llogText";
 
 const when = (t: number) => {
   const d = new Date(t);
@@ -13,6 +14,8 @@ export default function AdminLogs() {
   const [logs, setLogs] = useState<RLogEntry[] | null | "hidden">(null);
   const [months, setMonths] = useState<string[]>([]);
   const [more, setMore] = useState(false);
+  const [lab, setLab] = useState<LLogEntry[] | null>(null);
+  const [labMore, setLabMore] = useState(false);
 
   useEffect(() => {
     let alive = true;
@@ -20,6 +23,10 @@ export default function AdminLogs() {
       .then((r) => (r.ok ? r.json() : Promise.reject()))
       .then((b: { logs: RLogEntry[] }) => alive && setLogs(b.logs))
       .catch(() => alive && setLogs("hidden"));
+    fetch("/api/lab/logs?days=7", { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : Promise.reject()))
+      .then((b: { logs: LLogEntry[] }) => alive && setLab(b.logs))
+      .catch(() => alive && setLab([]));
     fetch("/api/admin/digest", { cache: "no-store" })
       .then((r) => (r.ok ? r.json() : { months: [] }))
       .then((b: { months?: string[] }) => alive && setMonths(b.months ?? []))
@@ -31,6 +38,7 @@ export default function AdminLogs() {
 
   if (logs === "hidden") return null;
   const shown = Array.isArray(logs) ? logs.slice(0, more ? 100 : 15) : [];
+  const labShown = lab ? lab.slice(0, labMore ? 100 : 15) : [];
   return (
     <section className="mt-6">
       <h2 className="text-[13px] font-medium text-secondary">기록 (관리자만 보여요)</h2>
@@ -61,6 +69,41 @@ export default function AdminLogs() {
         )}
         {Array.isArray(logs) && logs.length > 15 && !more && (
           <button onClick={() => setMore(true)} className="mt-1 font-semibold text-accent">
+            더 보기
+          </button>
+        )}
+        <div className="mt-4 border-t border-subtle pt-3 font-semibold">실험실 기록 · 최근 7일 {lab ? `${lab.length}건` : ""}</div>
+        {lab === null ? (
+          <p className="mt-2 text-tertiary">불러오는 중…</p>
+        ) : labShown.length === 0 ? (
+          <p className="mt-2 text-tertiary">아직 기록이 없어요</p>
+        ) : (
+          <ul className="mt-2 divide-y divide-[var(--border-subtle)]">
+            {labShown.map((e) => {
+              const l = llogLines(e);
+              return (
+                <li key={e.id} className="py-2">
+                  <div className="flex items-baseline gap-1.5 text-[11.5px] text-tertiary">
+                    <span>{when(e.at)}</span>
+                    <span>· {e.who.name}</span>
+                    <span className="shrink-0">· {LLOG_KIND[e.kind]}</span>
+                    <span className="min-w-0 truncate">· {e.strategy.title}</span>
+                    {e.ms >= 1000 && <span className="ml-auto shrink-0">{Math.round(e.ms / 1000)}초</span>}
+                  </div>
+                  <div className="mt-0.5 text-[13px]">{l.head}</div>
+                  {l.result && (
+                    <div className={`mt-0.5 text-[11.5px] ${e.error ? "text-down" : "text-secondary"}`}>
+                      {l.result}
+                      {e.models && e.models.length > 0 && <span className="text-tertiary"> · {[...new Set(e.models)].join(", ")}</span>}
+                    </div>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        )}
+        {lab && lab.length > 15 && !labMore && (
+          <button onClick={() => setLabMore(true)} className="mt-1 font-semibold text-accent">
             더 보기
           </button>
         )}
