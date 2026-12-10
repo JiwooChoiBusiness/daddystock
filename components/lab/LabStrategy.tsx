@@ -1,5 +1,5 @@
 "use client";
-// 전략 하나: 아래 입력창으로 AI와 전략을 만들고 고침(버전) → [차트로 보기] 종목에 입혀 사고판 자리 확인 / [여러 종목] 한꺼번에 돌려 결과표
+// 전략 하나: 아래 입력창으로 AI와 전략을 만들고 고침(버전) → [한 종목에 써 보기] 차트에 사고판 자리 / [여러 종목에 써 보기] 한꺼번에 돌려 결과표
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -183,6 +183,7 @@ export default function LabStrategy({ id }: { id: string }) {
   const [picker, setPicker] = useState<"chart" | "bulk" | null>(null);
   const [menu, setMenu] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [lockHint, setLockHint] = useState(false);
   const [tradesShown, setTradesShown] = useState(20);
   // 여러 종목
   const [universe, setUniverse] = useState<Universe>("top100");
@@ -422,15 +423,48 @@ export default function LabStrategy({ id }: { id: string }) {
       <div className="mx-auto flex w-full max-w-2xl gap-1.5 px-4 pb-2 pt-1">
         {(
           [
-            ["chart", "차트로 보기"],
-            ["bulk", "여러 종목"],
+            ["chart", "한 종목에 써 보기", "차트로 사고판 자리"],
+            ["bulk", "여러 종목에 써 보기", "차트 없이 결과만"],
           ] as const
-        ).map(([k, label]) => (
-          <button key={k} onClick={() => setTab(k)} className={`h-9 flex-1 rounded-xl text-[14px] font-semibold ${tab === k ? "bg-accent text-white" : "bg-surface text-secondary"}`}>
-            {label}
-          </button>
-        ))}
+        ).map(([k, label, sub]) => {
+          // 전략이 생기기 전엔 여러 종목에 써 보기는 잠금 (누르면 안내만)
+          const locked = k === "bulk" && !latest;
+          return (
+            <button
+              key={k}
+              onClick={() => (locked ? setLockHint(true) : setTab(k))}
+              aria-disabled={locked}
+              className={`flex h-12 flex-1 flex-col items-center justify-center rounded-xl leading-tight ${locked ? "bg-surface text-tertiary" : tab === k ? "bg-accent text-white" : "bg-surface text-secondary"}`}
+            >
+              <span className={`flex items-center gap-1 text-[14px] font-bold ${locked ? "opacity-60" : ""}`}>
+                {label}
+                {locked && (
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-label="안내">
+                    <circle cx="12" cy="12" r="9" />
+                    <path d="M12 11v5M12 7.5v.5" />
+                  </svg>
+                )}
+              </span>
+              <span className={`mt-0.5 text-[11px] ${!locked && tab === k ? "text-white/80" : "text-tertiary"}`}>{locked ? "전략을 만든 뒤에" : sub}</span>
+            </button>
+          );
+        })}
       </div>
+
+      {lockHint && !latest && (
+        <div className="mx-auto w-full max-w-2xl px-4 pb-2">
+          <div className="flex items-start gap-2 rounded-xl bg-accent-bg px-3 py-2.5 text-[13px] leading-snug text-accent">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" className="mt-px shrink-0" aria-hidden>
+              <circle cx="12" cy="12" r="9" />
+              <path d="M12 11v5M12 7.5v.5" />
+            </svg>
+            <span className="min-w-0 flex-1">여러 종목에 써 보기는 전략을 만든 다음에 할 수 있어요. 아래 입력창에 언제 사고 언제 팔지 적어 주세요.</span>
+            <button onClick={() => setLockHint(false)} className="shrink-0 px-1" aria-label="안내 닫기">
+              ✕
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* 본문 */}
       <div className="min-h-0 flex-1 overflow-y-auto">
@@ -553,6 +587,16 @@ export default function LabStrategy({ id }: { id: string }) {
                     </div>
                   </Card>
 
+                  <button onClick={() => setTab("bulk")} className="mt-3 flex w-full items-center gap-3 rounded-2xl bg-accent-bg px-4 py-3 text-left">
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-[14px] font-bold text-accent">{s.name}에서만 잘 된 걸까요?</span>
+                      <span className="block text-[12px] text-secondary">여러 종목에 똑같이 써 보고, 오늘 살 신호가 난 종목도 찾아요</span>
+                    </span>
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" className="shrink-0 text-accent" aria-hidden>
+                      <path d="m9 6 6 6-6 6" />
+                    </svg>
+                  </button>
+
                   {sim.result.trades.length > 0 && (
                     <Card title={`사고판 기록 ${sim.result.trades.length}번`}>
                       <ul className="divide-y divide-[var(--border-subtle)]">
@@ -614,10 +658,11 @@ export default function LabStrategy({ id }: { id: string }) {
           ) : (
             /* 여러 종목 */
             <>
-              <Card title="여러 종목에 한꺼번에">
+              <Card title="이 전략, 다른 종목에도 통할까요?">
                 <p className="text-[13px] leading-relaxed text-secondary">
-                  전략 v{n}을 고른 종목들에 모두 입혀 최근 1년을 계산해요. 종목별 결과와 오늘 살 신호가 난 종목을 알려 드려요.
+                  한 종목에서 잘 된 건 운일 수도 있어요. 아래에서 고른 종목들에 전략 v{n}을 최근 1년 동안 똑같이 써 봤다면 어땠을지 한꺼번에 계산해요. 대체로 통하는 전략인지, 오늘 살 신호가 난 종목은 어디인지 알려 드려요.
                 </p>
+                <p className="mt-1.5 text-[12px] text-tertiary">차트는 안 나오고, 종목별 결과표와 요약만 보여 드려요. 표에서 종목을 누르면 그 종목 차트로 넘어가요.</p>
                 <div className="mt-3 flex flex-wrap gap-1.5">
                   {[...UNIVERSES.slice(0, 5), ...(watch.length ? ([["watch", `관심 종목 ${watch.length}개`]] as const) : []), UNIVERSES[5]].map(([u, label]) => {
                     const on = u === "watch" ? universe === "codes" && picked.length === watch.length && picked.every((p, i) => p.code === watch[i].code) : u === universe && !(u === "codes" && watch.length && picked.length === watch.length && picked.every((p, i) => p.code === watch[i].code));

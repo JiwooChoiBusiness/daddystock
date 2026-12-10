@@ -89,7 +89,7 @@ export default function LabListPage() {
             <li>1. [새 전략]을 누르고 종목을 고른 뒤, “5일선이 20일선을 뚫으면 사고, 다시 내려가면 팔아”처럼 적어요.</li>
             <li>2. 차트에 산 날▲·판 날▼이 찍히고, 그냥 들고 있었을 때와 비교해 줘요.</li>
             <li>3. “손절 -5%도 넣어줘”처럼 이어서 고치면 v2, v3로 저장돼요.</li>
-            <li>4. [종목 바꾸기]로 다른 종목에 입혀 보거나, [여러 종목]에서 수백 종목에 한꺼번에 돌려 봐요.</li>
+            <li>4. [종목 바꾸기]로 다른 종목에 입혀 보고, [여러 종목에 써 보기]로 수백 종목에 똑같이 써 봐서 정말 통하는 전략인지 확인해요.</li>
           </ol>
           <button onClick={create} disabled={creating} className="mt-4 h-12 w-full rounded-2xl bg-accent text-[15px] font-semibold text-white disabled:opacity-50">
             첫 전략 만들기
