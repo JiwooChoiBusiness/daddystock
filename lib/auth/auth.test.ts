@@ -68,11 +68,11 @@ describe("로그인 상태 토큰", () => {
 });
 
 describe("잠금 범위", () => {
-  it("로그인·카카오 콜백·예약 작업·정적 파일만 열림", () => {
-    for (const p of ["/login", "/api/auth/login", "/api/kakao/callback", "/api/cron/evening", "/_next/static/x.js", "/icon-192.png", "/manifest.json"]) {
+  it("로그인·소개 페이지·카카오 콜백·예약 작업·정적 파일만 열림", () => {
+    for (const p of ["/login", "/tour", "/tour/home.png", "/api/auth/login", "/api/kakao/callback", "/api/cron/evening", "/_next/static/x.js", "/icon-192.png", "/manifest.json"]) {
       expect(isPublicPath(p)).toBe(true);
     }
-    for (const p of ["/", "/movers", "/settings", "/stock/005930.KS", "/api/assistant", "/api/movers", "/api/kakao/login", "/api/kakao/me", "/api/ml/scores"]) {
+    for (const p of ["/", "/movers", "/settings", "/stock/005930.KS", "/api/assistant", "/api/movers", "/api/kakao/login", "/api/kakao/me", "/api/ml/scores", "/tour/x", "/lab", "/api/lab"]) {
       expect(isPublicPath(p)).toBe(false);
     }
   });

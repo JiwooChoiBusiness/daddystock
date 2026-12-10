@@ -561,7 +561,7 @@ export default function Assistant() {
     }
   }
 
-  if (!enabled || pathname === "/login" || pathname.startsWith("/settings") || pathname.startsWith("/reports") || pathname.startsWith("/lab/")) return null; // 키 미설정·로그인·설정·리포트·실험 화면이면 숨김
+  if (!enabled || pathname === "/login" || pathname === "/tour" || pathname.startsWith("/settings") || pathname.startsWith("/reports") || pathname.startsWith("/lab/")) return null; // 키 미설정·로그인·설정·리포트·실험 화면이면 숨김
 
   const list = (
     <ChatList chats={chats} currentId={chatId} busy={busy} onNew={newChat} onPick={pickChat} onDelete={removeChat} />

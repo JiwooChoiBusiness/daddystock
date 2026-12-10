@@ -66,7 +66,7 @@ const TABS = [
 export default function BottomTabBar() {
   const pathname = usePathname();
   const { loggedIn } = useMe();
-  if (pathname === "/login") return null; // 로그인 화면엔 탭 없음
+  if (pathname === "/login" || pathname === "/tour") return null; // 로그인·소개 화면엔 탭 없음
   const tabs = loggedIn ? [...TABS.slice(0, 3), REPORT_TAB, TABS[3]] : TABS;
 
   return (
