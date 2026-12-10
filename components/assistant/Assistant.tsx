@@ -2,6 +2,7 @@
 
 import { usePathname, useRouter } from "next/navigation";
 import { useMe } from "@/lib/hooks/useIsAdmin";
+import MiniCandles, { useMiniCandles } from "./MiniCandles";
 import { useEffect, useRef, useState } from "react";
 import { getKrxName } from "@/lib/krx/search";
 import { deleteChat, getCurrentChatId, listChats, newChatId, saveChat, setCurrentChat, type StoredChat } from "@/lib/storage/chats";
@@ -153,6 +154,7 @@ function CardList({ cards, onPick }: { cards: { title: string; items: Card[] }; 
   const start = Math.max(0, Math.min(cur - 2, pages - 5));
   const nums = Array.from({ length: Math.min(5, pages) }, (_, i) => start + i);
   const go = (p: number) => setPage(Math.max(0, Math.min(pages - 1, p)));
+  const mini = useMiniCandles(shown.map((c) => c.code)); // 보이는 10개만 미니 봉
 
   return (
     <div className="mt-1.5 max-w-[92%] rounded-2xl border border-subtle px-3.5 py-2">
@@ -192,12 +194,15 @@ function CardList({ cards, onPick }: { cards: { title: string; items: Card[] }; 
       <ul className="divide-y divide-subtle">
         {shown.map((c, i) => (
           <li key={c.code}>
-            <button onClick={() => onPick(c)} className="flex w-full items-center justify-between gap-2 py-2 text-left">
-              <span className="truncate text-[14px] font-semibold">
-                {many && <span className="tabular mr-1.5 text-[12px] font-normal text-tertiary">{cur * PER_PAGE + i + 1}</span>}
-                {c.name}
+            <button onClick={() => onPick(c)} className="flex w-full items-center gap-2.5 py-2 text-left">
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-[14px] font-semibold">
+                  {many && <span className="tabular mr-1.5 text-[12px] font-normal text-tertiary">{cur * PER_PAGE + i + 1}</span>}
+                  {c.name}
+                </span>
+                <span className="tabular block truncate text-[12px] text-tertiary">{c.sub}</span>
               </span>
-              <span className="tabular shrink-0 text-[12px] text-tertiary">{c.sub}</span>
+              <MiniCandles data={mini.get(c.code)} />
             </button>
           </li>
         ))}
