@@ -23,6 +23,9 @@ group("전략 계산식", () => {
     expect(describeSrc("streak(foreign > 0) >= 3 and close > ma(20)")).toEqual(["3일 이상 연속 외국인 순매수", "종가가 20일선보다 높음"]);
     expect(describeSrc("close < ma(20) or profit_pct <= -5", true)).toEqual(["종가가 20일선보다 낮음 또는 산 뒤 수익률(%)이 -5 이하"]);
     expect(describeSrc("first_day_of_month")).toEqual(["매달 첫 거래일"]);
+    expect(describeSrc("prev(streak(change < 0)) >= 3 and change > 5")).toEqual(["전날까지 3일 이상 연속 하락", "그날 5% 넘게 상승"]);
+    expect(describeSrc("streak(prev(change) < 0) >= 2")).toEqual(["전날까지 2일 이상 연속 하락"]);
+    expect(describeSrc("change <= -3 and kospi_change >= 1")).toEqual(["그날 3% 이상 하락", "코스피가 그날 1% 이상 상승"]);
   });
 
   it("틀린 식은 알려 줌", () => {

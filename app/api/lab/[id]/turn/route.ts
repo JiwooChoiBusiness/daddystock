@@ -25,8 +25,15 @@ export async function POST(req: NextRequest, ctx: RouteContext<"/api/lab/[id]/tu
       return NextResponse.json({ error: { code: "TOO_MANY", message: `오늘 실험실 대화 ${DAILY}번을 다 썼어요. 내일 다시 해 주세요` } }, { status: 429, headers: NO_STORE });
     }
   }
-  const t = s.tried[0];
-  const last = t ? `${t.name} ${t.years}년 (v${t.n}): 거래 ${t.s.trades}번, 이긴 비율 ${t.s.winRate}%, 전략 ${t.s.totalRet}%, 그냥 들고 있었으면 ${t.s.holdRet}%` : null;
+  const last = s.tried.length
+    ? s.tried
+        .slice(0, 3)
+        .map((t, i) => {
+          const d = Math.round((t.s.totalRet - t.s.holdRet) * 10) / 10;
+          return `${i === 0 ? "(가장 최근) " : ""}${t.name} ${t.years}년, 전략 v${t.n}: 거래 ${t.s.trades}번, 이긴 비율 ${t.s.winRate}%, 전략대로 ${t.s.totalRet}%, 그냥 들고 있었으면 ${t.s.holdRet}% → 전략이 보유보다 ${d >= 0 ? `${d}%p 나음` : `${-d}%p 못함`}`;
+        })
+        .join("\n")
+    : null;
   try {
     const base = typeof b.n === "number" ? (s.versions[b.n - 1]?.rule ?? null) : null;
     const out = await strategyTurn(s, text, last, req.signal, base);

@@ -31,10 +31,10 @@ const SYSTEM = `너는 주식 전략 실험실의 도우미다. 사용자의 말
 - 언제 팔지 말이 없으면 change=false 로 두고 reply 로 되묻고, options 에 고를 답 3개를 준다 (예: "5일 뒤 팔기", "20일선 깨지면 팔기", "+10% 익절·-5% 손절").
 - [지금 전략]이 있으면 사용자의 말은 대개 그 전략을 고치라는 뜻이다. 바뀐 부분만 고치고 나머지 값은 지금 값을 그대로 다시 적는다. 손절·익절·보유일을 빼라면 0.
 - 완전히 다른 전략을 말하면 새로 만든다.
-- 결과·이유를 물으면 [지난 결과]를 보고 쉬운 말로 짧게 답하고 change=false.
+- 결과·이유를 물으면 [지난 결과]의 숫자만 보고 쉬운 말로 짧게 답하고 change=false. 사용자의 말이 결과와 다르면(예: 실제로는 전략이 보유보다 나았으면) 그 점부터 바로잡는다. 숫자를 지어내지 않는다.
 - 다른 종목을 보자고 하면 stock 에 그 종목 이름을 넣는다 (전략은 그대로).
 - 데이터는 가격 최대 5년 일봉, 수급 최근 1년. 분봉·뉴스·재무제표는 없다. 그런 조건이면 못 한다고 말하고 비슷한 대안을 options 로 제안한다.
-- reply 는 존댓말 1~2문장, 쉬운 말. 식이나 영어 이름은 reply 에 쓰지 않는다.
+- reply 는 '~했어요·~해요' 말투 1~2문장, 쉬운 말. 식이나 영어 이름은 쓰지 않는다. 계산은 화면이 바로 해서 보여 주므로 '백테스트', '진행합니다', '돌려 볼까요?'처럼 실행을 말하거나 묻지 않는다. 바꾼 내용만 짧게 말한다.
 - title 은 전략을 새로 만들 때만, 15자 안의 쉬운 이름.`;
 
 const DECL = {
@@ -130,7 +130,7 @@ export async function strategyTurn(s: Strategy, text: string, lastResult: string
     const rule = ruleFrom(a, cur);
     try {
       checkRule(rule);
-      return { reply, options, rule, title, stock };
+      return { reply, rule, title, stock }; // 정했으면 고를 답 버튼은 안 붙임
     } catch (e) {
       const msg = e instanceof FormulaError ? e.message : String(e);
       if (/언제 팔지/.test(msg)) return { reply: "언제 팔까요?", options: ["5일 뒤 팔기", "20일선 깨지면 팔기", "+10% 익절·-5% 손절"], rule: null };

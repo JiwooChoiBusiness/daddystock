@@ -768,6 +768,13 @@ function simpleCond(n: Node): string | null {
   return null;
 }
 const condWord = (n: Node) => simpleCond(n) ?? `‘${say(n)}’`;
+const isPrev1 = (n: Node): n is Extract<Node, { k: "call" }> => n.k === "call" && n.fn === "prev" && (n.args[1] as { v: number }).v === 1;
+/** prev(x) 비교 0 → '하락'처럼 (전날 기준 조건) */
+function shiftedSimple(n: Node): string | null {
+  if (n.k !== "bin" || !isPrev1(n.a)) return null;
+  return simpleCond({ ...n, a: n.a.args[0] });
+}
+const CHANGE_SUBJ: Record<string, string> = { change: "그날", kospi_change: "코스피가 그날", kosdaq_change: "코스닥이 그날" };
 
 function say(n: Node, parentPrec = 0): string {
   switch (n.k) {
@@ -804,6 +811,27 @@ function sayCmp(n: Extract<Node, { k: "bin" }>): string {
   const simple = simpleCond(n);
   if (simple) return simple;
   const num = b.k === "num" ? b.v : null;
+  // 그날 등락률 비교 → 그날 5% 넘게 상승 / 3% 이상 하락
+  if (a.k === "var" && CHANGE_SUBJ[a.name] && num != null && num !== 0) {
+    const up = num > 0;
+    const k = fmt(Math.abs(num));
+    if ((up && (op === ">" || op === ">=")) || (!up && (op === "<" || op === "<="))) return `${CHANGE_SUBJ[a.name]} ${k}% ${op === ">" || op === "<" ? "넘게" : "이상"} ${up ? "상승" : "하락"}`;
+  }
+  // 전날까지 연속: prev(streak(c)) >= k 또는 streak(prev(c)) >= k
+  const streakOf = (x: Node): { c: Node; before: boolean } | null => {
+    if (x.k === "call" && x.fn === "streak") {
+      const sh = shiftedSimple(x.args[0]);
+      return sh ? { c: (x.args[0] as Extract<Node, { k: "bin" }>), before: true } : { c: x.args[0], before: false };
+    }
+    if (isPrev1(x) && x.args[0].k === "call" && x.args[0].fn === "streak") return { c: x.args[0].args[0], before: true };
+    return null;
+  };
+  const sk = streakOf(a);
+  if (sk && num != null && (op === ">=" || op === ">" || op === "==")) {
+    const w = sk.before ? (shiftedSimple(sk.c) ?? condWord(sk.c)) : condWord(sk.c);
+    const k = fmt(op === ">" ? num + 1 : num);
+    return `${sk.before ? "전날까지 " : ""}${op === "==" ? `정확히 ${k}일` : `${k}일 이상`} 연속 ${w}`;
+  }
   // streak(c) >= k → k일 이상 연속 c
   if (a.k === "call" && a.fn === "streak" && num != null) {
     const w = condWord(a.args[0]);

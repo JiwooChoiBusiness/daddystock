@@ -2,7 +2,7 @@
 // 실험실 — 내 전략 목록. 전략은 대화로 만들고, 종목에 입혀 보거나 여러 종목에 한꺼번에 돌림
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { describeSrc } from "@/lib/lab/formula";
 import type { LabIndexItem } from "@/lib/lab/store";
 
@@ -38,8 +38,10 @@ export default function LabListPage() {
     };
   }, []);
 
+  const busy = useRef(false); // 두 번 눌러도 하나만
   async function create() {
-    if (creating) return;
+    if (busy.current) return;
+    busy.current = true;
     setCreating(true);
     const r = await fetch("/api/lab", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
     const b = await r.json().catch(() => ({}));
@@ -47,6 +49,7 @@ export default function LabListPage() {
     else {
       setErr(b.error?.message ?? "만들지 못했어요");
       setCreating(false);
+      busy.current = false;
     }
   }
 

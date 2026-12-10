@@ -260,6 +260,28 @@ export default function LabStrategy({ id }: { id: string }) {
     if (tab === "chart") void loadSim();
   }, [tab, loadSim]);
 
+  // 비교용: 바로 전 버전을 같은 종목·기간으로 (화면은 그대로, 기록만 채움)
+  const prevN = n > 1 ? n - 1 : 0;
+  const hasPrev = !!s?.tried.some((t) => t.code === code && t.years === years && t.n === prevN);
+  const simReady = !!sim && sim.n === n && sim.ref.code === code && sim.years === years;
+  useEffect(() => {
+    if (!prevN || hasPrev || !simReady || !code) return;
+    const key = `${prevN}:${code}:${years}`;
+    if (cache.current.has(key)) return;
+    let alive = true;
+    fetch(`/api/lab/${id}/sim`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ n: prevN, code, years }) })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((b: SimResp | null) => {
+        if (!b || !alive) return;
+        cache.current.set(key, b);
+        setS((cur) => (cur ? { ...cur, tried: b.tried } : cur));
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [id, prevN, hasPrev, simReady, code, years]);
+
   async function send(t?: string) {
     const msg = (t ?? text).trim();
     if (!msg || sending || !s) return;
@@ -502,6 +524,17 @@ export default function LabStrategy({ id }: { id: string }) {
                       <Kpi k="가장 크게 빠졌던 폭" v={sign(st.mdd)} c="text-down" />
                       <Kpi k="들고 있던 기간" v={`${st.exposure}%`} />
                     </div>
+                    {(() => {
+                      const p = s.tried.find((t) => t.code === code && t.years === years && t.n === n - 1);
+                      if (!p) return null;
+                      const d = (a: number, b: number) => (b > a ? "text-up" : b < a ? "text-down" : "");
+                      return (
+                        <div className="tabular mt-3 rounded-xl bg-base px-3 py-2.5 text-[12.5px] leading-relaxed">
+                          <div className="mb-0.5 font-semibold text-secondary">v{p.n}와 비교</div>
+                          전략 {sign(p.s.totalRet)} → <b className={d(p.s.totalRet, st.totalRet)}>{sign(st.totalRet)}</b> · 이긴 비율 {p.s.winRate}% → <b className={d(p.s.winRate, st.winRate)}>{st.winRate}%</b> · 거래 {p.s.trades} → {st.trades}번
+                        </div>
+                      );
+                    })()}
                     {(st.holding || st.signalToday || st.sellToday) && (
                       <div className="mt-3 rounded-xl bg-accent-bg px-3 py-2.5 text-[13px] text-accent">
                         {st.signalToday && <p>마지막 날 살 신호가 났어요. 다음 거래일 {rule.entry === "close" ? "" : "시가에 "}살 차례예요.</p>}

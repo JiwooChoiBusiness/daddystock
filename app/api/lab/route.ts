@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { NO_STORE, reportViewer } from "@/lib/report/access";
-import { listLab, newId, saveStrategy, type Strategy } from "@/lib/lab/store";
+import { deleteStrategy, listLab, newId, saveStrategy, type Strategy } from "@/lib/lab/store";
 import { latestRows, refOf } from "@/lib/lab/data";
 
 // 실험실: GET 내 전략 목록 / POST {code?} 새 전략 (처음 보는 종목 기본 삼성전자)
@@ -18,6 +18,9 @@ export async function POST(req: NextRequest) {
   const ref = refOf(rows, typeof b.code === "string" ? b.code : "005930") ?? refOf(rows, "005930") ?? { code: "005930", name: "삼성전자", market: "KOSPI" as const };
   const now = Date.now();
   const s: Strategy = { id: newId("s"), title: "새 전략", created: now, updated: now, ...ref, versions: [], chat: [], tried: [], runs: [] };
+  // 대화 없이 1시간 넘게 둔 빈 전략은 정리
+  const stale = (await listLab(a.id)).filter((x) => x.n === 0 && !x.tried && now - x.updated > 3600_000).slice(0, 5);
+  for (const x of stale) await deleteStrategy(a.id, x.id);
   await saveStrategy(a.id, s);
   return NextResponse.json({ id: s.id }, { headers: NO_STORE });
 }
