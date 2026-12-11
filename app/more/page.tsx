@@ -1,5 +1,5 @@
 "use client";
-// 전체 — 하단 맨 오른쪽. 실험실·설정 (모의 계좌는 B단계에서)
+// 전체 — 하단 맨 오른쪽. 실험실·모의 계좌·설정
 import Link from "next/link";
 
 const ITEMS = [
@@ -8,6 +8,12 @@ const ITEMS = [
     title: "실험실",
     desc: "말로 전략을 만들고, 그대로 샀다면 어땠을지 차트로 확인해요",
     icon: "M9 3h6M10 3v6L4.5 18.5A2 2 0 0 0 6.2 21h11.6a2 2 0 0 0 1.7-2.5L14 9V3M7 14h10",
+  },
+  {
+    href: "/paper",
+    title: "모의 계좌",
+    desc: "가상 1억으로 사고팔아 보고, 코스피와 비교해요",
+    icon: "M3 7h18v12H3zM3 7l2-3h14l2 3M7 12h4M16 12h1",
   },
   {
     href: "/settings",

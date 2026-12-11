@@ -55,6 +55,7 @@ import TrendSummaryCard from "@/components/signals/TrendSummaryCard";
 import StrategyStatsCard from "@/components/signals/StrategyStatsCard";
 import FilterRecommendCard from "@/components/signals/FilterRecommendCard";
 import LevelsSheet from "@/components/levels/LevelsSheet";
+import OrderSheet from "@/components/paper/OrderSheet";
 import PositionCard from "@/components/levels/PositionCard";
 import StockInfoTab from "@/components/stock/StockInfoTab";
 
@@ -129,6 +130,7 @@ function StockPageInner({ symbol }: { symbol: string }) {
   }, [krxCode, dailyCandles, livePrice, levels]);
   const atr = useMemo(() => (dailyCandles ? atr14(dailyCandles) : null), [dailyCandles]);
   const [levelsSheetOpen, setLevelsSheetOpen] = useState(false);
+  const [orderSide, setOrderSide] = useState<"buy" | "sell" | null>(null); // 모의 계좌 주문
   const [selectedSignal, setSelectedSignal] = useState<Signal | null>(null);
 
   // 종목별 이격 필터 오버라이드 — 있으면 전역 설정보다 우선
@@ -365,6 +367,18 @@ function StockPageInner({ symbol }: { symbol: string }) {
             </button>
           </div>
         ))}
+
+      {/* 모의 계좌 주문 (국내 종목만) */}
+      {meta && krxCode && (
+        <div className="mt-3 flex gap-2 px-5">
+          <button onClick={() => setOrderSide("buy")} className="h-9 flex-1 rounded-full bg-up-bg text-[13px] font-semibold text-up">
+            가상 매수
+          </button>
+          <button onClick={() => setOrderSide("sell")} className="h-9 flex-1 rounded-full bg-down-bg text-[13px] font-semibold text-down">
+            가상 매도
+          </button>
+        </div>
+      )}
 
       {/* 탭: 차트 / 종목 정보 (국내 종목만) */}
       {krxCode && (
@@ -605,6 +619,9 @@ function StockPageInner({ symbol }: { symbol: string }) {
           atr={atr}
           krx={!!krxCode}
         />
+      )}
+      {meta && krxCode && (
+        <OrderSheet open={!!orderSide} onClose={() => setOrderSide(null)} side={orderSide ?? "buy"} code={krxCode} name={displayName} price={meta.regularMarketPrice} />
       )}
     </main>
   );

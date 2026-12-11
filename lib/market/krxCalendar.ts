@@ -107,6 +107,20 @@ export function countKrxTradingDays(from: string, to: string): number {
 }
 
 /** 오늘(KST) 이전의 가장 최근 개장일 "YYYY-MM-DD" */
+/** 주문 체결일 (모의 계좌): 개장일 09시 전이면 그날, 아니면 다음 개장일 — "YYYY-MM-DD" */
+export function orderFillDate(now: Date = new Date()): string {
+  const kst = new Date(now.getTime() + KST_OFFSET_MS);
+  const today = kst.toISOString().slice(0, 10);
+  if (isOpenDate(today) && kst.getUTCHours() < 9) return today;
+  const d = new Date(`${today}T00:00:00Z`);
+  for (let i = 0; i < 60; i++) {
+    d.setUTCDate(d.getUTCDate() + 1);
+    const s = d.toISOString().slice(0, 10);
+    if (isOpenDate(s)) return s;
+  }
+  return today;
+}
+
 export function previousKrxTradingDay(now: Date = new Date()): string {
   return previousKrxTradingDays(1, now)[0];
 }

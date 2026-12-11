@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { settleAllPaper } from "@/lib/paper/store";
 import { krxTradingDay } from "@/lib/market/krxCalendar";
 import { kakaoConfigured } from "@/lib/kakao/api";
 import { fixEveningCloses } from "@/lib/krx/closeFix";
@@ -113,7 +114,9 @@ export async function POST(req: NextRequest) {
   } else {
     prices = existing.rows.length;
   }
-  if (nosend || !kakaoConfigured()) return NextResponse.json({ ok: true, basDd, prices, flows, closeFix, refreshed: refresh, sent: "skipped" });
+  // 모의 계좌 정산 (확정된 날만 — 아니면 22시대 점검·계좌 열 때 다시). 실패해도 알림은 계속
+  const paper = await settleAllPaper().catch((e) => ({ error: (e as Error).message }));
+  if (nosend || !kakaoConfigured()) return NextResponse.json({ ok: true, basDd, prices, flows, closeFix, refreshed: refresh, paper, sent: "skipped" });
 
   // 2) 알림 발송 (사람별로 같은 날짜는 한 번만)
   const days = await loadRecentSnapshots(HISTORY_DAYS, basDd);
@@ -125,7 +128,7 @@ export async function POST(req: NextRequest) {
   });
   const failed = results.filter((r) => r.status === "failed").map((r) => r.nickname);
   if (failed.length > 0 && !test) return fail(`카카오톡 발송 실패 — ${failed.join(", ")} (카카오 연결이 끊겼을 수 있음)`, 200, { ok: false, prices, flows, results });
-  return NextResponse.json({ ok: true, basDd, prices, flows, closeFix, results, levelResults });
+  return NextResponse.json({ ok: true, basDd, prices, flows, closeFix, paper, results, levelResults });
 }
 
 // Vercel Cron은 GET으로 호출한다 (Authorization: Bearer CRON_SECRET 자동 첨부)

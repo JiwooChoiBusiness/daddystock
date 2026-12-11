@@ -51,7 +51,7 @@ const TABS = [
     // 전체: 실험실·설정 (2026-12-10 — 설정 칸을 '전체'로)
     href: "/more",
     label: "전체",
-    match: ["/more", "/settings", "/lab"],
+    match: ["/more", "/settings", "/lab", "/paper"],
     icon: (
       <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
         <rect x="3.5" y="3.5" width="7" height="7" rx="1.5" />
