@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { KrxDailyRow } from "@/lib/krx/openapi";
-import { applyFlows, applyHistory, buildSeries } from "./historyConds";
+import { applyFlows, applyHistory, buildSeries, maPair } from "./historyConds";
 
 /** 종가 배열 → 일봉 스냅샷들 (시가 = 전날 종가, 고가·저가 = 종가 ±1%) */
 function days(series: Record<string, number[]>, extra: Record<string, Partial<KrxDailyRow>[]> = {}) {
@@ -24,6 +24,22 @@ describe("만능 검색 이력 조건", () => {
     const r = run(days({ A: cross, B: down }), { maCross: "golden" });
     expect([...r.keep]).toEqual(["A"]);
     expect(r.conds[0]).toContain("골든크로스");
+  });
+
+  it("이평선 기간은 2~120일 아무 값 — '5일 10일 골든크로스'가 5·20으로 바뀌지 않음 (2026-12-11 기록)", () => {
+    expect(maPair(5, 10)).toEqual([5, 10]);
+    expect(maPair(3, 5)).toEqual([3, 5]);
+    expect(maPair(20, 5)).toEqual([5, 20]);
+    expect(maPair(undefined, undefined)).toEqual([5, 20]);
+    expect(maPair(20, undefined)).toEqual([20, 60]);
+    expect(maPair(10, 10)).toEqual([10, 20]);
+    expect(maPair(1, 500)).toEqual([5, 20]);
+    const down = Array.from({ length: 30 }, (_, i) => 100 - i * 0.5);
+    const c = [...down.slice(0, 28), 87.5, 97]; // 5일선이 10일선은 뚫었지만 20일선은 아직
+    const r510 = run(days({ A: c }), { maCross: "golden", maFast: 5, maSlow: 10 });
+    expect([...r510.keep]).toEqual(["A"]);
+    expect(r510.conds[0]).toContain("5일선이 10일선을");
+    expect([...run(days({ A: c }), { maCross: "golden", maFast: 5, maSlow: 20 }).keep]).toEqual([]);
   });
 
   it("N일 하락 후 오늘 반등: 어제까지 5일 −20% 이하 + (오늘 조건은 기존 오늘 등락 조건과 함께)", () => {

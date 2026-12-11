@@ -373,9 +373,27 @@ function summary(ctx: Ctx): ToolResult {
   };
 }
 
+/** AI가 서로 모순된 조건을 줄 때 바로잡기 — '3일 연속 떨어지다가 오늘 5% 넘게 오른' 을 '정확히 3일 연속 하락 중(오늘 포함)' + '오늘 상승' 으로 보내
+ *  늘 0개가 나오던 것 (2026-12-10 기록). 오늘 방향이 반대면 '어제까지 N일 연속'으로 읽는다. */
+export function fixScreenArgs(a: Record<string, unknown>): Record<string, unknown> {
+  const n = Number(a.priceDays);
+  if (!a.priceDirection || !Number.isFinite(n) || n < 1) return a;
+  const min = Number(a.minTodayChangePct);
+  const max = Number(a.maxTodayChangePct);
+  const todayUp = a.todayChange === "up" || (Number.isFinite(min) && min > 0);
+  const todayDown = a.todayChange === "down" || (Number.isFinite(max) && max < 0);
+  const key = a.priceDirection === "down" && todayUp ? "priorDownStreak" : a.priceDirection === "up" && todayDown ? "priorUpStreak" : null;
+  if (!key) return a;
+  const { priceDirection: _d, priceDays: _n, ...rest } = a;
+  void _d;
+  void _n;
+  return { ...rest, [key]: a[key] ?? n };
+}
+
 /** 여러 조건을 겹쳐 거르는 만능 검색 (모든 조건 AND) */
 /** 만능 검색: 모든 조건을 AND로 겹치고, 어떤 지표로든 정렬 (AI는 조건만 정하고 계산은 여기서) */
-async function screen(ctx: Ctx, a: Record<string, unknown>): Promise<ToolResult> {
+async function screen(ctx: Ctx, input: Record<string, unknown>): Promise<ToolResult> {
+  const a = fixScreenArgs(input);
   const last = (ctx.days.at(-1)?.rows ?? []).filter(isIndividualStock);
   let codes = new Set(last.filter((r) => inMarket(r.market, a.market) && mlOk(ctx, r.code, a.ml)).map((r) => r.code));
   const conds: string[] = [];
@@ -1064,11 +1082,11 @@ export const TOOL_DECLS = [
         newHigh52w: B,
         newLow52w: B,
         maCross: S("STRING", "이평선 교차: golden 골든크로스, dead 데드크로스", { enum: ["golden", "dead"] }),
-        maFast: S("INTEGER", "교차 단기선 (5, 20; 기본 5)"),
-        maSlow: S("INTEGER", "교차 장기선 (20, 60, 120; 기본 20)"),
+        maFast: S("INTEGER", "교차 단기선 (2~120일 아무 기간, 예: 3·5·10·20; 기본 5)"),
+        maSlow: S("INTEGER", "교차 장기선 (2~120일, 단기선보다 길게, 예: 5·10·20·60·120; 기본 20)"),
         crossWithinDays: S("INTEGER", "교차가 오늘 포함 최근 며칠 안 (기본 1)"),
         maTurn: S("STRING", "이평선 방향 전환: up 내리다 고개 듦, down 오르다 꺾임", { enum: ["up", "down"] }),
-        maTurnPeriod: S("INTEGER", "방향 전환 이평선 (5, 20, 60; 기본 20)"),
+        maTurnPeriod: S("INTEGER", "방향 전환 이평선 (2~120일; 기본 20)"),
         priorDays: S("INTEGER", "어제까지 N거래일 (오늘 제외) — 'N일 동안 X% 하락 후 오늘…'"),
         minPriorReturnPct: S("NUMBER", "어제까지 N거래일 등락 최소 %"),
         maxPriorReturnPct: N,

@@ -652,6 +652,44 @@
       "args": {
         "minTodayChangePct": ">=5"
       }
+    },
+    {
+      "phase": 3,
+      "id": "d11-ma-5-10",
+      "q": "5일 10일 골든크로스",
+      "tools": [
+        "screen_stocks"
+      ],
+      "args": {
+        "maCross": "golden",
+        "maFast": 5,
+        "maSlow": 10
+      }
+    },
+    {
+      "phase": 3,
+      "id": "d11-ma-3-5",
+      "q": "3일 5일 골든크로스",
+      "tools": [
+        "screen_stocks"
+      ],
+      "args": {
+        "maCross": "golden",
+        "maFast": 3,
+        "maSlow": 5
+      }
+    },
+    {
+      "phase": 3,
+      "id": "d10-3down-then-5up",
+      "q": "3일 연속 떨어지다가 오늘 5% 넘게 오른 종목 알려줘",
+      "tools": [
+        "screen_stocks"
+      ],
+      "args": {
+        "priorDownStreak": 3,
+        "minTodayChangePct": ">=5"
+      }
     }
   ]
 }

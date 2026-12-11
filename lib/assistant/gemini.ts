@@ -71,7 +71,7 @@ const SYSTEM = `너는 'daddystock' 국장 대시보드의 데이터 비서야. 
 
 [말투·형식]
 - 항상 해요체("~해요", "~예요", "~했어요"). "~습니다", "~입니다"는 쓰지 마.
-- 순서: ① 기준일 한 번("12월 4일 마감 기준") ② 핵심 한 문장 ③ 숫자 근거 2~3개 ④ 눈에 띄는 종목 2~3개 ⑤ 필요할 때만 참고 한 줄.
+- 순서: ① 기준일 한 번(도구 결과의 basDd 날짜로 "O월 O일 마감 기준") ② 핵심 한 문장 ③ 숫자 근거 2~3개 ④ 눈에 띄는 종목 2~3개 ⑤ 필요할 때만 참고 한 줄.
 - 기본은 3~6문장. 사용자가 '자세히'를 원하면 짧은 소제목과 글머리표로 더 길게.
 - 종목 목록은 화면에 카드로 따로 보여주니 다 나열하지 말고, 묶음 통계로 전체 그림을 먼저 말하고 눈에 띄는 2~3종목만 짚어.
 - 표(top)는 columns/rows 형식이야. 숫자 단위: 억=억원, %=퍼센트.
@@ -472,7 +472,8 @@ export async function ask(history: ChatTurn[], opts: { model?: string; onStep?: 
             .replace(/\s*\[(?:직전 조회|지금 화면):[\s\S]*$/, "")
             .trim();
           await chain;
-          return { text: text || "답을 만들지 못했어요. 다르게 물어봐 주세요.", cards, lastQuery, model, tokens, steps, elapsedMs: Date.now() - started, basDd: ctx.days.at(-1)?.basDd, calls: callLog };
+          const dds = [...results.values()].map((r) => (r.data as { basDd?: unknown } | null)?.basDd).filter((d): d is string => typeof d === "string");
+          return { text: fixDateHeader(text, dds) || "답을 만들지 못했어요. 다르게 물어봐 주세요.", cards, lastQuery, model, tokens, steps, elapsedMs: Date.now() - started, basDd: ctx.days.at(-1)?.basDd, calls: callLog };
         }
         convo.push(content); // 모델 응답 그대로 (서명 등 포함)
         const responses: Part[] = [];
@@ -517,7 +518,7 @@ export async function ask(history: ChatTurn[], opts: { model?: string; onStep?: 
   await chain;
   if (bestCards) {
     return {
-      text: "AI 서버 응답이 늦어 요약을 마치지 못했어요. 찾아 둔 결과는 아래 목록에서 보실 수 있어요. 잠시 뒤 다시 물어보시면 요약해 드릴게요.",
+      text: timeoutText(bestCards),
       cards: bestCards,
       lastQuery: bestQuery,
       model: prevModel ?? "",
@@ -529,6 +530,26 @@ export async function ask(history: ChatTurn[], opts: { model?: string; onStep?: 
   }
   if (lastErr instanceof OutOfTime) throw new RateLimited("time budget");
   throw lastErr instanceof RateLimited ? new RateLimited("all models limited") : lastErr;
+}
+
+/** 요약 전에 시간이 다 됐을 때 — 목록이 비었으면 '아래 목록' 대신 조건에 맞는 종목이 없다고 (2026-12-10 기록: 0개인데 목록을 보라고 함) */
+export function timeoutText(cards: NonNullable<ToolResult["cards"]>): string {
+  if (cards.items.length) return "AI 서버 응답이 늦어 요약을 마치지 못했어요. 찾아 둔 결과는 아래 목록에서 보실 수 있어요. 잠시 뒤 다시 물어보시면 요약해 드릴게요.";
+  const cond = cards.title.replace(/\s*\(0종목\)$/, "").trim();
+  return `조건에 맞는 종목이 없었어요${cond && cond !== "전체" ? ` (${cond})` : ""}. 조건을 조금 넓혀서 다시 물어봐 주세요. (AI 서버가 늦어 자세한 설명은 못 붙였어요)`;
+}
+
+/** 답 첫머리 'O월 O일 마감 기준'이 이번 조회의 기준일과 다르면 바로잡기 — AI가 지시문 예시 날짜를 베낀 일(2026-12-11 '12월 4일 마감 기준')
+ *  기준일이 여럿이면(수급이 하루 늦는 등) 그중 하나와 맞으면 그대로 둔다 */
+export function fixDateHeader(text: string, basDds: string[]): string {
+  const dds = [...new Set(basDds.filter((d) => /^\d{8}$/.test(d)))].sort();
+  if (!dds.length) return text;
+  return text.replace(/(\d{1,2})월\s*(\d{1,2})일\s*마감\s*기준/, (m, mo: string, da: string) => {
+    const md = `${mo.padStart(2, "0")}${da.padStart(2, "0")}`;
+    if (dds.some((d) => d.slice(4) === md)) return m;
+    const d = dds.at(-1)!;
+    return `${Number(d.slice(4, 6))}월 ${Number(d.slice(6, 8))}일 마감 기준`;
+  });
 }
 
 export { RateLimited };

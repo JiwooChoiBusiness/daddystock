@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { KrxDailyRow } from "@/lib/krx/openapi";
 import type { FlowSnapshot } from "@/lib/krx/flows";
-import { describeToolStep, TOOL_DECLS, TOOL_IMPL, type Ctx } from "./tools";
+import { describeToolStep, fixScreenArgs, TOOL_DECLS, TOOL_IMPL, type Ctx } from "./tools";
 
 const row = (code: string, name: string, changePct: number, close = 10000): KrxDailyRow => ({
   market: "KOSPI", code, name, close, change: 0, changePct, sector: "", open: close, high: close, low: close, tradeValue: 5e9,
@@ -140,5 +140,19 @@ describe("데이터 비서 도구", () => {
     };
     TOOL_DECLS.forEach((d) => walk(d, d.name));
     expect(bad).toEqual([]);
+  });
+});
+
+describe("모순된 검색 조건 바로잡기 (2026-12-10 기록)", () => {
+  it("'3일 연속 떨어지다가 오늘 5% 넘게' → 어제까지 3일 연속 하락 + 오늘 조건", () => {
+    expect(fixScreenArgs({ priceDirection: "down", priceDays: 3, todayChange: "up", minTodayChangePct: 5 })).toEqual({ todayChange: "up", minTodayChangePct: 5, priorDownStreak: 3 });
+    expect(fixScreenArgs({ priceDirection: "down", priceDays: 3, minTodayChangePct: 5 })).toEqual({ minTodayChangePct: 5, priorDownStreak: 3 });
+    expect(fixScreenArgs({ priceDirection: "up", priceDays: 2, todayChange: "down" })).toEqual({ todayChange: "down", priorUpStreak: 2 });
+  });
+  it("모순이 없으면 그대로", () => {
+    const a = { priceDirection: "up", priceDays: 2, minTodayChangePct: 3, maxTodayChangePct: 10 };
+    expect(fixScreenArgs(a)).toBe(a);
+    const b = { priceDirection: "down", priceDays: 3 };
+    expect(fixScreenArgs(b)).toBe(b);
   });
 });

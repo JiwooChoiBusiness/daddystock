@@ -7,11 +7,11 @@ import type { FlowSnapshot } from "@/lib/krx/flows";
 
 export interface HistArgs {
   maCross?: "golden" | "dead";
-  maFast?: number; // 5 | 20 (기본 5)
-  maSlow?: number; // 20 | 60 | 120 (기본 20)
+  maFast?: number; // 2~120일 (기본 5) — 2026-12-11 아버지 '5일 10일 골든크로스'가 5·20으로 바뀌어 계산되던 것 고침
+  maSlow?: number; // 2~120일, 단기선보다 길게 (기본 20)
   crossWithinDays?: number; // 오늘 포함 최근 며칠 안 (기본 1 = 오늘)
   maTurn?: "up" | "down"; // 이평선이 고개를 듦·꺾임
-  maTurnPeriod?: number; // 5 | 20 | 60 (기본 20)
+  maTurnPeriod?: number; // 2~120일 (기본 20)
   priorDays?: number; // 오늘 전 N거래일 (어제까지)
   minPriorReturnPct?: number;
   maxPriorReturnPct?: number;
@@ -59,12 +59,28 @@ export const needsFlows = (a: HistArgs) => FLOW_KEYS.some((k) => a[k] != null);
 /** 필요한 일수 (이평선·평균 계산 여유 포함) */
 export function historyDaysNeeded(a: HistArgs): number {
   let n = 25;
-  if (a.maCross) n = Math.max(n, (a.maSlow ?? 20) + (a.crossWithinDays ?? 1) + 2);
-  if (a.maTurn) n = Math.max(n, (a.maTurnPeriod ?? 20) + 3);
+  if (a.maCross) n = Math.max(n, maPair(a.maFast, a.maSlow)[1] + (a.crossWithinDays ?? 1) + 2);
+  if (a.maTurn) n = Math.max(n, (maPeriod(a.maTurnPeriod) ?? 20) + 3);
   if (a.priorDays) n = Math.max(n, a.priorDays + 2);
   if (a.lowestInDays) n = Math.max(n, a.lowestInDays + 1);
   if (a.highestInDays) n = Math.max(n, a.highestInDays + 1);
   return Math.min(130, n);
+}
+
+/** 이평선 기간 2~120일 (그 밖이면 null) */
+export function maPeriod(v: unknown): number | null {
+  const x = Math.round(Number(v));
+  return Number.isFinite(x) && x >= 2 && x <= 120 ? x : null;
+}
+
+/** 교차 두 선 [단기, 장기] — 거꾸로 주면 바꾸고, 같으면 장기를 다음 표준 기간으로 */
+export function maPair(fast: unknown, slow: unknown): [number, number] {
+  let f = maPeriod(fast) ?? 5;
+  let sl = maPeriod(slow) ?? (f >= 20 ? 60 : 20);
+  if (sl < f) [f, sl] = [sl, f];
+  if (sl === f) sl = f < 20 ? 20 : f < 60 ? 60 : 120;
+  if (sl === f) f = 60;
+  return [f, sl];
 }
 
 interface Series {
@@ -130,8 +146,7 @@ export function applyHistory(series: Map<string, Series>, a: HistArgs): HistResu
   const tests: ((s: Series, code: string) => boolean)[] = [];
 
   if (a.maCross) {
-    const f = [5, 20].includes(Number(a.maFast)) ? Number(a.maFast) : 5;
-    const sl = [20, 60, 120].includes(Number(a.maSlow)) && Number(a.maSlow) > f ? Number(a.maSlow) : f === 20 ? 60 : 20;
+    const [f, sl] = maPair(a.maFast, a.maSlow);
     const w = Math.min(10, Math.max(1, Math.round(Number(a.crossWithinDays) || 1)));
     const golden = a.maCross === "golden";
     tests.push((s) => {
@@ -148,7 +163,7 @@ export function applyHistory(series: Map<string, Series>, a: HistArgs): HistResu
     conds.push(`${w === 1 ? "오늘" : `최근 ${w}일 안`} ${f}일선이 ${sl}일선을 ${golden ? "위로 뚫음(골든크로스)" : "아래로 뚫음(데드크로스)"}`);
   }
   if (a.maTurn) {
-    const k = [5, 20, 60].includes(Number(a.maTurnPeriod)) ? Number(a.maTurnPeriod) : 20;
+    const k = maPeriod(a.maTurnPeriod) ?? 20;
     const up = a.maTurn === "up";
     tests.push((s) => {
       const t = s.A.length - 1;
