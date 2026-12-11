@@ -2,16 +2,16 @@ import { NextRequest, NextResponse } from "next/server";
 import { fetchKrxDaily, krxConfigured } from "@/lib/krx/openapi";
 import { loadSnapshot, saveSnapshot } from "@/lib/krx/snapshot";
 import { previousKrxTradingDay } from "@/lib/market/krxCalendar";
+import { isAdmin } from "@/lib/admin/auth";
 
-// 아침 공식 데이터 맞추기 (Vercel Cron 평일 08시대, Bearer CRON_SECRET). 알림은 보내지 않음.
+// 아침 공식 데이터 맞추기 (Vercel Cron 평일 08시대, Bearer CRON_SECRET 또는 관리자 로그인). 알림은 보내지 않음.
 // KRX 공식 API는 D일 데이터를 D+1 영업일 08시에 공개한다 → 전 거래일 저녁에 정보데이터시스템·야후로 받아 둔 값을
 // 공식 값(종가·거래량·거래대금 등 전 필드)으로 덮어쓰고, 달라진 게 있으면 그날 ML·종목 지표를 다시 계산한다.
 // ?d=YYYYMMDD: 특정 날짜 (수동)
 export const maxDuration = 60;
 
 export async function POST(req: NextRequest) {
-  const auth = req.headers.get("authorization");
-  if (!process.env.CRON_SECRET || auth !== `Bearer ${process.env.CRON_SECRET}`) {
+  if (!process.env.CRON_SECRET || !(await isAdmin(req))) {
     return NextResponse.json({ error: { code: "UNAUTHORIZED" } }, { status: 401 });
   }
   if (!krxConfigured()) return NextResponse.json({ error: { code: "NOT_CONFIGURED" } }, { status: 503 });
@@ -42,7 +42,7 @@ export async function POST(req: NextRequest) {
   let ml: unknown = "skipped";
   if (!before || closeDiff > 0 || volumeDiff > 0) {
     try {
-      const r = await fetch(`${req.nextUrl.origin}/api/cron/ml?d=${basDd}`, { headers: { authorization: auth! }, cache: "no-store", signal: AbortSignal.timeout(40_000) });
+      const r = await fetch(`${req.nextUrl.origin}/api/cron/ml?d=${basDd}`, { headers: { authorization: `Bearer ${process.env.CRON_SECRET}` }, cache: "no-store", signal: AbortSignal.timeout(40_000) });
       ml = r.status;
     } catch (e) {
       ml = (e as Error).message;
