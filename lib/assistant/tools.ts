@@ -5,7 +5,7 @@ import type { KrxDailyRow, KrxMarket } from "@/lib/krx/openapi";
 import { HISTORY_DAYS, isIndividualStock, selectMovers, type StreakRow } from "@/lib/krx/movers";
 import { selectFlowStreaks, SUBJECT_LABEL, type FlowRow, type FlowSnapshot, type FlowStreakRow, type FlowSubject } from "@/lib/krx/flows";
 import { recentDisclosures } from "@/lib/naver/disclosures";
-import { applyFlows, applyHistory, buildSeries, historyDaysNeeded, needsFlows, needsHistory, type HistArgs } from "./historyConds";
+import { applyFlows, applyHistory, buildSeries, historyDaysNeeded, needsFlows, needsHistory, type HistArgs, normSeq } from "./historyConds";
 import { selectReversals } from "@/lib/krx/patterns";
 import {
   loadDerived,
@@ -556,6 +556,21 @@ async function screen(ctx: Ctx, input: Record<string, unknown>): Promise<ToolRes
     minForeignInstNetEok: num(a.minForeignInstNetEok) ?? undefined,
     maxForeignNetEok: num(a.maxForeignNetEok) ?? undefined,
     maxInstNetEok: num(a.maxInstNetEok) ?? undefined,
+    lowDays: num(a.lowDays) ?? undefined,
+    minFromLowPct: num(a.minFromLowPct) ?? undefined,
+    maxFromLowPct: num(a.maxFromLowPct) ?? undefined,
+    minLowDaysAgo: num(a.minLowDaysAgo) ?? undefined,
+    maxLowDaysAgo: num(a.maxLowDaysAgo) ?? undefined,
+    highDays: num(a.highDays) ?? undefined,
+    minFromHighPct: num(a.minFromHighPct) ?? undefined,
+    maxFromHighPct: num(a.maxFromHighPct) ?? undefined,
+    candleSeq: normSeq(a.candleSeq, "양음도*") ?? undefined,
+    seqBreaksFirst: a.seqBreaksFirst === true || undefined,
+    changeSeq: normSeq(a.changeSeq, "상하*") ?? undefined,
+    seqUpMinPct: num(a.seqUpMinPct) ?? undefined,
+    seqUpMaxPct: num(a.seqUpMaxPct) ?? undefined,
+    seqDownMinPct: num(a.seqDownMinPct) ?? undefined,
+    engulfing: a.engulfing === "bullish" || a.engulfing === "bearish" ? a.engulfing : undefined,
   };
   const extraCols = new Map<string, Map<string, number>>();
   if (needsHistory(h)) {
@@ -1117,6 +1132,21 @@ export const TOOL_DECLS = [
         minForeignInstNetEok: S("NUMBER", "외국인+기관 합 최소 (억)"),
         maxForeignNetEok: S("NUMBER", "외국인 순매수 최대 (억, 순매도는 음수)"),
         maxInstNetEok: N,
+        lowDays: S("INTEGER", "저점 기간: 오늘 포함 최근 N거래일 최저가 (기본 20)"),
+        minFromLowPct: S("NUMBER", "오늘 종가가 그 기간 최저가보다 N% 이상 위 ('저점에서 10% 상승' → 10)"),
+        maxFromLowPct: N,
+        minLowDaysAgo: S("INTEGER", "그 최저가가 며칠 전 이상 (0 오늘, 1 어제)"),
+        maxLowDaysAgo: S("INTEGER", "그 최저가가 며칠 전 이하 ('저점에서 5일째' → min 5·max 5, '저점 찍고 이틀 안' → max 2)"),
+        highDays: S("INTEGER", "고점 기간: 오늘 포함 최근 N거래일 최고가 (기본 20)"),
+        minFromHighPct: N,
+        maxFromHighPct: S("NUMBER", "오늘 종가가 기간 최고가 대비 % 이하 ('고점에서 20% 빠진' → -20)"),
+        candleSeq: S("STRING", "봉 순서 (오래된→오늘, 오늘로 끝남): 양 양봉, 음 음봉, 도 도지(몸통 아주 작음), * 아무거나. 예 '음음양', '음음음도'"),
+        seqBreaksFirst: S("BOOLEAN", "candleSeq 마지막 봉 종가가 첫 봉 몸통 위를 넘음 ('마지막 양봉이 첫 음봉을 넘어서는')"),
+        changeSeq: S("STRING", "전날 대비 등락 순서 (오래된→오늘): 상 오름, 하 내림, * 아무거나. 예 '하하상상'"),
+        seqUpMinPct: S("NUMBER", "changeSeq '상' 날마다 최소 % ('2일 연속 5~10% 상승' → 5)"),
+        seqUpMaxPct: N,
+        seqDownMinPct: S("NUMBER", "changeSeq '하' 날마다 최소 하락폭 % (양수)"),
+        engulfing: S("STRING", "장악형 (오늘 몸통이 어제 몸통을 완전히 덮음): bullish 상승, bearish 하락", { enum: ["bullish", "bearish"] }),
         market: MARKET,
         ml: ML,
         sortBy: S("STRING", "정렬 (기본 changeDesc 오늘 상승률)", {

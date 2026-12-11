@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { KrxDailyRow } from "@/lib/krx/openapi";
-import { applyFlows, applyHistory, buildSeries, maPair } from "./historyConds";
+import { applyFlows, applyHistory, buildSeries, maPair, normSeq } from "./historyConds";
 
 /** 종가 배열 → 일봉 스냅샷들 (시가 = 전날 종가, 고가·저가 = 종가 ±1%) */
 function days(series: Record<string, number[]>, extra: Record<string, Partial<KrxDailyRow>[]> = {}) {
@@ -40,6 +40,48 @@ describe("만능 검색 이력 조건", () => {
     expect([...r510.keep]).toEqual(["A"]);
     expect(r510.conds[0]).toContain("5일선이 10일선을");
     expect([...run(days({ A: c }), { maCross: "golden", maFast: 5, maSlow: 20 }).keep]).toEqual([]);
+  });
+
+  it("저점 대비: 최근 N일 최저가(장중 저가)보다 오늘 종가가 X% 위 + 그 저점이 며칠 전 (2026-12-11 기록)", () => {
+    const c = [100, 98, 95, 90, 92, 96, 99]; // 저점 90 × 0.99 = 89.1 (3거래일 전), 오늘 99 → +11.1%
+    const keep = (a: Parameters<typeof applyHistory>[1]) => [...run(days({ A: c }), { lowDays: 7, ...a }).keep];
+    expect(keep({ minFromLowPct: 10 })).toEqual(["A"]);
+    expect(keep({ minFromLowPct: 12 })).toEqual([]);
+    expect(keep({ minLowDaysAgo: 3, maxLowDaysAgo: 3 })).toEqual(["A"]);
+    expect(keep({ maxLowDaysAgo: 2 })).toEqual([]);
+    const r = run(days({ A: c }), { lowDays: 7, minFromLowPct: 10, minLowDaysAgo: 3, maxLowDaysAgo: 3 });
+    expect(r.conds[0]).toBe("오늘 종가가 최근 7거래일 최저가보다 10% 이상 위 · 최근 7거래일 최저가가 3거래일 전");
+    expect(r.extra.get("7일저점대비%")?.get("A")).toBe(11.1);
+  });
+
+  it("고점 대비: '고점에서 15% 넘게 빠진'", () => {
+    const c = [100, 110, 120, 108, 100]; // 고점 120 × 1.01 = 121.2 → 오늘 −17.5%
+    expect([...run(days({ A: c }), { highDays: 5, maxFromHighPct: -15 }).keep]).toEqual(["A"]);
+    expect([...run(days({ A: c }), { highDays: 5, maxFromHighPct: -20 }).keep]).toEqual([]);
+  });
+
+  it("봉 순서: 음음양 · 마지막 봉이 첫 봉 몸통 위를 넘음 · 도지", () => {
+    expect(normSeq("음봉 음봉 양봉", "양음도*")).toBe("음음양");
+    expect(normSeq("음 ? 양", "양음도*")).toBe("음*양");
+    expect(normSeq("abc", "양음도*")).toBeNull();
+    // 시가 = 전날 종가라서 봉 색 = 전날 대비 방향
+    expect([...run(days({ A: [100, 98, 96, 99] }), { candleSeq: "음음양" }).keep]).toEqual(["A"]);
+    expect([...run(days({ A: [100, 98, 96, 99] }), { candleSeq: "음음양", seqBreaksFirst: true }).keep]).toEqual([]); // 99 < 첫 음봉 시가 100
+    expect([...run(days({ A: [100, 98, 96, 101] }), { candleSeq: "음음양", seqBreaksFirst: true }).keep]).toEqual(["A"]);
+    expect([...run(days({ A: [100, 98, 96, 99] }), { candleSeq: "양음양" }).keep]).toEqual([]);
+    const doji = days({ A: [100, 98, 96, 96.1] }, { A: [{}, {}, {}, { open: 96.0 }] }); // 몸통 0.1, 고가−저가 약 1.9
+    expect([...run(doji, { candleSeq: "음음도" }).keep]).toEqual(["A"]);
+    expect(run(doji, { candleSeq: "음음도" }).conds[0]).toBe("봉 순서 음봉 → 음봉 → 도지(오늘)");
+  });
+
+  it("등락 순서: 2일 연속 하락 후 2일 연속 5~10% 상승", () => {
+    expect([...run(days({ A: [100, 97, 94, 99.6, 106] }), { changeSeq: "하하상상", seqUpMinPct: 5, seqUpMaxPct: 10 }).keep]).toEqual(["A"]);
+    expect([...run(days({ A: [100, 97, 94, 99.6, 102.6] }), { changeSeq: "하하상상", seqUpMinPct: 5, seqUpMaxPct: 10 }).keep]).toEqual([]); // 마지막 날 +3%
+  });
+
+  it("상승 장악형: 어제 음봉 몸통을 오늘 양봉이 완전히 덮음", () => {
+    expect([...run(days({ A: [100, 100, 97, 101] }), { engulfing: "bullish" }).keep]).toEqual(["A"]); // 어제 100→97, 오늘 97→101
+    expect([...run(days({ A: [100, 100, 97, 99] }), { engulfing: "bullish" }).keep]).toEqual([]); // 99 < 어제 시가 100
   });
 
   it("N일 하락 후 오늘 반등: 어제까지 5일 −20% 이하 + (오늘 조건은 기존 오늘 등락 조건과 함께)", () => {

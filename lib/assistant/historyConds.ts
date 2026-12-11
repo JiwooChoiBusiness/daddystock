@@ -43,6 +43,23 @@ export interface HistArgs {
   minForeignInstNetEok?: number; // 외국인+기관 합
   maxForeignNetEok?: number; // 순매도 (음수로)
   maxInstNetEok?: number;
+  // 2026-12-11 아버지 질문에서: "저점에서 10% 상승", "저점부터 5일", "최저점 이후 양봉", "고점에서 20% 빠진"
+  lowDays?: number; // 저점을 찾을 기간: 오늘 포함 최근 N거래일 (기본 20)
+  minFromLowPct?: number; // 오늘 종가가 그 기간 최저가(장중 저가)보다 N% 이상 위
+  maxFromLowPct?: number;
+  minLowDaysAgo?: number; // 그 최저가가 며칠 전이었나 (0 = 오늘, 1 = 어제)
+  maxLowDaysAgo?: number;
+  highDays?: number; // 고점 기간 (기본 20)
+  minFromHighPct?: number; // 오늘 종가가 기간 최고가(장중 고가) 대비 % (0 이하)
+  maxFromHighPct?: number; // "고점에서 20% 이상 빠진" → -20
+  // 봉 순서: "음봉 음봉 양봉", "음봉 음봉 음봉 양봉도지", "2일 하락 후 2일 연속 5~10% 상승", "장악형"
+  candleSeq?: string; // 오래된 → 오늘: 양(종가>시가) 음(종가<시가) 도(도지: 몸통이 그날 고가−저가의 15% 이하) *(아무거나)
+  seqBreaksFirst?: boolean; // candleSeq 마지막 봉 종가가 첫 봉 몸통 위(시가·종가 중 큰 값)를 넘음
+  changeSeq?: string; // 오래된 → 오늘: 상(전날보다 오름) 하(내림) *(아무거나)
+  seqUpMinPct?: number; // changeSeq '상' 날마다 등락률 N% 이상
+  seqUpMaxPct?: number;
+  seqDownMinPct?: number; // '하' 날마다 N% 이상 하락 (양수, 3 → −3% 이하)
+  engulfing?: "bullish" | "bearish"; // 장악형: 오늘 몸통이 어제 몸통을 완전히 덮음 (상승 = 어제 음봉 → 오늘 양봉)
 }
 
 export const HIST_KEYS: (keyof HistArgs)[] = [
@@ -50,6 +67,8 @@ export const HIST_KEYS: (keyof HistArgs)[] = [
   "candle", "prevCandle", "minBodyPct", "minUpperWickPct", "minLowerWickPct", "maxLowVsOpenPct", "maxCloseVsHighPct", "minLowerWickToBody", "minUpperWickToBody",
   "minGapPct", "maxGapPct", "minVolRatio", "maxVolRatio",
   "volumeDownDays", "volumeUpDays",
+  "minFromLowPct", "maxFromLowPct", "minLowDaysAgo", "maxLowDaysAgo", "minFromHighPct", "maxFromHighPct",
+  "candleSeq", "changeSeq", "engulfing",
 ];
 export const FLOW_KEYS: (keyof HistArgs)[] = ["minForeignNetEok", "minInstNetEok", "minIndividualNetEok", "minForeignInstNetEok", "maxForeignNetEok", "maxInstNetEok"];
 
@@ -64,7 +83,25 @@ export function historyDaysNeeded(a: HistArgs): number {
   if (a.priorDays) n = Math.max(n, a.priorDays + 2);
   if (a.lowestInDays) n = Math.max(n, a.lowestInDays + 1);
   if (a.highestInDays) n = Math.max(n, a.highestInDays + 1);
+  if (hasLowCond(a)) n = Math.max(n, clampN(a.lowDays, 20, 2, 120) + 1);
+  if (hasHighCond(a)) n = Math.max(n, clampN(a.highDays, 20, 2, 120) + 1);
+  if (a.candleSeq) n = Math.max(n, a.candleSeq.length + 2);
+  if (a.changeSeq) n = Math.max(n, a.changeSeq.length + 2);
   return Math.min(130, n);
+}
+
+const clampN = (v: unknown, d: number, lo: number, hi: number) => {
+  const x = Math.round(Number(v));
+  return Number.isFinite(x) && x > 0 ? Math.min(hi, Math.max(lo, x)) : d;
+};
+const hasLowCond = (a: HistArgs) => a.minFromLowPct != null || a.maxFromLowPct != null || a.minLowDaysAgo != null || a.maxLowDaysAgo != null;
+const hasHighCond = (a: HistArgs) => a.minFromHighPct != null || a.maxFromHighPct != null;
+
+/** 봉 순서 글 정리: "음봉 음봉 양봉" → "음음양". 양·음·도·* 말고는 null */
+export function normSeq(v: unknown, chars: string): string | null {
+  if (typeof v !== "string") return null;
+  const t = v.replace(/봉|일|[\s,·→>\-]/g, "").replace(/\?/g, "*");
+  return t.length >= 2 && t.length <= 10 && [...t].every((c) => chars.includes(c)) ? t : null;
 }
 
 /** 이평선 기간 2~120일 (그 밖이면 null) */
@@ -321,6 +358,98 @@ export function applyHistory(series: Map<string, Series>, a: HistArgs): HistResu
       return true;
     });
     conds.push(`거래량이 ${n}일 연속 ${down ? "줄어듦" : "늘어남"}`);
+  }
+
+  // 저점·고점 대비 (2026-12-11 기록: '저점에서 X% 상승'을 40분에 8번 물으심)
+  if (hasLowCond(a)) {
+    const n = clampN(a.lowDays, 20, 2, 120);
+    const cp = col(`${n}일저점대비%`);
+    const cd = col("저점며칠전");
+    tests.push((s, code) => {
+      const t = s.l.length - 1;
+      if (t - n + 1 < 0) return false;
+      let lo = Infinity;
+      let at = -1;
+      for (let i = t - n + 1; i <= t; i++) if (s.l[i] > 0 && s.l[i] <= lo) [lo, at] = [s.l[i], i]; // 같은 값이면 가까운 날
+      if (!(lo > 0)) return false;
+      const p = (s.A[t] / lo - 1) * 100;
+      const ago = t - at;
+      cp.set(code, r1(p));
+      cd.set(code, ago);
+      return (a.minFromLowPct == null || p >= a.minFromLowPct) && (a.maxFromLowPct == null || p <= a.maxFromLowPct) && (a.minLowDaysAgo == null || ago >= a.minLowDaysAgo) && (a.maxLowDaysAgo == null || ago <= a.maxLowDaysAgo);
+    });
+    const bits: string[] = [];
+    if (a.minFromLowPct != null || a.maxFromLowPct != null) bits.push(`오늘 종가가 최근 ${n}거래일 최저가보다 ${range(a.minFromLowPct, a.maxFromLowPct)} 위`);
+    if (a.minLowDaysAgo != null || a.maxLowDaysAgo != null) {
+      const lo = a.minLowDaysAgo, hi = a.maxLowDaysAgo;
+      const d = (v: number) => (v === 0 ? "오늘" : v === 1 ? "어제" : `${v}거래일 전`);
+      bits.push(`최근 ${n}거래일 최저가가 ${lo != null && hi != null ? (lo === hi ? d(lo) : `${d(lo)}~${d(hi)}`) : lo != null ? `${d(lo)}이나 그 전` : `${d(hi!)} 안`}`);
+    }
+    conds.push(bits.join(" · "));
+  }
+  if (hasHighCond(a)) {
+    const n = clampN(a.highDays, 20, 2, 120);
+    const cp = col(`${n}일고점대비%`);
+    tests.push((s, code) => {
+      const t = s.h.length - 1;
+      if (t - n + 1 < 0) return false;
+      const hi = Math.max(...s.h.slice(t - n + 1, t + 1));
+      if (!(hi > 0)) return false;
+      const p = (s.A[t] / hi - 1) * 100;
+      cp.set(code, r1(p));
+      return (a.minFromHighPct == null || p >= a.minFromHighPct) && (a.maxFromHighPct == null || p <= a.maxFromHighPct);
+    });
+    conds.push(`오늘 종가가 최근 ${n}거래일 최고가 대비 ${range(a.minFromHighPct, a.maxFromHighPct)}`);
+  }
+
+  // 봉 순서 (오래된 → 오늘)
+  const cs = normSeq(a.candleSeq, "양음도*");
+  if (cs) {
+    tests.push((s) => {
+      const t = s.A.length - 1;
+      const k = cs.length;
+      if (t - k + 1 < 1) return false;
+      for (let j = 0; j < k; j++) {
+        const i = t - k + 1 + j;
+        const o = s.o[i], c = s.A[i], rng = s.h[i] - s.l[i];
+        const ch = cs[j];
+        const doji = rng > 0 ? Math.abs(c - o) <= rng * 0.15 : Math.abs(c - o) < 1e-9;
+        if (ch === "양" ? !(c > o) : ch === "음" ? !(c < o) : ch === "도" ? !doji : false) return false;
+      }
+      const f = t - k + 1;
+      return !a.seqBreaksFirst || s.A[t] > Math.max(s.o[f], s.A[f]);
+    });
+    const word: Record<string, string> = { 양: "양봉", 음: "음봉", 도: "도지", "*": "아무 봉" };
+    conds.push(`봉 순서 ${[...cs].map((c) => word[c]).join(" → ")}(오늘)${a.seqBreaksFirst ? " · 마지막 봉 종가가 첫 봉 몸통 위를 넘음" : ""}`);
+  }
+  const vs = normSeq(a.changeSeq, "상하*");
+  if (vs) {
+    tests.push((s) => {
+      const t = s.chg.length - 1;
+      const k = vs.length;
+      if (t - k + 1 < 0) return false;
+      for (let j = 0; j < k; j++) {
+        const c = s.chg[t - k + 1 + j];
+        const ch = vs[j];
+        if (ch === "상" && !(c > 0 && (a.seqUpMinPct == null || c >= a.seqUpMinPct) && (a.seqUpMaxPct == null || c <= a.seqUpMaxPct))) return false;
+        if (ch === "하" && !(c < 0 && (a.seqDownMinPct == null || c <= -Math.abs(a.seqDownMinPct)))) return false;
+      }
+      return true;
+    });
+    const word: Record<string, string> = { 상: "상승", 하: "하락", "*": "아무거나" };
+    const upR = a.seqUpMinPct != null || a.seqUpMaxPct != null ? ` (상승한 날마다 ${range(a.seqUpMinPct, a.seqUpMaxPct)})` : "";
+    const dnR = a.seqDownMinPct != null ? ` (하락한 날마다 −${Math.abs(a.seqDownMinPct)}% 이하)` : "";
+    conds.push(`등락 순서 ${[...vs].map((c) => word[c]).join(" → ")}(오늘)${upR}${dnR}`);
+  }
+  if (a.engulfing) {
+    const up = a.engulfing === "bullish";
+    tests.push((s) => {
+      const t = s.A.length - 1;
+      if (t < 2) return false;
+      const o1 = s.o[t - 1], c1 = s.A[t - 1], o = s.o[t], c = s.A[t];
+      return up ? c1 < o1 && c > o && o <= c1 && c >= o1 : c1 > o1 && c < o && o >= c1 && c <= o1;
+    });
+    conds.push(up ? "상승 장악형 (어제 음봉 몸통을 오늘 양봉이 완전히 덮음)" : "하락 장악형 (어제 양봉 몸통을 오늘 음봉이 완전히 덮음)");
   }
 
   const keep = new Set<string>();

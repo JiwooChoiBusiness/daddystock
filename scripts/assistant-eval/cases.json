@@ -690,6 +690,73 @@
         "priorDownStreak": 3,
         "minTodayChangePct": ">=5"
       }
+    },
+    {
+      "phase": 3,
+      "id": "d11-from-low",
+      "q": "저점에서   10%상승",
+      "tools": [
+        "screen_stocks"
+      ],
+      "args": {
+        "minFromLowPct": ">=10"
+      }
+    },
+    {
+      "phase": 3,
+      "id": "d11-low-days-ago",
+      "q": "저점부터 5일 지점",
+      "tools": [
+        "screen_stocks"
+      ],
+      "args": {
+        "minLowDaysAgo": "*"
+      }
+    },
+    {
+      "phase": 3,
+      "id": "d11-from-high",
+      "q": "고점에서 20% 빠진 종목",
+      "tools": [
+        "screen_stocks"
+      ],
+      "args": {
+        "maxFromHighPct": "<=-20"
+      }
+    },
+    {
+      "phase": 3,
+      "id": "d11-candle-seq-doji",
+      "q": "음봉 음봉 음봉  양봉도지",
+      "tools": [
+        "screen_stocks"
+      ],
+      "args": {
+        "candleSeq": "음음음도"
+      }
+    },
+    {
+      "phase": 3,
+      "id": "d11-change-seq",
+      "q": "2일 연속 하락 후 2일 연속 5~10%상승",
+      "tools": [
+        "screen_stocks"
+      ],
+      "args": {
+        "changeSeq": "하하상상",
+        "seqUpMinPct": ">=5"
+      }
+    },
+    {
+      "phase": 3,
+      "id": "d11-engulfing",
+      "q": "장악형캔들",
+      "tools": [
+        "screen_stocks"
+      ],
+      "args": {
+        "engulfing": "bullish"
+      }
     }
   ]
 }

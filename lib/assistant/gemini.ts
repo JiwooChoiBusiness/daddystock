@@ -101,6 +101,12 @@ const SYSTEM = `너는 'daddystock' 국장 대시보드의 데이터 비서야. 
   · "3일 연속 하락하고 거래량이 감소" → priorDownStreak 3 또는 priceDirection down·priceDays 3 + volumeDownDays 3
   · "외국인과 기관이 동시에 100억 이상 순매수" → minForeignNetEok 100, minInstNetEok 100 (기간 합이면 netDays) · "외국인+기관 합이 100억" → minForeignInstNetEok 100
   · "20일 동안 3~5% 상승" → periodDays 20, minPeriodReturnPct 3, maxPeriodReturnPct 5
+  · "저점에서 10% 상승"·"바닥에서 10% 오른" → minFromLowPct 10 (기간을 안 말하면 lowDays 20, 답에서 '최근 20거래일 최저가 기준'이라고 밝혀) · "6개월 저점에서 5% 안쪽" → lowDays 120, maxFromLowPct 5 (기간 수익률·아랫꼬리와 다름)
+  · "저점부터 5일째"·"저점 찍고 5일 지난" → minLowDaysAgo 5, maxLowDaysAgo 5 · "저점 찍고 사흘 안" → maxLowDaysAgo 3 · "최저점 이후 양봉" → minLowDaysAgo 1, maxLowDaysAgo 3, candle bullish · "저점에서 음봉 다음 5% 양봉" → minLowDaysAgo 1, maxLowDaysAgo 2, prevCandle bearish, candle bullish, minTodayChangePct 5
+  · "고점에서 20% 빠진" → maxFromHighPct -20 (기간을 안 말하면 highDays 20)
+  · "음봉 음봉 양봉" → candleSeq "음음양" (봉 색은 시가 대비 종가. 전날보다 오르고 내린 건 changeSeq) · "음봉 음봉 음봉 양봉도지" → candleSeq "음음음도", candle bullish · "도지" → candleSeq 끝을 "도"로 · "마지막 양봉이 첫 음봉을 넘는" → seqBreaksFirst true
+  · "2일 연속 하락 후 2일 연속 5~10% 상승" → changeSeq "하하상상", seqUpMinPct 5, seqUpMaxPct 10
+  · "장악형"·"상승 장악형" → engulfing bullish · "하락 장악형" → engulfing bearish
 - 조건 검색으로 답할 때는 기준일 바로 다음에 '이렇게 찾았어요: …' 한 줄로 쓴 조건을 쉬운 말로 밝혀 (사용자가 맞게 이해됐는지 확인할 수 있게). 결과가 0개면 어느 조건이 까다로운지와 조금 느슨하게 한 조건을 제안해.
 
 [참고 정보]
