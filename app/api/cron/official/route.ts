@@ -7,7 +7,7 @@ import { isAdmin } from "@/lib/admin/auth";
 // 아침 공식 데이터 맞추기 (Vercel Cron 평일 08시대, Bearer CRON_SECRET 또는 관리자 로그인). 알림은 보내지 않음.
 // KRX 공식 API는 D일 데이터를 D+1 영업일 08시에 공개한다 → 전 거래일 저녁에 정보데이터시스템·야후로 받아 둔 값을
 // 공식 값(종가·거래량·거래대금 등 전 필드)으로 덮어쓰고, 달라진 게 있으면 그날 ML·종목 지표를 다시 계산한다.
-// ?d=YYYYMMDD: 특정 날짜 (수동)
+// ?d=YYYYMMDD: 특정 날짜 (수동). ?retry=1: 09시대 재시도 — 08시대에 공식 데이터 공개 전이라 못 바꾼 날만 (12/9·12/10분이 그렇게 빠졌음)
 export const maxDuration = 60;
 
 export async function POST(req: NextRequest) {
@@ -17,6 +17,9 @@ export async function POST(req: NextRequest) {
   if (!krxConfigured()) return NextResponse.json({ error: { code: "NOT_CONFIGURED" } }, { status: 503 });
   const d = req.nextUrl.searchParams.get("d");
   const basDd = d && /^\d{8}$/.test(d) ? d : previousKrxTradingDay().replace(/-/g, "");
+  if (req.nextUrl.searchParams.get("retry") === "1" && !d && (await loadSnapshot(basDd))?.source === "openapi") {
+    return NextResponse.json({ ok: true, basDd, skipped: "already-official" });
+  }
 
   const [k, q] = await Promise.all([fetchKrxDaily("KOSPI", basDd), fetchKrxDaily("KOSDAQ", basDd)]);
   const rows = [...k, ...q];

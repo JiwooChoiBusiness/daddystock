@@ -6,6 +6,10 @@
       "schedule": "20 23 * * 0-4"
     },
     {
+      "path": "/api/cron/official?retry=1",
+      "schedule": "20 0 * * 1-5"
+    },
+    {
       "path": "/api/cron/evening",
       "schedule": "10 9 * * 1-5"
     },
