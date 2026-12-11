@@ -133,6 +133,13 @@ export default function AdminLogs() {
               ))
             )}
           </div>
+          <div className="mt-1">
+            저장소 용량:{" "}
+            <a href="/api/admin/storage" target="_blank" rel="noreferrer" className="font-semibold text-accent">
+              보기
+            </a>{" "}
+            <span className="text-tertiary">(무료 한도 256MB)</span>
+          </div>
           <p className="mt-1 text-[11.5px] text-tertiary">원본 기록은 90일 뒤 지워지고, 질문·요청 원문과 통계는 월간 보관본에 계속 남아요.</p>
         </div>
       </div>
