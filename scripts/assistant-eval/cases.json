@@ -644,6 +644,11 @@
         "maxPeriodReturnPct": "<=10",
         "minAvgTradeValueEok|minTradeValueEok": "!",
         "periodDays": "2"
+      },
+      "expect": {
+        "titleIncludes": [
+          "2거래일"
+        ]
       }
     },
     {
@@ -785,6 +790,116 @@
       "args": {
         "trend": "up",
         "minPeriodReturnPct": ">=30"
+      }
+    },
+    {
+      "phase": 3,
+      "id": "d12-followup-chain",
+      "q": "(이어 묻기 5번)",
+      "tools": [],
+      "turns": [
+        {
+          "q": "최근 한 달 10% 이상 상승한 종목",
+          "tools": [
+            "screen_stocks",
+            "rank_period_returns"
+          ],
+          "args": {
+            "periodDays|days": "~19..23",
+            "minPeriodReturnPct": ">=10"
+          }
+        },
+        {
+          "q": "그중 외국인이 매수한 종목",
+          "tools": [
+            "screen_stocks"
+          ],
+          "args": {
+            "periodDays": "~19..23",
+            "minPeriodReturnPct": ">=10",
+            "minForeignNetEok|investor": "*"
+          }
+        },
+        {
+          "q": "코스닥만",
+          "tools": [
+            "screen_stocks"
+          ],
+          "args": {
+            "market": "KOSDAQ",
+            "minPeriodReturnPct": ">=10",
+            "minForeignNetEok|investor": "*"
+          }
+        },
+        {
+          "q": "10%를 20%로 바꿔줘",
+          "tools": [
+            "screen_stocks"
+          ],
+          "args": {
+            "market": "KOSDAQ",
+            "minPeriodReturnPct": ">=20",
+            "minForeignNetEok|investor": "*"
+          }
+        },
+        {
+          "q": "외국인 조건은 빼줘",
+          "tools": [
+            "screen_stocks"
+          ],
+          "args": {
+            "market": "KOSDAQ",
+            "minPeriodReturnPct": ">=20",
+            "minForeignNetEok|investor": "!"
+          }
+        }
+      ]
+    },
+    {
+      "phase": 3,
+      "id": "d12-new-question-resets",
+      "q": "(새 질문은 앞 조건 안 가져옴)",
+      "tools": [],
+      "turns": [
+        {
+          "q": "코스닥에서 거래대금 50억 이상 오늘 5% 오른 종목",
+          "tools": [
+            "screen_stocks"
+          ],
+          "args": {
+            "market": "KOSDAQ",
+            "minTodayChangePct": ">=5"
+          }
+        },
+        {
+          "q": "3일 연속 하락 후 오늘 상승한 종목",
+          "tools": [
+            "screen_stocks"
+          ],
+          "args": {
+            "priorDownStreak": ">=3",
+            "minTradeValueEok|minAvgTradeValueEok": "!"
+          },
+          "expect": {
+            "titleExcludes": [
+              "코스닥",
+              "거래대금"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "phase": 3,
+      "id": "d12-investor-net-sort",
+      "q": "코스닥 상승주 중 외국인이 10억 이상 순매수한 종목을 금액이 큰 순서대로 보여줘",
+      "tools": [
+        "screen_stocks"
+      ],
+      "args": {
+        "market": "KOSDAQ",
+        "minForeignNetEok": ">=10",
+        "sortBy": "investorNet"
       }
     }
   ]

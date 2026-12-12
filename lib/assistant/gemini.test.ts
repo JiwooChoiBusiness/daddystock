@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { __test, fixDateHeader, fixFoundLine, stripUnaskedTradeValue, tidyAnswer, timeoutText } from "./gemini";
+import { __test, fixDateHeader, fixFoundLine, needsLookup, stripUnaskedTradeValue, tidyAnswer, timeoutText } from "./gemini";
 
 describe("Gemini 모델 자동 선택", () => {
   it("정식 Flash·Flash-Lite만 고르고 미리보기·특수 모델은 뺀다", () => {
@@ -78,5 +78,19 @@ describe("묻지 않은 거래대금 조건 빼기 (2026-12-12 평가 기록)", 
     for (const q of ["2거래일 동안 5% 상승", "거래량 3배 늘어난 종목", "외국인 순매수 10억 이상"]) {
       expect(stripUnaskedTradeValue("screen_stocks", args, q)).toEqual({ maxCloseVsHighPct: -5, limit: 10 });
     }
+  });
+});
+
+describe("조회 없이 숫자로 답하기 막기 (2026-12-12 검토)", () => {
+  it("데이터 질문인데 조회 없이 숫자를 말하면 되돌림", () => {
+    expect(needsLookup("오늘 오른 종목 알려줘", "오늘 상승한 종목은 152개예요.", 0)).toBe(true);
+    expect(needsLookup("삼성전자 얼마야", "지금 175,900원이에요.", 0)).toBe(true);
+  });
+  it("조회했거나, 숫자 없는 되묻기·인사·사용법이면 그대로", () => {
+    expect(needsLookup("오늘 오른 종목 알려줘", "오늘 상승한 종목은 152개예요.", 1)).toBe(false);
+    expect(needsLookup("연속 상승 종목", "며칠 연속을 말씀하시는 걸까요? 2일, 3일 중 골라 주세요.", 0)).toBe(false);
+    expect(needsLookup("5% 넘게 오른 종목", "합쳐서 5%인가요, 매일 5%인가요?", 0)).toBe(false);
+    expect(needsLookup("안녕", "안녕하세요! 무엇을 찾아 드릴까요?", 0)).toBe(false);
+    expect(needsLookup("이거 어떻게 써?", "종목 이름이나 조건을 말로 물어보시면 돼요. 예를 들어 3일 연속 오른 종목처럼요.", 0)).toBe(false);
   });
 });

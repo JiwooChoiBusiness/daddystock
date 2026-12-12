@@ -398,6 +398,7 @@ async function screen(ctx: Ctx, input: Record<string, unknown>): Promise<ToolRes
   const last = (ctx.days.at(-1)?.rows ?? []).filter(isIndividualStock);
   let codes = new Set(last.filter((r) => inMarket(r.market, a.market) && mlOk(ctx, r.code, a.ml)).map((r) => r.code));
   const conds: string[] = [];
+  const dataNotes: string[] = []; // 데이터가 모자라 계산에서 빠진 것 (결과 0개와 구분)
   const keep = (set: Set<string>) => (codes = new Set([...codes].filter((c) => set.has(c))));
   const num = (v: unknown) => (v === undefined || v === null || v === "" || !Number.isFinite(Number(v)) ? null : Number(v));
 
@@ -583,8 +584,13 @@ async function screen(ctx: Ctx, input: Record<string, unknown>): Promise<ToolRes
   };
   const extraCols = new Map<string, Map<string, number>>();
   if (needsHistory(h)) {
-    const hist = ctx.longDays ? await ctx.longDays(historyDaysNeeded(h)) : ctx.days;
-    const res = applyHistory(buildSeries(hist, codes), h);
+    const need = historyDaysNeeded(h);
+    const hist = ctx.longDays ? await ctx.longDays(need) : ctx.days;
+    const series = buildSeries(hist, codes);
+    // 최근 상장 등으로 필요한 날수만큼 자료가 없는 종목 — 조건에 '안 맞음'이 아니라 '계산 못 함' (2026-12-12 검토)
+    const short = [...codes].filter((c) => (series.get(c)?.A.length ?? 0) < Math.min(need, hist.length)).length;
+    if (short > 0) dataNotes.push(`최근 상장 등으로 ${short}종목은 필요한 ${Math.min(need, hist.length)}거래일 자료가 모자라 계산에서 빠졌어요`);
+    const res = applyHistory(series, h);
     keep(res.keep);
     conds.push(...res.conds);
     for (const [k, v] of res.extra) extraCols.set(k, v);
@@ -676,6 +682,7 @@ async function screen(ctx: Ctx, input: Record<string, unknown>): Promise<ToolRes
       basDd: pc && toDd(a.periodTo) ? pc.last : latest(ctx),
       conditions: conds.length ? conds : ["조건 없음 (전체)"],
       ...(note ? { note } : {}),
+      ...(dataNotes.length ? { dataNotes } : {}),
       stats: { ...groupStats(ctx, list), ...(pc ? { medianPeriodPct: r1(median(periods)) } : {}), ...(invSum ? { investorSumEok: eokNum(list.reduce((t, r) => t + (invSum!.get(r.code) ?? 0), 0)) } : {}) },
       top: table(columns, top.map(rowOf)),
     },
@@ -1029,17 +1036,31 @@ async function periodReturns(ctx: Ctx, a: Record<string, unknown>): Promise<Tool
 }
 
 type Impl = (ctx: Ctx, args: Record<string, unknown>) => ToolResult | Promise<ToolResult>;
+/** ML 조건을 걸었는데 오늘 ML 등급이 아직 없으면(보통 저녁 8시쯤 계산) 0개라고 하지 않고 그렇게 알림 (2026-12-12 검토: 데이터 부족을 0개로 말하던 것) */
+export function mlNotReady(ctx: Ctx, ml: unknown): string | null {
+  if (ml !== "top" && ml !== "caution") return null;
+  const d = latest(ctx);
+  if (ctx.ml && ctx.ml.basDd === d) return null;
+  const md = (x?: string) => (x ? `${Number(x.slice(4, 6))}/${Number(x.slice(6, 8))}` : "");
+  return `${md(d)} ML 등급이 아직 계산되지 않아서 ML 조건으로 찾을 수 없어요 (보통 저녁 8시쯤 계산돼요${ctx.ml ? `, 지금 있는 건 ${md(ctx.ml.basDd)} 등급` : ""})`;
+}
+
+const withMlCheck = (impl: Impl): Impl => async (ctx, a) => {
+  const err = mlNotReady(ctx, a.ml);
+  return err ? { data: { basDd: latest(ctx), error: err } } : impl(ctx, a);
+};
+
 export const TOOL_IMPL: Record<string, Impl> = {
-  find_streak_movers: movers,
-  find_investor_streaks: flows,
-  find_reversal_patterns: patterns,
-  screen_stocks: screen,
+  find_streak_movers: withMlCheck(movers),
+  find_investor_streaks: withMlCheck(flows),
+  find_reversal_patterns: withMlCheck(patterns),
+  screen_stocks: withMlCheck(screen),
   get_stock: stock,
   market_summary: (ctx) => summary(ctx),
-  rank_period_returns: periodReturns,
+  rank_period_returns: withMlCheck(periodReturns),
   sector_summary: sectorSummary,
   index_status: indexStatus,
-  rank_investor_net: investorNet,
+  rank_investor_net: withMlCheck(investorNet),
   compare_stocks: compareStocks,
   get_disclosures: disclosures,
 };

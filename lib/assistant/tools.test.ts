@@ -165,3 +165,38 @@ describe("기간 일수 (2026-12-12: '2일 동안'이 5일로 계산되던 것)"
     expect(clampPeriod(999)).toBe(250);
   });
 });
+
+// ── 고정 데이터 회귀 시험 (AI 없이 검색 엔진 결과·순서·안내) — 2026-12-12 검토 ──
+describe("검색 엔진 회귀 (고정 데이터)", () => {
+  const names = (r: Awaited<ReturnType<(typeof TOOL_IMPL)["screen_stocks"]>>) => r.cards?.items.map((c) => c.name);
+  it("외국인 순매수 금액 큰 순: 30억 → 10억", async () => {
+    const r = await TOOL_IMPL.screen_stocks(ctx, { minForeignNetEok: 5, sortBy: "investorNet" });
+    expect(names(r)).toEqual(["삼성전자", "SK하이닉스"]);
+  });
+  it("수급이 시세보다 늦으면 결과 대신 안내 (어제 수급을 오늘로 쓰지 않음)", async () => {
+    const late: Ctx = { ...ctx, flows: flows.slice(0, 2) };
+    const r = await TOOL_IMPL.screen_stocks(late, { minForeignNetEok: 5 });
+    expect(r.cards).toBeUndefined();
+    expect((r.data as { error: string }).error).toContain("수급 자료가 11/27까지만 있어서 11/30 기준으로");
+    const s2 = await TOOL_IMPL.screen_stocks(late, { investor: "foreign", investorSide: "buy", investorDays: 2 });
+    expect((s2.data as { error: string }).error).toContain("11/27까지만");
+  });
+  it("ML 등급이 아직 없으면 0개 대신 안내", async () => {
+    const noMl: Ctx = { ...ctx, ml: { ...ctx.ml!, basDd: "20261127" } };
+    const r = await TOOL_IMPL.screen_stocks(noMl, { ml: "top" });
+    expect((r.data as { error: string }).error).toContain("11/30 ML 등급이 아직 계산되지 않아서");
+    expect((await TOOL_IMPL.find_streak_movers(noMl, { direction: "up", days: 3, ml: "top" })).cards).toBeUndefined();
+  });
+  it("기간 2일은 정말 2거래일로 (카드 제목에 실제 기간)", async () => {
+    const r = await TOOL_IMPL.screen_stocks(ctx, { periodDays: 2, minPeriodReturnPct: 0 });
+    expect(r.cards?.title).toContain("(2거래일)");
+  });
+  it("종목 상세 수익률은 수정 종가로 (1→5 분할에도 0%)", async () => {
+    const split = ["20261126", "20261127", "20261130"].map((basDd, i) => ({ basDd, savedAt: 0, rows: [row("111111", "분할주", 0, [50_000, 50_000, 10_000][i])] }));
+    const extra = Array.from({ length: 22 }, (_, i) => ({ basDd: `202610${String(i + 1).padStart(2, "0")}`, savedAt: 0, rows: [row("111111", "분할주", 0, 50_000)] }));
+    const c2: Ctx = { days: [...extra, ...split], flows: [], ml: null };
+    const d = (await TOOL_IMPL.get_stock(c2, { query: "분할주" })).data as { returns: Record<string, number | null> };
+    expect(d.returns["5일%"]).toBe(0);
+    expect(d.returns["20일%"]).toBe(0);
+  });
+});

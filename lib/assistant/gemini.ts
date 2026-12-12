@@ -472,6 +472,7 @@ export async function ask(history: ChatTurn[], opts: { model?: string; onStep?: 
       let lastQuery: string | undefined;
       let tokens = 0;
       let listSeen = false;
+      let nudged = false; // 조회 없이 숫자로 답하려 할 때 한 번만 되돌림
       for (let step = 0; step < 4; step++) {
         const remaining = deadline - Date.now();
         if (remaining < 6_000) throw new OutOfTime();
@@ -493,6 +494,13 @@ export async function ask(history: ChatTurn[], opts: { model?: string; onStep?: 
             .join("")
             .replace(/\s*\[(?:직전 조회|지금 화면):[\s\S]*$/, "")
             .trim();
+          // 데이터 질문인데 조회 없이 숫자로 답하려 하면 한 번 되돌려 조회부터 하게 (2026-12-12 검토: 근거 없는 숫자)
+          if (needsLookup(lastQ, text, callLog.length) && !nudged) {
+            nudged = true;
+            convo.push(content);
+            convo.push({ role: "user", parts: [{ text: "[확인] 이 질문은 데이터가 필요해. 숫자·종목은 도구 결과에서만 말해야 하니 먼저 알맞은 도구로 조회한 뒤 답해. 도구로 확인할 수 없는 내용이면 그렇다고만 말해." }] });
+            continue;
+          }
           await chain;
           const dds = [...results.values()].map((r) => (r.data as { basDd?: unknown } | null)?.basDd).filter((d): d is string => typeof d === "string");
           return { text: fixFoundLine(tidyAnswer(fixDateHeader(text, dds)), lastConds) || "답을 만들지 못했어요. 다르게 물어봐 주세요.", cards, lastQuery, model, tokens, steps, elapsedMs: Date.now() - started, basDd: lastDd ?? ctx.days.at(-1)?.basDd, calls: callLog };
@@ -564,6 +572,15 @@ export function timeoutText(cards: NonNullable<ToolResult["cards"]>): string {
   if (cards.items.length) return "AI 서버 응답이 늦어 요약을 마치지 못했어요. 찾아 둔 결과는 아래 목록에서 보실 수 있어요. 잠시 뒤 다시 물어보시면 요약해 드릴게요.";
   const cond = cards.title.replace(/\s*\(0종목\)$/, "").trim();
   return `조건에 맞는 종목이 없었어요${cond && cond !== "전체" ? ` (${cond})` : ""}. 조건을 조금 넓혀서 다시 물어봐 주세요. (AI 서버가 늦어 자세한 설명은 못 붙였어요)`;
+}
+
+const DATA_WORDS = /종목|올랐|오른|내린|내렸|상승|하락|등락|순매수|순매도|거래|ML|등급|코스피|코스닥|지수|수익률|가격|종가|얼마|몇\s*개|%/;
+const NUMBERS = /\d[\d,.]*\s*(%|개|원|억|조|배)/;
+
+/** 데이터 질문에 조회 없이 숫자 답을 내려는지 — 인사·사용법·되묻기(숫자 없음)는 통과 */
+export function needsLookup(question: string, answer: string, toolCalls: number): boolean {
+  const asking = /[?？]\s*$/.test(answer.trim()); // 선택지를 담아 되묻는 답
+  return toolCalls === 0 && !asking && DATA_WORDS.test(question) && NUMBERS.test(answer);
 }
 
 const TRADE_KEYS = ["minTradeValueEok", "minAvgTradeValueEok"] as const;
