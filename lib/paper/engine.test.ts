@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { BUY_FEE, cancelOrder, newAccount, placeOrder, reservedCash, SELL_FEE, setStops, settleDay, START_CASH, totalValue, type Account, type DayBar } from "./engine";
+import { BUY_FEE, cancelOrder, newAccount, placeOrder, removeSold, reservedCash, SELL_FEE, setStops, settleDay, START_CASH, totalValue, type Account, type DayBar } from "./engine";
 import { orderFillDate } from "@/lib/market/krxCalendar";
 
 let n = 0;
@@ -59,6 +59,12 @@ describe("모의 계좌", () => {
     const expected = Math.round(550_000 - Math.round(550_000 * SELL_FEE) - (500_000 + Math.round(500_000 * BUY_FEE)));
     expect(t[0].pnl).toBe(expected);
     expect(a.cash).toBe(START_CASH + expected);
+    // 판 종목: 종목마다 마지막 판 것 하나, X로 지우면 목록에서만 빠짐
+    expect(a.sold).toEqual([{ code: "005930", name: "삼성전자", market: "KOSPI", dd: "20261215", price: 55_000, qty: 10, pnl: expected, pnlPct: t[0].pnlPct, why: "order" }]);
+    removeSold(a, "005930");
+    expect(a.sold).toEqual([]);
+    expect(a.trades.some((x) => x.side === "sell")).toBe(true);
+    expect(() => removeSold(a, "005930")).toThrow("목록에 없는");
   });
 
   it("자동 손절·익절: 장중 고가·저가로, 같은 날 둘 다면 손절, 갭이면 시가", () => {

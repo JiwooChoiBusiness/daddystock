@@ -56,6 +56,20 @@ export interface Trade {
   pnlPct?: number;
 }
 
+/** 판 종목 (종목마다 마지막으로 판 것 하나 — 화면 '판 종목' 목록, X로 지우면 여기서만 빠짐) */
+export interface SoldItem {
+  code: string;
+  name: string;
+  market: string;
+  dd: string; // 마지막으로 판 날
+  price: number; // 그때 판 값
+  qty: number;
+  pnl: number; // 그 매도 손익 (원, 비용 포함)
+  pnlPct: number;
+  why: Trade["why"];
+}
+const KEEP_SOLD = 100;
+
 export interface Account {
   v: 1;
   rev: number; // 쓸 때마다 +1 (동시에 고칠 때 확인용)
@@ -67,6 +81,7 @@ export interface Account {
   orders: Order[]; // 대기 중 + 최근 끝난 것
   trades: Trade[]; // 최근 먼저
   equity: [string, number, number | null][]; // [날짜, 평가금액, 코스피]
+  sold?: SoldItem[]; // 최근 판 것 먼저 (2026-12-12부터)
 }
 
 export interface DayBar {
@@ -153,7 +168,9 @@ function sell(a: Account, h: Holding, qty: number, price: number, dd: string, wh
   a.cash = won(a.cash + gross - fee);
   h.qty -= qty;
   if (h.qty <= 0) a.holdings = a.holdings.filter((x) => x !== h);
-  return { id, dd, side: "sell", why, code: h.code, name: h.name, qty, price, fee, pnl, pnlPct: Math.round((pnl / (qty * h.avg)) * 10000) / 100 };
+  const pnlPct = Math.round((pnl / (qty * h.avg)) * 10000) / 100;
+  a.sold = [{ code: h.code, name: h.name, market: h.market, dd, price, qty, pnl, pnlPct, why }, ...(a.sold ?? []).filter((x) => x.code !== h.code)].slice(0, KEEP_SOLD);
+  return { id, dd, side: "sell", why, code: h.code, name: h.name, qty, price, fee, pnl, pnlPct };
 }
 
 /** 하루 정산 (a를 직접 고침). 돌려주는 값: 그날 생긴 거래 */
@@ -256,6 +273,12 @@ function nextDd(dd: string): string {
   const d = new Date(`${dd.slice(0, 4)}-${dd.slice(4, 6)}-${dd.slice(6, 8)}T00:00:00Z`);
   d.setUTCDate(d.getUTCDate() + 1);
   return d.toISOString().slice(0, 10).replace(/-/g, "");
+}
+
+/** 판 종목 목록에서 지우기 (거래 내역·손익은 그대로) */
+export function removeSold(a: Account, code: string): void {
+  if (!(a.sold ?? []).some((x) => x.code === code)) throw new Error("목록에 없는 종목이에요");
+  a.sold = (a.sold ?? []).filter((x) => x.code !== code);
 }
 
 /** 대기 주문 취소 */

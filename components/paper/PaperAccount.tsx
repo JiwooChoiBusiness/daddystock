@@ -4,7 +4,8 @@ import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import BottomSheet from "@/components/ui/BottomSheet";
 import OrderSheet from "@/components/paper/OrderSheet";
-import type { Account, Holding } from "@/lib/paper/engine";
+import type { Account, Holding, SoldItem } from "@/lib/paper/engine";
+import { useChartData } from "@/lib/hooks/useChartData";
 import { ddLabel, orderText, pctText, summary, TRADE_WHY, wonFull, wonShort } from "@/lib/paper/format";
 
 interface Resp {
@@ -63,6 +64,7 @@ export default function PaperAccount() {
   const [stops, setStops] = useState<Holding | null>(null);
   const [selling, setSelling] = useState<Holding | null>(null);
   const [tradesShown, setTradesShown] = useState(10);
+  const [list, setList] = useState<"hold" | "sold">("hold");
 
   const load = useCallback(async () => {
     try {
@@ -98,6 +100,12 @@ export default function PaperAccount() {
     } finally {
       setBusy(false);
     }
+  }
+  async function removeSold(code: string) {
+    // 바로 목록에서 빼고, 실패하면 다시 불러옴
+    setData((d) => (d?.account ? { ...d, account: { ...d.account, sold: (d.account.sold ?? []).filter((x) => x.code !== code) } } : d));
+    const r = await fetch(`/api/paper/sold?code=${encodeURIComponent(code)}`, { method: "DELETE" });
+    if (!r.ok) await load();
   }
   async function cancel(id: string) {
     const r = await fetch(`/api/paper/order?id=${encodeURIComponent(id)}`, { method: "DELETE" });
@@ -158,43 +166,64 @@ export default function PaperAccount() {
         </div>
       </section>
 
-      {/* 보유 종목 */}
+      {/* 보유 종목 / 판 종목 */}
       <section className="mt-6">
-        <h2 className="text-[15px] font-bold">보유 종목</h2>
-        {a.holdings.length === 0 ? (
-          <p className="mt-2 rounded-2xl bg-surface p-4 text-[13.5px] text-secondary">
-            아직 없어요. 종목 화면에서 <span className="font-semibold">[가상 매수]</span>를 눌러 보세요.
-          </p>
+        <div className="flex rounded-xl bg-surface p-1" role="tablist">
+          {(
+            [
+              ["hold", `보유 종목 ${a.holdings.length}`],
+              ["sold", `판 종목 ${(a.sold ?? []).length}`],
+            ] as const
+          ).map(([k, label]) => (
+            <button key={k} role="tab" aria-selected={list === k} onClick={() => setList(k)} className={`h-9 flex-1 rounded-lg text-[14px] font-semibold ${list === k ? "bg-base text-primary shadow-sm" : "text-tertiary"}`}>
+              {label}
+            </button>
+          ))}
+        </div>
+        {list === "hold" ? (
+          a.holdings.length === 0 ? (
+            <p className="mt-2 rounded-2xl bg-surface p-4 text-[13.5px] text-secondary">
+              아직 없어요. 종목 화면에서 <span className="font-semibold">[가상 매수]</span>를 눌러 보세요.
+            </p>
+          ) : (
+            <ul className="mt-2 divide-y divide-[var(--border-subtle)] rounded-2xl bg-surface">
+              {a.holdings.map((h) => {
+                const value = h.qty * h.lastClose;
+                const pnl = value - h.qty * h.avg;
+                const pct = (h.lastClose / h.avg - 1) * 100;
+                return (
+                  <li key={h.code}>
+                    <button onClick={() => setPick(h)} className="flex w-full items-center gap-3 p-4 text-left">
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-[15px] font-semibold">{h.name}</span>
+                        <span className="tabular mt-0.5 block text-[12px] text-tertiary">
+                          {h.qty.toLocaleString("ko-KR")}주 · 평균 {Math.round(h.avg).toLocaleString("ko-KR")} → {h.lastClose.toLocaleString("ko-KR")}
+                          {(h.sl || h.tp) && (
+                            <span className="ml-1">
+                              · {h.sl ? `손절 −${h.sl}%` : ""}
+                              {h.sl && h.tp ? " " : ""}
+                              {h.tp ? `익절 +${h.tp}%` : ""}
+                            </span>
+                          )}
+                        </span>
+                      </span>
+                      <span className="tabular shrink-0 text-right">
+                        <span className="block text-[14px] font-semibold">{wonShort(value)}</span>
+                        <span className={`block text-[12.5px] font-semibold ${tone(pnl)}`}>{pctText(pct)}</span>
+                      </span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          )
+        ) : (a.sold ?? []).length === 0 ? (
+          <p className="mt-2 rounded-2xl bg-surface p-4 text-[13.5px] text-secondary">아직 판 종목이 없어요. 팔고 나면 그 뒤로 얼마나 오르고 내렸는지 여기서 볼 수 있어요.</p>
         ) : (
           <ul className="mt-2 divide-y divide-[var(--border-subtle)] rounded-2xl bg-surface">
-            {a.holdings.map((h) => {
-              const value = h.qty * h.lastClose;
-              const pnl = value - h.qty * h.avg;
-              const pct = (h.lastClose / h.avg - 1) * 100;
-              return (
-                <li key={h.code}>
-                  <button onClick={() => setPick(h)} className="flex w-full items-center gap-3 p-4 text-left">
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate text-[15px] font-semibold">{h.name}</span>
-                      <span className="tabular mt-0.5 block text-[12px] text-tertiary">
-                        {h.qty.toLocaleString("ko-KR")}주 · 평균 {Math.round(h.avg).toLocaleString("ko-KR")} → {h.lastClose.toLocaleString("ko-KR")}
-                        {(h.sl || h.tp) && (
-                          <span className="ml-1">
-                            · {h.sl ? `손절 −${h.sl}%` : ""}
-                            {h.sl && h.tp ? " " : ""}
-                            {h.tp ? `익절 +${h.tp}%` : ""}
-                          </span>
-                        )}
-                      </span>
-                    </span>
-                    <span className="tabular shrink-0 text-right">
-                      <span className="block text-[14px] font-semibold">{wonShort(value)}</span>
-                      <span className={`block text-[12.5px] font-semibold ${tone(pnl)}`}>{pctText(pct)}</span>
-                    </span>
-                  </button>
-                </li>
-              );
-            })}
+            {(a.sold ?? []).map((x) => (
+              <SoldRow key={x.code} item={x} onRemove={() => removeSold(x.code)} />
+            ))}
           </ul>
         )}
       </section>
@@ -315,6 +344,36 @@ export default function PaperAccount() {
       )}
       {err && <p className="mt-3 text-[13px] text-down">{err}</p>}
     </div>
+  );
+}
+
+/** 판 종목 한 줄: 마지막으로 판 날·값, 그 뒤 지금 가격까지 몇 % (지금 가격은 종목 화면과 같은 실시간 값) */
+function SoldRow({ item, onRemove }: { item: SoldItem; onRemove: () => void }) {
+  const symbol = `${item.code}.${item.market === "KOSDAQ" ? "KQ" : "KS"}`;
+  const { data } = useChartData(symbol, "1d");
+  const now = data?.meta.regularMarketPrice;
+  const after = now ? (now / item.price - 1) * 100 : null;
+  return (
+    <li className="flex items-center gap-2 py-3 pl-4 pr-2">
+      <Link href={`/stock/${symbol}`} className="flex min-w-0 flex-1 items-center gap-3">
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-[15px] font-semibold">{item.name}</span>
+          <span className="tabular mt-0.5 block text-[12px] text-tertiary">
+            {ddLabel(item.dd)} 팖{TRADE_WHY[item.why] ? `(${TRADE_WHY[item.why]})` : ""} · {item.price.toLocaleString("ko-KR")}원 · 수익 <span className={tone(item.pnl)}>{pctText(item.pnlPct)}</span>
+          </span>
+        </span>
+        <span className="tabular shrink-0 text-right">
+          <span className="block text-[11px] text-tertiary">판 뒤</span>
+          <span className={`block text-[14px] font-bold ${after == null ? "text-tertiary" : tone(after)}`}>{after == null ? "…" : pctText(after)}</span>
+          <span className="block text-[11px] text-tertiary">{now ? `지금 ${Math.round(now).toLocaleString("ko-KR")}` : ""}</span>
+        </span>
+      </Link>
+      <button onClick={onRemove} aria-label={`${item.name} 목록에서 지우기`} className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-tertiary">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden>
+          <path d="M6 6l12 12M18 6 6 18" />
+        </svg>
+      </button>
+    </li>
   );
 }
 
