@@ -55,7 +55,7 @@ function AlertForm({ symbol, name, price, sigma }: Props) {
     setBusy(true);
     try {
       await addAlert({ symbol, name, price: target, basePrice: price });
-      setDone(`${won(target)}원 ${up ? "이상" : "이하"}이 되면 카톡으로 알려드려요`);
+      setDone(`${won(target)}원 ${up ? "이상이" : "이하가"} 되면 카톡으로 알려드려요`);
       setText("");
     } catch (e) {
       setErr((e as Error).message);
@@ -90,7 +90,7 @@ function AlertForm({ symbol, name, price, sigma }: Props) {
       <p className="tabular mt-2 min-h-[1.25rem] text-[12.5px] text-secondary">
         {valid ? (
           <>
-            지금보다 <span className={up ? "text-up" : "text-down"}>{pct(distancePct({ price: target }, price))}</span> · {won(target)}원 {up ? "이상" : "이하"}이 되면 알려드려요
+            지금보다 <span className={up ? "text-up" : "text-down"}>{pct(distancePct({ price: target }, price))}</span> · {won(target)}원 {up ? "이상이" : "이하가"} 되면 알려드려요
             {touch != null && <span className="text-tertiary"> · 최근 흐름으로는 5거래일 안에 닿을 확률 약 {Math.round(touch * 100)}%</span>}
           </>
         ) : target > 0 ? (

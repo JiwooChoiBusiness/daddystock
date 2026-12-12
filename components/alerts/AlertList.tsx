@@ -22,7 +22,7 @@ function Row({ a }: { a: PriceAlert }) {
         <span className="min-w-0 flex-1">
           <span className="block truncate text-[15px] font-semibold">{a.name}</span>
           <span className="tabular mt-0.5 block text-[12.5px] text-secondary">
-            <span className={a.dir === "above" ? "text-up" : "text-down"}>{a.dir === "above" ? "▲" : "▼"}</span> {won(a.price)}원 {a.dir === "above" ? "이상" : "이하"}이 되면
+            <span className={a.dir === "above" ? "text-up" : "text-down"}>{a.dir === "above" ? "▲" : "▼"}</span> {won(a.price)}원 {a.dir === "above" ? "이상이" : "이하가"} 되면
           </span>
         </span>
         <span className="tabular shrink-0 text-right">
