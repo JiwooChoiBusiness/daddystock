@@ -111,6 +111,8 @@ export interface AlertRunResult {
   accounts: number;
   checked: number;
   hits: number;
+  bars?: Record<string, number>; // dry: 종목별 받은 1분봉 수
+  wouldHit?: { owner: string; name: string; price: number; dir: string }[]; // dry: 닿았다고 볼 알림
   sent: { owner: string; hits: number; status: "sent" | "no-kakao" | "failed" }[];
 }
 
@@ -130,8 +132,8 @@ async function deliver(owner: string, items: PriceAlert[], hits: PriceAlert[], k
   }
 }
 
-/** 장중 확인: 아직 안 닿은 알림을 오늘 1분봉으로 */
-export async function runLiveAlerts(origin: string, now = Date.now()): Promise<AlertRunResult> {
+/** 장중 확인: 아직 안 닿은 알림을 오늘 1분봉으로. dry = 확인만 (저장·카톡 없음) */
+export async function runLiveAlerts(origin: string, now = Date.now(), dry = false): Promise<AlertRunResult> {
   const out: AlertRunResult = { accounts: 0, checked: 0, hits: 0, sent: [] };
   const list = await owners();
   if (!list.length) return out;
@@ -155,8 +157,14 @@ export async function runLiveAlerts(origin: string, now = Date.now()): Promise<A
         hits.push(a);
       }
     }
+    if (dry) {
+      out.hits += hits.length;
+      (out.wouldHit ??= []).push(...hits.map((h) => ({ owner, name: h.name, price: h.price, dir: h.dir })));
+      continue;
+    }
     if (hits.length) await deliver(owner, s.items, hits, kakao, origin, out);
   }
+  if (dry) out.bars = Object.fromEntries(await Promise.all([...cache.entries()].map(async ([k, v]) => [k, (await v).length] as const)));
   return out;
 }
 
