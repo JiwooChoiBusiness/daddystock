@@ -107,7 +107,10 @@ const SYSTEM = `너는 'daddystock' 국장 대시보드의 데이터 비서야. 
   · "음봉 음봉 양봉" → candleSeq "음음양" (봉 색은 시가 대비 종가. 전날보다 오르고 내린 건 changeSeq) · "음봉 음봉 음봉 양봉도지" → candleSeq "음음음도", candle bullish · "도지" → candleSeq 끝을 "도"로 · "마지막 양봉이 첫 음봉을 넘는" → seqBreaksFirst true
   · "2일 연속 하락 후 2일 연속 5~10% 상승" → changeSeq "하하상상", seqUpMinPct 5, seqUpMaxPct 10
   · "장악형"·"상승 장악형" → engulfing bullish · "하락 장악형" → engulfing bearish
+  · "6개월 동안 우상향"·"꾸준히 오른" → trend up, trendDays 125 (수익률만 보는 rank_period_returns 말고 이것) · "100일 이전부터 우상향이고 30~50% 상승" → trend up, trendDays 100 + periodDays 100, minPeriodReturnPct 30, maxPeriodReturnPct 50 · "큰 하락 없이" → maxDrawdownPct 15 · "정배열" → maAligned bull · "우하향" → trend down
 - 조건 검색으로 답할 때는 기준일 바로 다음에 '이렇게 찾았어요: …' 한 줄로 쓴 조건을 쉬운 말로 밝혀 (사용자가 맞게 이해됐는지 확인할 수 있게). 결과가 0개면 어느 조건이 까다로운지와 조금 느슨하게 한 조건을 제안해.
+- '이렇게 찾았어요'와 본문에는 **이번에 도구에 실제로 넣은 조건만** 써 (도구 결과의 conditions). 앞 대화에서 쓴 조건(예: 거래대금 50억)이나 넣지 않은 조건을 적지 마.
+- 답은 바로 기준일로 시작해. "분석 중…" 같은 머리말, '---' 줄, "### [검색 결과]" 같은 제목은 붙이지 마.
 
 [참고 정보]
 - history(과거 같은 신호 뒤 성과)가 있으면 '과거 3년 평균적으로 ~였어요(참고용)'처럼 한 문장 덧붙여. excess는 시장 대비 초과수익, |t|가 2보다 작으면 '뚜렷하지 않았다'고 말해.
@@ -453,6 +456,7 @@ export async function ask(history: ChatTurn[], opts: { model?: string; onStep?: 
       const ctx = await loadCtx();
       const convo = [...contents];
       let cards: ToolResult["cards"];
+      let lastConds: string[] | null = null; // 마지막 목록 조회에 실제로 넣은 조건 (답 글 확인용)
       let lastQuery: string | undefined;
       let tokens = 0;
       let listSeen = false;
@@ -479,7 +483,7 @@ export async function ask(history: ChatTurn[], opts: { model?: string; onStep?: 
             .trim();
           await chain;
           const dds = [...results.values()].map((r) => (r.data as { basDd?: unknown } | null)?.basDd).filter((d): d is string => typeof d === "string");
-          return { text: fixDateHeader(text, dds) || "답을 만들지 못했어요. 다르게 물어봐 주세요.", cards, lastQuery, model, tokens, steps, elapsedMs: Date.now() - started, basDd: ctx.days.at(-1)?.basDd, calls: callLog };
+          return { text: fixFoundLine(tidyAnswer(fixDateHeader(text, dds)), lastConds) || "답을 만들지 못했어요. 다르게 물어봐 주세요.", cards, lastQuery, model, tokens, steps, elapsedMs: Date.now() - started, basDd: ctx.days.at(-1)?.basDd, calls: callLog };
         }
         convo.push(content); // 모델 응답 그대로 (서명 등 포함)
         const responses: Part[] = [];
@@ -500,6 +504,8 @@ export async function ask(history: ChatTurn[], opts: { model?: string; onStep?: 
           if (isList || !listSeen) {
             if (result.cards) cards = bestCards = result.cards;
             lastQuery = bestQuery = `${name} ${JSON.stringify(args)}`;
+            const cs = (result.data as { conditions?: unknown } | null)?.conditions;
+            if (isList) lastConds = Array.isArray(cs) ? cs.filter((c): c is string => typeof c === "string") : null;
           }
           if (isList) listSeen = true;
           responses.push({ functionResponse: { name, response: { result: result.data } } });
@@ -543,6 +549,27 @@ export function timeoutText(cards: NonNullable<ToolResult["cards"]>): string {
   if (cards.items.length) return "AI 서버 응답이 늦어 요약을 마치지 못했어요. 찾아 둔 결과는 아래 목록에서 보실 수 있어요. 잠시 뒤 다시 물어보시면 요약해 드릴게요.";
   const cond = cards.title.replace(/\s*\(0종목\)$/, "").trim();
   return `조건에 맞는 종목이 없었어요${cond && cond !== "전체" ? ` (${cond})` : ""}. 조건을 조금 넓혀서 다시 물어봐 주세요. (AI 서버가 늦어 자세한 설명은 못 붙였어요)`;
+}
+
+/** '이렇게 찾았어요' 줄에 실제 조건에 없는 숫자가 있으면(앞 대화 조건을 글에만 가져다 쓴 경우 — 2026-12-12 '50억') 그 줄을 실제 조건으로 바꿈 */
+export function fixFoundLine(text: string, conds: string[] | null): string {
+  if (!conds?.length || conds[0].startsWith("조건 없음")) return text;
+  const allowed = new Set(conds.join(" ").replace(/,/g, "").match(/\d+(?:\.\d+)?/g) ?? []);
+  return text.replace(/(이렇게 찾았어요\s*[:：]\s*)([^\n]*)/, (m, head: string, body: string) => {
+    const used = body.replace(/\d{1,2}월\s*\d{1,2}일/g, "").replace(/,/g, "").match(/\d+(?:\.\d+)?/g) ?? [];
+    return used.every((n) => allowed.has(n)) ? m : `${head}${conds.join(" + ")}`;
+  });
+}
+
+/** 이상한 머리말 정리: "증권데이터 분석 중..." · '---' 줄 · "### [검색 결과]" 같은 대괄호 제목 */
+export function tidyAnswer(text: string): string {
+  return text
+    .replace(/^[^\n]{0,30}?(?:분석|조회|검색|확인)\s*중\s*(?:\.{2,}|…)\s*/, "")
+    .split("\n")
+    .filter((l) => !/^\s*-{3,}\s*$/.test(l) && !/^\s*#{1,6}\s*\[[^\]]*\]\s*$/.test(l))
+    .join("\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
 }
 
 /** 답 첫머리 'O월 O일 마감 기준'이 이번 조회의 기준일과 다르면 바로잡기 — AI가 지시문 예시 날짜를 베낀 일(2026-12-11 '12월 4일 마감 기준')

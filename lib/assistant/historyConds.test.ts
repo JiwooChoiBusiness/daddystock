@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { KrxDailyRow } from "@/lib/krx/openapi";
-import { applyFlows, applyHistory, buildSeries, maPair, normSeq } from "./historyConds";
+import { applyFlows, applyHistory, buildSeries, maPair, maxDrawdown, normSeq, trendFit } from "./historyConds";
 
 /** 종가 배열 → 일봉 스냅샷들 (시가 = 전날 종가, 고가·저가 = 종가 ±1%) */
 function days(series: Record<string, number[]>, extra: Record<string, Partial<KrxDailyRow>[]> = {}) {
@@ -82,6 +82,26 @@ describe("만능 검색 이력 조건", () => {
   it("상승 장악형: 어제 음봉 몸통을 오늘 양봉이 완전히 덮음", () => {
     expect([...run(days({ A: [100, 100, 97, 101] }), { engulfing: "bullish" }).keep]).toEqual(["A"]); // 어제 100→97, 오늘 97→101
     expect([...run(days({ A: [100, 100, 97, 99] }), { engulfing: "bullish" }).keep]).toEqual([]); // 99 < 어제 시가 100
+  });
+
+  it("우상향: 추세선에 붙어 꾸준히 오른 종목만 — 출렁이다 오른 종목은 빠짐 (2026-12-12 기록)", () => {
+    const steady = Array.from({ length: 30 }, (_, i) => 100 * 1.01 ** i); // 매일 +1%
+    const zig = [...Array.from({ length: 10 }, (_, i) => 100 + i), ...Array.from({ length: 8 }, (_, i) => 109 - (i + 1) * 3), ...Array.from({ length: 12 }, (_, i) => 85 + (i + 1) * 4.5)]; // 끝은 +39%지만 중간에 −22%
+    expect(trendFit(steady).r2).toBeCloseTo(1, 5);
+    expect(trendFit(zig).r2).toBeLessThan(0.3);
+    expect(maxDrawdown(zig)).toBeCloseTo((1 - 85 / 109) * 100, 5);
+    const d = days({ A: steady, B: zig });
+    expect([...run(d, { trend: "up", trendDays: 30 }).keep]).toEqual(["A"]);
+    expect([...run(d, { maxDrawdownPct: 15, trendDays: 30 }).keep]).toEqual(["A"]);
+    expect(run(d, { trend: "up", trendDays: 30 }).conds[0]).toBe("최근 30거래일 꾸준히 상승(우상향) — 추세선에 붙은 정도 70% 이상");
+    expect([...run(days({ A: [...steady].reverse() }), { trend: "up", trendDays: 30 }).keep]).toEqual([]);
+  });
+
+  it("이평선 정배열: 종가 > 5일 > 20일 > 60일 > 120일", () => {
+    const up = Array.from({ length: 130 }, (_, i) => 100 * 1.005 ** i);
+    const d = days({ A: up, B: [...up].reverse() });
+    expect([...run(d, { maAligned: "bull" }).keep]).toEqual(["A"]);
+    expect([...run(d, { maAligned: "bear" }).keep]).toEqual(["B"]);
   });
 
   it("N일 하락 후 오늘 반등: 어제까지 5일 −20% 이하 + (오늘 조건은 기존 오늘 등락 조건과 함께)", () => {

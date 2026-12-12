@@ -757,6 +757,30 @@
       "args": {
         "engulfing": "bullish"
       }
+    },
+    {
+      "phase": 3,
+      "id": "d12-uptrend-6m",
+      "q": "최근 6개월동안 우상향",
+      "tools": [
+        "screen_stocks"
+      ],
+      "args": {
+        "trend": "up",
+        "trendDays": ">=100"
+      }
+    },
+    {
+      "phase": 3,
+      "id": "d12-uptrend-range",
+      "q": "100일 이전 부터 우상향이고 30~50% 상승",
+      "tools": [
+        "screen_stocks"
+      ],
+      "args": {
+        "trend": "up",
+        "minPeriodReturnPct": ">=30"
+      }
     }
   ]
 }

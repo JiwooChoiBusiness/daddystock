@@ -60,6 +60,12 @@ export interface HistArgs {
   seqUpMaxPct?: number;
   seqDownMinPct?: number; // '하' 날마다 N% 이상 하락 (양수, 3 → −3% 이하)
   engulfing?: "bullish" | "bearish"; // 장악형: 오늘 몸통이 어제 몸통을 완전히 덮음 (상승 = 어제 음봉 → 오늘 양봉)
+  // 2026-12-12 아버지 질문에서: "6개월 동안 우상향", "100일 이전부터 우상향" — 기간 수익률만으론 크게 출렁이다 오른 종목이 섞임
+  trend?: "up" | "down"; // 꾸준히 오름(우상향) / 내림(우하향): 로그 종가의 직선 추세가 그 방향이고 추세선에 잘 붙음
+  trendDays?: number; // 오늘 포함 최근 N거래일 (10~125, 기본 60) — maxDrawdownPct 도 이 기간
+  minTrendFit?: number; // 꾸준함(추세선 적합도 R² × 100) 최소 (기본 70)
+  maxDrawdownPct?: number; // 그 기간 고점 대비 가장 크게 빠진 폭 N% 이하 (양수, '큰 하락 없이')
+  maAligned?: "bull" | "bear"; // 이평선 정배열(종가 > 5일 > 20일 > 60일 > 120일) / 역배열
 }
 
 export const HIST_KEYS: (keyof HistArgs)[] = [
@@ -69,6 +75,7 @@ export const HIST_KEYS: (keyof HistArgs)[] = [
   "volumeDownDays", "volumeUpDays",
   "minFromLowPct", "maxFromLowPct", "minLowDaysAgo", "maxLowDaysAgo", "minFromHighPct", "maxFromHighPct",
   "candleSeq", "changeSeq", "engulfing",
+  "trend", "maxDrawdownPct", "maAligned",
 ];
 export const FLOW_KEYS: (keyof HistArgs)[] = ["minForeignNetEok", "minInstNetEok", "minIndividualNetEok", "minForeignInstNetEok", "maxForeignNetEok", "maxInstNetEok"];
 
@@ -87,6 +94,8 @@ export function historyDaysNeeded(a: HistArgs): number {
   if (hasHighCond(a)) n = Math.max(n, clampN(a.highDays, 20, 2, 120) + 1);
   if (a.candleSeq) n = Math.max(n, a.candleSeq.length + 2);
   if (a.changeSeq) n = Math.max(n, a.changeSeq.length + 2);
+  if (a.trend || a.maxDrawdownPct != null) n = Math.max(n, clampN(a.trendDays, 60, 10, 125) + 1);
+  if (a.maAligned) n = Math.max(n, 122);
   return Math.min(130, n);
 }
 
@@ -96,6 +105,34 @@ const clampN = (v: unknown, d: number, lo: number, hi: number) => {
 };
 const hasLowCond = (a: HistArgs) => a.minFromLowPct != null || a.maxFromLowPct != null || a.minLowDaysAgo != null || a.maxLowDaysAgo != null;
 const hasHighCond = (a: HistArgs) => a.minFromHighPct != null || a.maxFromHighPct != null;
+
+/** 로그 종가에 직선을 맞춘 기울기(하루 %)와 R² (0~1, 1이면 직선에 딱 붙어 움직임) */
+export function trendFit(closes: number[]): { slope: number; r2: number } {
+  const y = closes.filter((v) => v > 0).map(Math.log);
+  const n = y.length;
+  if (n < 3) return { slope: 0, r2: 0 };
+  const mx = (n - 1) / 2;
+  const my = y.reduce((a, b) => a + b, 0) / n;
+  let sxy = 0, sxx = 0, syy = 0;
+  for (let i = 0; i < n; i++) {
+    sxy += (i - mx) * (y[i] - my);
+    sxx += (i - mx) ** 2;
+    syy += (y[i] - my) ** 2;
+  }
+  const slope = sxy / sxx;
+  return { slope: (Math.exp(slope) - 1) * 100, r2: syy > 0 ? (sxy * sxy) / (sxx * syy) : 0 };
+}
+
+/** 기간 안에서 고점 대비 가장 크게 빠진 폭 % (양수) */
+export function maxDrawdown(closes: number[]): number {
+  let peak = -Infinity, dd = 0;
+  for (const v of closes) {
+    if (!(v > 0)) continue;
+    peak = Math.max(peak, v);
+    dd = Math.max(dd, (1 - v / peak) * 100);
+  }
+  return dd;
+}
 
 /** 봉 순서 글 정리: "음봉 음봉 양봉" → "음음양". 양·음·도·* 말고는 null */
 export function normSeq(v: unknown, chars: string): string | null {
@@ -450,6 +487,41 @@ export function applyHistory(series: Map<string, Series>, a: HistArgs): HistResu
       return up ? c1 < o1 && c > o && o <= c1 && c >= o1 : c1 > o1 && c < o && o >= c1 && c <= o1;
     });
     conds.push(up ? "상승 장악형 (어제 음봉 몸통을 오늘 양봉이 완전히 덮음)" : "하락 장악형 (어제 양봉 몸통을 오늘 음봉이 완전히 덮음)");
+  }
+
+  // 우상향·우하향 (꾸준함 = 로그 종가 직선 회귀 R²), 기간 최대 낙폭, 이평선 정배열
+  if (a.trend || a.maxDrawdownPct != null) {
+    const n = clampN(a.trendDays, 60, 10, 125);
+    const fitMin = a.trend ? Math.min(100, Math.max(0, a.minTrendFit ?? 70)) : 0;
+    const cf = col("꾸준함");
+    const cd = col(`${n}일최대낙폭%`);
+    tests.push((s, code) => {
+      const t = s.A.length - 1;
+      if (t - n + 1 < 0) return false;
+      const w = s.A.slice(t - n + 1, t + 1);
+      const f = trendFit(w);
+      const dd = maxDrawdown(w);
+      cf.set(code, Math.round(f.r2 * 100));
+      cd.set(code, r1(dd));
+      if (a.trend && !((a.trend === "up" ? f.slope > 0 : f.slope < 0) && f.r2 * 100 >= fitMin)) return false;
+      return a.maxDrawdownPct == null || dd <= Math.abs(a.maxDrawdownPct);
+    });
+    const bits: string[] = [];
+    if (a.trend) bits.push(`최근 ${n}거래일 꾸준히 ${a.trend === "up" ? "상승(우상향)" : "하락(우하향)"} — 추세선에 붙은 정도 ${fitMin}% 이상`);
+    if (a.maxDrawdownPct != null) bits.push(`최근 ${n}거래일 고점 대비 최대 하락 ${Math.abs(a.maxDrawdownPct)}% 이하`);
+    conds.push(bits.join(" · "));
+  }
+  if (a.maAligned) {
+    const bull = a.maAligned === "bull";
+    tests.push((s) => {
+      const t = s.A.length - 1;
+      const m = [5, 20, 60, 120].map((k) => ma(s.A, k, t));
+      if (!m.every(Number.isFinite)) return false;
+      const seq = [s.A[t], ...m];
+      for (let i = 1; i < seq.length; i++) if (bull ? !(seq[i - 1] > seq[i]) : !(seq[i - 1] < seq[i])) return false;
+      return true;
+    });
+    conds.push(bull ? "이평선 정배열 (종가 > 5일 > 20일 > 60일 > 120일)" : "이평선 역배열 (종가 < 5일 < 20일 < 60일 < 120일)");
   }
 
   const keep = new Set<string>();

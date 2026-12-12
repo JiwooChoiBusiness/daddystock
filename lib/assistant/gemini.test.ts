@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { __test, fixDateHeader, timeoutText } from "./gemini";
+import { __test, fixDateHeader, fixFoundLine, tidyAnswer, timeoutText } from "./gemini";
 
 describe("Gemini 모델 자동 선택", () => {
   it("정식 Flash·Flash-Lite만 고르고 미리보기·특수 모델은 뺀다", () => {
@@ -41,5 +41,23 @@ describe("답 다듬기 (2026-12-11 기록)", () => {
       "조건에 맞는 종목이 없었어요 (가격 정확히 3일 연속 하락 + 오늘 상승). 조건을 조금 넓혀서 다시 물어봐 주세요. (AI 서버가 늦어 자세한 설명은 못 붙였어요)"
     );
     expect(timeoutText({ title: "x (1종목)", items: [{ code: "005930", name: "삼성전자", market: "KOSPI", sub: "" } as never] })).toContain("아래 목록");
+  });
+});
+
+describe("답 글과 실제 조건 맞추기 (2026-12-12 기록)", () => {
+  const conds = ["최근 120거래일 수익률 30% 이상"];
+  it("실제 조건에 없는 숫자(앞 대화의 50억)가 있으면 '이렇게 찾았어요' 줄을 실제 조건으로", () => {
+    expect(fixFoundLine("12월 11일 마감 기준이에요.\n이렇게 찾았어요: 120거래일 전보다 30% 이상 오른 종목(평균 거래대금 50억 원 이상)\n\n본문", conds)).toBe(
+      "12월 11일 마감 기준이에요.\n이렇게 찾았어요: 최근 120거래일 수익률 30% 이상\n\n본문"
+    );
+  });
+  it("숫자가 모두 실제 조건에 있으면 AI가 쓴 쉬운 말을 그대로", () => {
+    const t = "이렇게 찾았어요: 120거래일 동안 30% 넘게 오른 종목";
+    expect(fixFoundLine(t, conds)).toBe(t);
+    expect(fixFoundLine(t, null)).toBe(t);
+  });
+  it("이상한 머리말 정리", () => {
+    expect(tidyAnswer("증권데이터 분석 중... 날짜는 12월 11일 마감 기준이에요.\n\n---\n\n### [검색 결과]\n이렇게 찾았어요: x")).toBe("날짜는 12월 11일 마감 기준이에요.\n\n이렇게 찾았어요: x");
+    expect(tidyAnswer("12월 11일 마감 기준이에요.\n\n### 눈에 띄는 종목\n- A")).toBe("12월 11일 마감 기준이에요.\n\n### 눈에 띄는 종목\n- A");
   });
 });

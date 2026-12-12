@@ -571,6 +571,11 @@ async function screen(ctx: Ctx, input: Record<string, unknown>): Promise<ToolRes
     seqUpMaxPct: num(a.seqUpMaxPct) ?? undefined,
     seqDownMinPct: num(a.seqDownMinPct) ?? undefined,
     engulfing: a.engulfing === "bullish" || a.engulfing === "bearish" ? a.engulfing : undefined,
+    trend: a.trend === "up" || a.trend === "down" ? a.trend : undefined,
+    trendDays: num(a.trendDays) ?? undefined,
+    minTrendFit: num(a.minTrendFit) ?? undefined,
+    maxDrawdownPct: num(a.maxDrawdownPct) ?? undefined,
+    maAligned: a.maAligned === "bull" || a.maAligned === "bear" ? a.maAligned : undefined,
   };
   const extraCols = new Map<string, Map<string, number>>();
   if (needsHistory(h)) {
@@ -1147,6 +1152,11 @@ export const TOOL_DECLS = [
         seqUpMaxPct: N,
         seqDownMinPct: S("NUMBER", "changeSeq '하' 날마다 최소 하락폭 % (양수)"),
         engulfing: S("STRING", "장악형 (오늘 몸통이 어제 몸통을 완전히 덮음): bullish 상승, bearish 하락", { enum: ["bullish", "bearish"] }),
+        trend: S("STRING", "꾸준한 추세: up 우상향(꾸준히 오름), down 우하향 — 수익률만이 아니라 추세선에 붙어 움직였는지", { enum: ["up", "down"] }),
+        trendDays: S("INTEGER", "추세·최대 낙폭 기간: 오늘 포함 최근 N거래일 (10~125, 기본 60; 6개월 = 125)"),
+        minTrendFit: S("NUMBER", "꾸준함 최소 0~100 (기본 70, '아주 꾸준히' → 85)"),
+        maxDrawdownPct: S("NUMBER", "그 기간 고점 대비 최대 하락폭 % 이하 (양수, '큰 하락 없이' → 15)"),
+        maAligned: S("STRING", "이평선 정배열 bull(종가>5>20>60>120일) / 역배열 bear", { enum: ["bull", "bear"] }),
         market: MARKET,
         ml: ML,
         sortBy: S("STRING", "정렬 (기본 changeDesc 오늘 상승률)", {
