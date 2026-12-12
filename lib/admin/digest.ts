@@ -1,10 +1,11 @@
-// 월간 보관본 (영구 보관) — 데이터 비서 질문 기록·리포트 기록·실험실 기록은 90일 뒤 지워지므로, 매달 초 지난달 것을 한 장으로 모아 둔다.
+// 월간 보관본 (영구 보관) — 데이터 비서 질문 기록·리포트 기록·실험실 기록·모의 계좌 기록은 90일 뒤 지워지므로, 매달 초 지난달 것을 한 장으로 모아 둔다.
 // 남기는 것: 질문·요청 원문 전체(답 내용은 뺌), 계정별·날짜별 사용량, 자주 쓴 도구·조건, 모델, 걸린 시간, 실패·'이상해요'.
 // AI 없이 단순 집계. 키: digest/YYYYMM.json (만료 없음)
 import { getText, listKeys, putText, readList, storeEnabled } from "@/lib/server/objectStore";
 import type { QLogEntry } from "@/lib/assistant/qlog";
 import type { RLogEntry } from "@/lib/report/rlog";
 import { summarizeLab, type LabDigest, type LLogEntry } from "@/lib/lab/llogText";
+import { summarizePaper, type PaperDigest, type PLogEntry } from "@/lib/paper/plogText";
 
 type Count = Record<string, number>;
 const bump = (c: Count, k: string, n = 1) => {
@@ -49,6 +50,7 @@ export interface MonthDigest {
     requests: { at: number; who: string; title: string; q: string; result: string; ver?: string }[];
   };
   lab?: LabDigest; // 2026-12 부터 (그 전 보관본엔 없음)
+  paper?: PaperDigest; // 2026-12 부터
 }
 
 /** 그 달의 날짜들 YYYYMMDD */
@@ -78,12 +80,14 @@ export async function buildDigest(month: string): Promise<MonthDigest> {
   const rMs: number[] = [];
   const requests: MonthDigest["report"]["requests"] = [];
   const labLogs: LLogEntry[] = [];
+  const paperLogs: PLogEntry[] = [];
   let activeDays = 0;
 
   for (const day of daysOf(month)) {
-    const [ql, qf, rl, ll] = await Promise.all([readList(`qlog:${day}`), readList(`qlog-flag:${day}`), readList(`rlog:${day}`), readList(`llog:${day}`)]);
-    if (ql.length || rl.length || ll.length) activeDays++;
+    const [ql, qf, rl, ll, pl] = await Promise.all([readList(`qlog:${day}`), readList(`qlog-flag:${day}`), readList(`rlog:${day}`), readList(`llog:${day}`), readList(`plog:${day}`)]);
+    if (ql.length || rl.length || ll.length || pl.length) activeDays++;
     for (const t of ll) labLogs.push(JSON.parse(t) as LLogEntry);
+    for (const t of pl) paperLogs.push(JSON.parse(t) as PLogEntry);
     const flags = new Map(qf.map((f) => JSON.parse(f) as { id: string; note?: string }).map((f) => [f.id, f.note ?? ""]));
     for (const t of ql) {
       const e = JSON.parse(t) as QLogEntry;
@@ -142,6 +146,7 @@ export async function buildDigest(month: string): Promise<MonthDigest> {
       requests,
     },
     lab: summarizeLab(labLogs),
+    paper: summarizePaper(paperLogs),
   };
 }
 

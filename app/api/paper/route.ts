@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { plogWho, writePLog } from "@/lib/paper/plog";
 import { NO_STORE, reportViewer } from "@/lib/report/access";
 import { loadPaper, resetPaper } from "@/lib/paper/store";
 import { reservedCash } from "@/lib/paper/engine";
@@ -22,5 +23,6 @@ export async function POST(req: NextRequest) {
   if (b.action !== "reset") return NextResponse.json({ error: { code: "BAD_REQUEST" } }, { status: 400, headers: NO_STORE });
   const account = await resetPaper(a.id);
   console.info(`[paper] reset ${a.id}`);
+  await writePLog({ at: Date.now(), who: plogWho(a, req), kind: "start" });
   return NextResponse.json({ account, free: account.cash, fillDate: orderFillDate() }, { headers: NO_STORE });
 }

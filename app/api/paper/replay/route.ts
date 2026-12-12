@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { plogWho, writePLog } from "@/lib/paper/plog";
 import { NO_STORE, reportViewer } from "@/lib/report/access";
 import { isAdmin } from "@/lib/admin/auth";
 import { replayPaper, newPaperId } from "@/lib/paper/store";
@@ -27,5 +28,6 @@ export async function POST(req: NextRequest) {
   }
   const account = await replayPaper(a.id, from, orders);
   console.info(`[paper] replay ${a.id} from ${from} orders=${orders.length}`);
+  await writePLog({ at: Date.now(), who: plogWho(a, req), kind: "start", note: `관리자 예시: ${from} 마감부터 지난 날짜 주문 ${orders.length}개로 다시 계산` });
   return NextResponse.json({ account }, { headers: NO_STORE });
 }

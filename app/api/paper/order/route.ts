@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { plogWho, writePLog } from "@/lib/paper/plog";
 import { NO_STORE, reportViewer } from "@/lib/report/access";
 import { newPaperId, resetPaper, updatePaper, loadPaper } from "@/lib/paper/store";
 import { cancelOrder, placeOrder, reservedCash } from "@/lib/paper/engine";
@@ -20,7 +21,10 @@ export async function POST(req: NextRequest) {
   const ref = refOf(rows, code);
   const lastPrice = rows.find((r) => r.code === code)?.close ?? 0;
   if (!ref || !(lastPrice > 0)) return bad("그 종목 시세를 찾지 못했어요");
-  if (!(await loadPaper(a.id))) await resetPaper(a.id); // 처음 주문이면 계좌부터 (가상 1억)
+  if (!(await loadPaper(a.id))) {
+    await resetPaper(a.id); // 처음 주문이면 계좌부터 (가상 1억)
+    await writePLog({ at: Date.now(), who: plogWho(a, req), kind: "start", note: "첫 주문으로 시작" });
+  }
   const dd = orderFillDate().replace(/-/g, "");
   const price = new Map(rows.map((r) => [r.code, r.close]));
   try {
@@ -30,6 +34,7 @@ export async function POST(req: NextRequest) {
       return o;
     });
     console.info(`[paper] order ${a.id} ${side} ${code} ${result.amount ?? result.qty ?? "all"} → ${dd}`);
+    await writePLog({ at: Date.now(), who: plogWho(a, req), kind: "order", code, stock: ref.name, side, qty: result.qty, amount: result.amount, all: result.all, dd, sl: result.sl, tp: result.tp });
     const free = Math.max(0, Math.round(account.cash - reservedCash(account, (c) => price.get(c))));
     return NextResponse.json({ account, order: result, free, fillDate: orderFillDate() }, { headers: NO_STORE });
   } catch (e) {
@@ -42,7 +47,12 @@ export async function DELETE(req: NextRequest) {
   if (a instanceof NextResponse) return a;
   const id = req.nextUrl.searchParams.get("id") ?? "";
   try {
-    const { account } = await updatePaper(a.id, (acct) => cancelOrder(acct, id));
+    const { account, result: o } = await updatePaper(a.id, (acct) => {
+      const o = acct.orders.find((x) => x.id === id);
+      cancelOrder(acct, id);
+      return o;
+    });
+    if (o) await writePLog({ at: Date.now(), who: plogWho(a, req), kind: "cancel", code: o.code, stock: o.name, side: o.side });
     return NextResponse.json({ account }, { headers: NO_STORE });
   } catch (e) {
     return bad((e as Error).message);

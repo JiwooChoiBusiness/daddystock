@@ -1,8 +1,9 @@
 "use client";
-// 설정 화면(관리자만): 리포트 기록 · 실험실 기록 최근 7일 + 월간 보관본·질문 기록 바로가기
+// 설정 화면(관리자만): 리포트 · 실험실 · 모의 계좌 기록 최근 7일 + 계좌 현황·월간 보관본·질문 기록 바로가기
 import { useEffect, useState } from "react";
 import type { RLogEntry } from "@/lib/report/rlog";
 import { LLOG_KIND, llogLines, type LLogEntry } from "@/lib/lab/llogText";
+import { PLOG_KIND, plogLine, type PLogEntry } from "@/lib/paper/plogText";
 
 const when = (t: number) => {
   const d = new Date(t);
@@ -16,6 +17,8 @@ export default function AdminLogs() {
   const [more, setMore] = useState(false);
   const [lab, setLab] = useState<LLogEntry[] | null>(null);
   const [labMore, setLabMore] = useState(false);
+  const [paper, setPaper] = useState<PLogEntry[] | null>(null);
+  const [paperMore, setPaperMore] = useState(false);
 
   useEffect(() => {
     let alive = true;
@@ -27,6 +30,10 @@ export default function AdminLogs() {
       .then((r) => (r.ok ? r.json() : Promise.reject()))
       .then((b: { logs: LLogEntry[] }) => alive && setLab(b.logs))
       .catch(() => alive && setLab([]));
+    fetch("/api/paper/logs?days=7", { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : Promise.reject()))
+      .then((b: { logs: PLogEntry[] }) => alive && setPaper(b.logs))
+      .catch(() => alive && setPaper([]));
     fetch("/api/admin/digest", { cache: "no-store" })
       .then((r) => (r.ok ? r.json() : { months: [] }))
       .then((b: { months?: string[] }) => alive && setMonths(b.months ?? []))
@@ -39,6 +46,7 @@ export default function AdminLogs() {
   if (logs === "hidden") return null;
   const shown = Array.isArray(logs) ? logs.slice(0, more ? 100 : 15) : [];
   const labShown = lab ? lab.slice(0, labMore ? 100 : 15) : [];
+  const paperShown = paper ? paper.slice(0, paperMore ? 100 : 15) : [];
   return (
     <section className="mt-6">
       <h2 className="text-[13px] font-medium text-secondary">기록 (관리자만 보여요)</h2>
@@ -104,6 +112,35 @@ export default function AdminLogs() {
         )}
         {lab && lab.length > 15 && !labMore && (
           <button onClick={() => setLabMore(true)} className="mt-1 font-semibold text-accent">
+            더 보기
+          </button>
+        )}
+        <div className="mt-4 flex items-baseline justify-between border-t border-subtle pt-3">
+          <span className="font-semibold">모의 계좌 기록 · 최근 7일 {paper ? `${paper.length}건` : ""}</span>
+          <a href="/api/paper/accounts" target="_blank" rel="noreferrer" className="text-[12px] font-semibold text-accent">
+            계좌 현황
+          </a>
+        </div>
+        {paper === null ? (
+          <p className="mt-2 text-tertiary">불러오는 중…</p>
+        ) : paperShown.length === 0 ? (
+          <p className="mt-2 text-tertiary">아직 기록이 없어요</p>
+        ) : (
+          <ul className="mt-2 divide-y divide-[var(--border-subtle)]">
+            {paperShown.map((e) => (
+              <li key={e.id} className="py-2">
+                <div className="flex items-baseline gap-1.5 text-[11.5px] text-tertiary">
+                  <span>{when(e.at)}</span>
+                  <span>· {e.who.name}</span>
+                  <span>· {PLOG_KIND[e.kind]}</span>
+                </div>
+                <div className={`mt-0.5 text-[13px] ${e.kind === "reject" ? "text-down" : ""}`}>{plogLine(e)}</div>
+              </li>
+            ))}
+          </ul>
+        )}
+        {paper && paper.length > 15 && !paperMore && (
+          <button onClick={() => setPaperMore(true)} className="mt-1 font-semibold text-accent">
             더 보기
           </button>
         )}
