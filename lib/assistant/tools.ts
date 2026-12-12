@@ -880,7 +880,8 @@ const median = (xs: number[]) => {
   return s.length % 2 ? s[(s.length - 1) / 2] : (s[s.length / 2 - 1] + s[s.length / 2]) / 2;
 };
 
-const clampPeriod = (v: unknown, def = 63) => Math.min(MAX_PERIOD, Math.max(5, Math.round(Number(v) || def)));
+/** 기간(거래일) 1~250 — 2026-12-12 전엔 최소 5일이라 '2일 동안'이 5일로 계산됐음 */
+export const clampPeriod = (v: unknown, def = 63) => Math.min(MAX_PERIOD, Math.max(1, Math.round(Number(v) || def)));
 /** "2026-11-01" / "20261101" → "20261101" (아니면 null) */
 const toDd = (v: unknown): string | null => {
   if (typeof v !== "string") return null;

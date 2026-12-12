@@ -80,7 +80,8 @@ const SYSTEM = `너는 'daddystock' 국장 대시보드의 데이터 비서야. 
 - 종목을 '알려줘·보여줘·어떤 종목·목록·순위'로 묻는 질문은 반드시 목록을 돌려주는 도구로 답해 (장 요약 도구로 대신하지 마). 예: "오늘 오른 종목" → screen_stocks(todayChange=up).
 - 조건이 2개 이상 섞인 질문은 목록을 따로 조회해 이어 붙이지 말고 screen_stocks 한 번으로 겹쳐 찾아. 그다음 필요하면 눈에 띄는 종목 하나만 get_stock으로 자세히.
 - '11월', '지난주', '12월 들어', '올해'처럼 달력 기간이면 아래 오늘 날짜를 기준으로 날짜를 계산해 fromDate·toDate(또는 periodFrom·periodTo)로 조회해. '최근 한 달'처럼 상대 기간이면 days를 써.
-- "주목할 만한", "눈에 띄는" 같은 막연한 질문은 기간 평균 거래대금 같은 기본 조건(예: 50억 이상)을 붙여 조회하고, 답에 그 조건을 한 번 밝혀.
+- "주목할 만한", "눈에 띄는"처럼 **조건이 하나도 없는** 막연한 질문에만 기간 평균 거래대금 같은 기본 조건(예: 50억 이상)을 붙여 조회하고, 답에 그 조건을 한 번 밝혀.
+- 사용자가 거래대금·거래량을 말하지 않은 질문에는 거래대금 조건(minTradeValueEok, minAvgTradeValueEok)을 넣지 마. 앞 질문에서 말한 거래대금도 새 질문에 가져오지 마 ('그중', '여기서'처럼 앞 결과를 좁히는 질문만 예외). 결과에 거래가 아주 적은 종목이 많으면 답 끝에 "거래대금 조건을 붙여 볼까요?"라고 제안만 해.
 - '연속'은 정확히 그 일수만큼 이어진 종목이야 (3일 이상 이어진 종목은 2일 결과에 없음).
 - 업종 질문("반도체 어때?", "어느 업종이 올랐어?")은 sector_summary. 업종은 KRX 분류라 대형 반도체주(삼성전자·SK하이닉스)는 코스피 '전기·전자', 코스닥은 '반도체'야 — 결과의 업종 이름을 그대로 밝혀.
 - 지수(코스피·코스닥 흐름)는 index_status, 두 종목 이상 비교는 compare_stocks, 공시는 get_disclosures.
@@ -392,6 +393,7 @@ async function translateOnce(t: string, model: string, key: string): Promise<str
 export async function ask(history: ChatTurn[], opts: { model?: string; onStep?: (s: Step) => void; context?: AskContext } = {}): Promise<AssistantReply> {
   const started = Date.now();
   const deadline = started + 55_000; // 서버 함수 제한(60초) 안에 끝내기
+  const lastQ = history[history.length - 1]?.text ?? "";
   const steps: Step[] = [];
   // 단계는 순서대로 내보낸다 (생각 번역을 기다리는 동안에도 조회·다음 호출은 계속 진행)
   let chain: Promise<void> = Promise.resolve();
@@ -488,7 +490,8 @@ export async function ask(history: ChatTurn[], opts: { model?: string; onStep?: 
         convo.push(content); // 모델 응답 그대로 (서명 등 포함)
         const responses: Part[] = [];
         for (const p of calls) {
-          const { name, args = {} } = p.functionCall!;
+          const { name, args: rawArgs = {} } = p.functionCall!;
+          const args = stripUnaskedTradeValue(name, rawArgs, lastQ);
           const impl = TOOL_IMPL[name];
           const sig = `${name} ${JSON.stringify(args, Object.keys(args).sort())}`;
           const again = results.get(sig);
@@ -549,6 +552,21 @@ export function timeoutText(cards: NonNullable<ToolResult["cards"]>): string {
   if (cards.items.length) return "AI 서버 응답이 늦어 요약을 마치지 못했어요. 찾아 둔 결과는 아래 목록에서 보실 수 있어요. 잠시 뒤 다시 물어보시면 요약해 드릴게요.";
   const cond = cards.title.replace(/\s*\(0종목\)$/, "").trim();
   return `조건에 맞는 종목이 없었어요${cond && cond !== "전체" ? ` (${cond})` : ""}. 조건을 조금 넓혀서 다시 물어봐 주세요. (AI 서버가 늦어 자세한 설명은 못 붙였어요)`;
+}
+
+const TRADE_KEYS = ["minTradeValueEok", "minAvgTradeValueEok"] as const;
+const TRADE_WORDS = /거래|대금|억|유동|활발/;
+const NARROW_WORDS = /그\s?중|이\s?중|여기서|거기서|그 결과|위 결과|이 종목들/;
+
+/** 질문에 거래대금 말이 없는데 AI가 붙인 거래대금 조건은 뺌 (2026-12-12: 평가 8건 중 4건, 아버지 질문에도 앞 질문의 '50억'이 계속 붙음).
+ *  '그중·여기서'처럼 앞 결과를 좁히는 질문은 앞 조건을 이어 쓰는 거라 그대로 둠. 기간 순위의 기본 10억은 도구 안 기본값이라 여기서 안 건드림 */
+export function stripUnaskedTradeValue(name: string, args: Record<string, unknown>, question: string): Record<string, unknown> {
+  if (name !== "screen_stocks" && name !== "rank_period_returns") return args;
+  if (TRADE_WORDS.test(question) || NARROW_WORDS.test(question)) return args;
+  if (!TRADE_KEYS.some((k) => args[k] != null)) return args;
+  const out = { ...args };
+  for (const k of TRADE_KEYS) delete out[k];
+  return out;
 }
 
 /** '이렇게 찾았어요' 줄에 실제 조건에 없는 숫자가 있으면(앞 대화 조건을 글에만 가져다 쓴 경우 — 2026-12-12 '50억') 그 줄을 실제 조건으로 바꿈 */

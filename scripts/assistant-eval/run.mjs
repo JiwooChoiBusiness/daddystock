@@ -24,10 +24,11 @@ if (!SECRET) throw new Error("CRON_SECRET이 .env.local에 없어요");
 const { cases } = JSON.parse(fs.readFileSync(path.join(here, "cases.json"), "utf8"));
 const todo = cases.filter((c) => (c.phase ?? 1) <= PHASE && (!ONLY.length || ONLY.includes(c.id)));
 
-/** 기대 조건 하나 채점: 'a|b'는 둘 중 아무 키 */
+/** 기대 조건 하나 채점: 'a|b'는 둘 중 아무 키, '!'는 그 키가 없어야 함 */
 function argOk(args, keySpec, want) {
   const keys = keySpec.split("|");
   const v = keys.map((k) => args?.[k]).find((x) => x !== undefined && x !== null && x !== "");
+  if (want === "!") return v === undefined; // 그 조건이 없어야 통과 (묻지 않은 조건을 붙이지 않았는지)
   if (v === undefined) return false;
   if (want === "*") return true;
   if (typeof want === "string" && want.startsWith(">=")) return Number(v) >= Number(want.slice(2));

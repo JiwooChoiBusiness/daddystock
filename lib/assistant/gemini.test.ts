@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { __test, fixDateHeader, fixFoundLine, tidyAnswer, timeoutText } from "./gemini";
+import { __test, fixDateHeader, fixFoundLine, stripUnaskedTradeValue, tidyAnswer, timeoutText } from "./gemini";
 
 describe("Gemini 모델 자동 선택", () => {
   it("정식 Flash·Flash-Lite만 고르고 미리보기·특수 모델은 뺀다", () => {
@@ -59,5 +59,18 @@ describe("답 글과 실제 조건 맞추기 (2026-12-12 기록)", () => {
   it("이상한 머리말 정리", () => {
     expect(tidyAnswer("증권데이터 분석 중... 날짜는 12월 11일 마감 기준이에요.\n\n---\n\n### [검색 결과]\n이렇게 찾았어요: x")).toBe("날짜는 12월 11일 마감 기준이에요.\n\n이렇게 찾았어요: x");
     expect(tidyAnswer("12월 11일 마감 기준이에요.\n\n### 눈에 띄는 종목\n- A")).toBe("12월 11일 마감 기준이에요.\n\n### 눈에 띄는 종목\n- A");
+  });
+});
+
+describe("묻지 않은 거래대금 조건 빼기 (2026-12-12 평가 기록)", () => {
+  const args = { maxCloseVsHighPct: -5, minAvgTradeValueEok: 5, limit: 10 };
+  it("질문에 거래대금 말이 없으면 AI가 붙인 거래대금 조건을 뺌", () => {
+    expect(stripUnaskedTradeValue("screen_stocks", args, "오늘 고가에서 5%하락한것")).toEqual({ maxCloseVsHighPct: -5, limit: 10 });
+    expect(stripUnaskedTradeValue("screen_stocks", { periodDays: 2, minPeriodReturnPct: 5, minTradeValueEok: 10 }, "2일동안 5~10% 상승")).toEqual({ periodDays: 2, minPeriodReturnPct: 5 });
+  });
+  it("거래대금을 말했거나 앞 결과를 좁히는 질문이면 그대로", () => {
+    expect(stripUnaskedTradeValue("screen_stocks", args, "3~10% 연속상승 하고 거래대금이 10억")).toBe(args);
+    expect(stripUnaskedTradeValue("screen_stocks", args, "그중 코스닥만")).toBe(args);
+    expect(stripUnaskedTradeValue("find_streak_movers", args, "아무 질문")).toBe(args);
   });
 });

@@ -592,7 +592,8 @@
         "screen_stocks"
       ],
       "args": {
-        "maxCloseVsHighPct": "<=-5"
+        "maxCloseVsHighPct": "<=-5",
+        "minAvgTradeValueEok|minTradeValueEok": "!"
       }
     },
     {
@@ -603,7 +604,8 @@
         "screen_stocks"
       ],
       "args": {
-        "minLowerWickToBody": ">=3"
+        "minLowerWickToBody": ">=3",
+        "minAvgTradeValueEok|minTradeValueEok": "!"
       }
     },
     {
@@ -639,7 +641,9 @@
       ],
       "args": {
         "minPeriodReturnPct": ">=5",
-        "maxPeriodReturnPct": "<=10"
+        "maxPeriodReturnPct": "<=10",
+        "minAvgTradeValueEok|minTradeValueEok": "!",
+        "periodDays": "2"
       }
     },
     {
@@ -650,7 +654,8 @@
         "screen_stocks"
       ],
       "args": {
-        "minTodayChangePct": ">=5"
+        "minTodayChangePct": ">=5",
+        "minAvgTradeValueEok|minTradeValueEok": "!"
       }
     },
     {

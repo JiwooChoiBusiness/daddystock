@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { KrxDailyRow } from "@/lib/krx/openapi";
 import type { FlowSnapshot } from "@/lib/krx/flows";
-import { describeToolStep, fixScreenArgs, TOOL_DECLS, TOOL_IMPL, type Ctx } from "./tools";
+import { clampPeriod, describeToolStep, fixScreenArgs, TOOL_DECLS, TOOL_IMPL, type Ctx } from "./tools";
 
 const row = (code: string, name: string, changePct: number, close = 10000): KrxDailyRow => ({
   market: "KOSPI", code, name, close, change: 0, changePct, sector: "", open: close, high: close, low: close, tradeValue: 5e9,
@@ -154,5 +154,14 @@ describe("모순된 검색 조건 바로잡기 (2026-12-10 기록)", () => {
     expect(fixScreenArgs(a)).toBe(a);
     const b = { priceDirection: "down", priceDays: 3 };
     expect(fixScreenArgs(b)).toBe(b);
+  });
+});
+
+describe("기간 일수 (2026-12-12: '2일 동안'이 5일로 계산되던 것)", () => {
+  it("1~250일 그대로, 없으면 기본값", () => {
+    expect(clampPeriod(2)).toBe(2);
+    expect(clampPeriod(1)).toBe(1);
+    expect(clampPeriod(0, 20)).toBe(20);
+    expect(clampPeriod(999)).toBe(250);
   });
 });
