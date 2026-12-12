@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { KrxDailyRow } from "@/lib/krx/openapi";
-import { applyFlows, applyHistory, buildSeries, maPair, maxDrawdown, normSeq, trendFit } from "./historyConds";
+import { adjustedCloses, applyFlows, applyHistory, buildSeries, flowSortValue, maPair, maxDrawdown, normSeq, trendFit } from "./historyConds";
 
 /** 종가 배열 → 일봉 스냅샷들 (시가 = 전날 종가, 고가·저가 = 종가 ±1%) */
 function days(series: Record<string, number[]>, extra: Record<string, Partial<KrxDailyRow>[]> = {}) {
@@ -159,5 +159,51 @@ describe("만능 검색 이력 조건", () => {
     const r = applyFlows(flows, { minForeignNetEok: 100, minInstNetEok: 100 });
     expect([...r.keep]).toEqual(["A"]);
     expect(applyFlows(flows, { minForeignInstNetEok: 300 }).keep.has("B")).toBe(true);
+  });
+
+  // ── 2026-12-12 검토 반영 ──
+  const fl = (code: string, fo: number, ins = 0) => ({ market: "KOSDAQ" as const, code, name: code, foreign: [fo * 1e8, 0] as [number, number], institution: [ins * 1e8, 0] as [number, number] });
+
+  it("수급: 요청 기간보다 자료가 모자라거나 시세보다 늦으면 결과 대신 문제를 알림", () => {
+    const dates = Array.from({ length: 20 }, (_, i) => `202611${String(i + 1).padStart(2, "0")}`);
+    const three = dates.slice(-3).map((d) => ({ basDd: d, savedAt: 0, rows: [fl("A", 50)] }));
+    const short = applyFlows(three, { minForeignNetEok: 10, netDays: 20 }, dates);
+    expect(short.problem).toBe("최근 20거래일 중 3거래일의 수급 자료만 있어서 정확한 합계를 계산할 수 없어요");
+    expect(short.keep.size).toBe(0);
+    const late = applyFlows([{ basDd: "20261127", savedAt: 0, rows: [fl("A", 50)] }], { minForeignNetEok: 10 }, ["20261127", "20261130"]);
+    expect(late.problem).toContain("수급 자료가 11/27까지만 있어서 11/30 기준으로");
+    const ok = applyFlows([{ basDd: "20261130", savedAt: 0, rows: [fl("A", 50)] }], { minForeignNetEok: 10 }, ["20261127", "20261130"]);
+    expect(ok.problem).toBeUndefined();
+    expect([...ok.keep]).toEqual(["A"]);
+  });
+
+  it("수급 금액순 정렬값: 조건에 쓴 투자자 기준 (외국인·기관을 같이 걸면 합)", () => {
+    const x = { f: 158e8, i: 20e8, p: -5e8 };
+    expect(flowSortValue({ minForeignNetEok: 10 }, x)).toBe(158e8);
+    expect(flowSortValue({ minInstNetEok: 10 }, x)).toBe(20e8);
+    expect(flowSortValue({ minForeignNetEok: 10, minInstNetEok: 10 }, x)).toBe(178e8);
+    expect(flowSortValue({ minIndividualNetEok: -10 }, x)).toBe(-5e8);
+    const r = applyFlows([{ basDd: "1", savedAt: 0, rows: [fl("A", 21), fl("B", 158), fl("C", 51)] }], { minForeignNetEok: 10 });
+    const order = [...r.keep].sort((p, q) => flowSortValue({ minForeignNetEok: 10 }, r.sums.get(q)!) - flowSortValue({ minForeignNetEok: 10 }, r.sums.get(p)!));
+    expect(order).toEqual(["B", "C", "A"]);
+  });
+
+  it("시가=종가인 봉은 양봉도 음봉도 아님 (수정 비율 곱셈 오차로 판정이 바뀌던 것)", () => {
+    const c = [100, 97.3, 95.1, 98.7]; // 등락률이 1이 아닌 비율로 이어져도
+    const d = days({ A: c }, { A: [{}, {}, {}, { open: 98.7 }] });
+    expect([...run(d, { candle: "bullish" }).keep]).toEqual([]);
+    expect([...run(d, { candle: "bearish" }).keep]).toEqual([]);
+    expect([...run(d, { candleSeq: "음음도" }).keep]).toEqual(["A"]);
+    // 가운데 날(수정 비율 ≠ 1)도: 시가=종가면 '양'·'음' 어느 쪽도 아님
+    const mid = days({ A: [100, 97.3, 95.1, 98.7] }, { A: [{}, {}, { open: 95.1 }, {}] });
+    expect([...run(mid, { candleSeq: "음양" }).keep]).toEqual([]);
+    expect([...run(mid, { candleSeq: "양양" }).keep]).toEqual([]);
+    expect([...run(mid, { candleSeq: "도양" }).keep]).toEqual(["A"]);
+  });
+
+  it("수정 종가: 1→5 액면분할이 있어도 실제 변동 0%", () => {
+    const A = adjustedCloses([50_000, 50_000, 10_000], [0, 0, 0]);
+    expect(A).toEqual([10_000, 10_000, 10_000]);
+    expect((A[2] / A[0] - 1) * 100).toBe(0);
   });
 });

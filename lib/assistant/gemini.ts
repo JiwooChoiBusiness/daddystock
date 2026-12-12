@@ -468,6 +468,7 @@ export async function ask(history: ChatTurn[], opts: { model?: string; onStep?: 
       const convo = [...contents];
       let cards: ToolResult["cards"];
       let lastConds: string[] | null = null; // 마지막 목록 조회에 실제로 넣은 조건 (답 글 확인용)
+      let lastDd: string | undefined; // 마지막 목록 조회의 기준일 (과거 기간을 물으면 그 날 — 화면 아래 '마감 기준'용)
       let lastQuery: string | undefined;
       let tokens = 0;
       let listSeen = false;
@@ -494,7 +495,7 @@ export async function ask(history: ChatTurn[], opts: { model?: string; onStep?: 
             .trim();
           await chain;
           const dds = [...results.values()].map((r) => (r.data as { basDd?: unknown } | null)?.basDd).filter((d): d is string => typeof d === "string");
-          return { text: fixFoundLine(tidyAnswer(fixDateHeader(text, dds)), lastConds) || "답을 만들지 못했어요. 다르게 물어봐 주세요.", cards, lastQuery, model, tokens, steps, elapsedMs: Date.now() - started, basDd: ctx.days.at(-1)?.basDd, calls: callLog };
+          return { text: fixFoundLine(tidyAnswer(fixDateHeader(text, dds)), lastConds) || "답을 만들지 못했어요. 다르게 물어봐 주세요.", cards, lastQuery, model, tokens, steps, elapsedMs: Date.now() - started, basDd: lastDd ?? ctx.days.at(-1)?.basDd, calls: callLog };
         }
         convo.push(content); // 모델 응답 그대로 (서명 등 포함)
         const responses: Part[] = [];
@@ -518,6 +519,8 @@ export async function ask(history: ChatTurn[], opts: { model?: string; onStep?: 
             lastQuery = bestQuery = `${name} ${JSON.stringify(args)}`;
             const cs = (result.data as { conditions?: unknown } | null)?.conditions;
             if (isList) lastConds = Array.isArray(cs) ? cs.filter((c): c is string => typeof c === "string") : null;
+            const dd = (result.data as { basDd?: unknown } | null)?.basDd;
+            if (typeof dd === "string") lastDd = dd;
           }
           if (isList) listSeen = true;
           responses.push({ functionResponse: { name, response: { result: result.data } } });

@@ -254,7 +254,7 @@ function ChatList({
       </button>
       <div className="px-4 pb-1 text-[12px] font-semibold text-tertiary">지난 대화 {chats.length > 0 ? `(${chats.length})` : ""}</div>
       <ul className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-3">
-        {chats.length === 0 && <li className="px-2 py-3 text-[12px] text-tertiary">아직 저장된 대화가 없어요. 대화는 이 폰에만 저장돼요.</li>}
+        {chats.length === 0 && <li className="px-2 py-3 text-[12px] text-tertiary">아직 저장된 대화가 없어요. 대화 목록은 이 폰에 저장돼요.</li>}
         {chats.map((c) => (
           <li key={c.id} className={`group flex items-start gap-1 rounded-xl ${c.id === currentId ? "bg-surface" : ""}`}>
             <button onClick={() => onPick(c)} disabled={busy} className="min-w-0 flex-1 px-2.5 py-2 text-left disabled:opacity-50">
@@ -755,7 +755,7 @@ export default function Assistant() {
                     보내기
                   </button>
                 </form>
-                <p className="mt-1.5 text-[11px] text-tertiary">저장된 KRX 데이터로 찾아 요약해요. AI가 틀릴 수 있고, 투자 판단은 직접 해주세요. 대화는 이 폰에만 저장돼요.</p>
+                <p className="mt-1.5 text-[11px] text-tertiary">저장된 KRX 데이터로 찾아 요약해요. AI가 틀릴 수 있고, 투자 판단은 직접 해주세요. 대화 목록은 이 폰에 저장되고, 질문은 답을 고치는 데 쓰려고 서버에 남겨요 (기록 90일, 월별 정리본은 계속).</p>
               </div>
             </div>
           </div>

@@ -184,7 +184,8 @@ export function buildSeries(days: { rows: KrxDailyRow[] }[], codes: Set<string>)
     const A = new Array<number>(n);
     A[n - 1] = rows[n - 1].close;
     for (let i = n - 1; i > 0; i--) A[i - 1] = A[i] / (1 + (rows[i].changePct || 0) / 100);
-    const adj = (v: number | undefined, i: number) => (v && v > 0 ? v : rows[i].close) * (A[i] / rows[i].close);
+    // 종가와 같은 값(시가=종가 등)은 보정 종가를 그대로 — 곱셈 오차로 시가=종가 봉이 양봉·음봉이 되던 것 (2026-12-12 검토)
+    const adj = (v: number | undefined, i: number) => (!v || v <= 0 || v === rows[i].close ? A[i] : v * (A[i] / rows[i].close));
     out.set(code, {
       A,
       o: rows.map((r, i) => adj(r.open, i)),
@@ -202,6 +203,16 @@ const mean = (xs: number[]) => xs.reduce((a, b) => a + b, 0) / xs.length;
 const ma = (A: number[], k: number, t: number) => (t - k + 1 >= 0 ? mean(A.slice(t - k + 1, t + 1)) : NaN);
 const r1 = (v: number) => Math.round(v * 10) / 10;
 const range = (lo?: number, hi?: number) => (lo != null && hi != null ? `${lo}%~${hi}%` : lo != null ? `${lo}% 이상` : `${hi}% 이하`);
+
+/** 등락률을 이어 곱한 수정 종가 (액면분할·병합에도 안전) — 마지막 값 = 마지막 종가 */
+export function adjustedCloses(closes: number[], changePcts: number[]): number[] {
+  const n = closes.length;
+  if (!n) return [];
+  const A = new Array<number>(n);
+  A[n - 1] = closes[n - 1];
+  for (let i = n - 1; i > 0; i--) A[i - 1] = A[i] / (1 + (changePcts[i] || 0) / 100);
+  return A;
+}
 
 export interface HistResult {
   keep: Set<string>;
@@ -530,9 +541,24 @@ export function applyHistory(series: Map<string, Series>, a: HistArgs): HistResu
 }
 
 /** 투자자 순매수 금액 조건 (오늘 또는 최근 netDays일 합, 억 원) */
-export function applyFlows(flows: FlowSnapshot[], a: HistArgs): HistResult {
+/** priceDates: 시세가 있는 날(오래된 → 최근). 주면 수급의 기간·날짜가 시세와 맞는지 확인 (2026-12-12 검토: 3일치만 더하고 20일 합이라 하던 것, 어제 수급을 오늘로 쓰던 것) */
+export function applyFlows(flows: FlowSnapshot[], a: HistArgs, priceDates?: string[]): HistResult & { sums: Map<string, { f: number; i: number; p: number }>; problem?: string } {
   const n = Math.min(60, Math.max(1, Math.round(Number(a.netDays) || 1)));
   const win = flows.slice(-n);
+  const md = (d: string) => `${Number(d.slice(4, 6))}/${Number(d.slice(6, 8))}`;
+  if (priceDates?.length) {
+    const want = priceDates.slice(-n);
+    const got = new Set(win.map((d) => d.basDd));
+    const lastP = priceDates[priceDates.length - 1];
+    const lastF = win.at(-1)?.basDd;
+    let problem: string | undefined;
+    if (!lastF || lastF !== lastP) problem = `수급 자료가 ${lastF ? md(lastF) : "없어"}${lastF ? "까지만 있어서" : "서"} ${md(lastP)} 기준으로 계산할 수 없어요 (보통 그날 밤에 들어와요)`;
+    else if (want.length < n || want.some((d) => !got.has(d))) {
+      const have = want.filter((d) => got.has(d)).length;
+      problem = `최근 ${n}거래일 중 ${have}거래일의 수급 자료만 있어서 정확한 합계를 계산할 수 없어요`;
+    }
+    if (problem) return { keep: new Set(), conds: [], extra: new Map(), sums: new Map(), problem };
+  }
   const sum = new Map<string, { f: number; i: number; p: number }>();
   for (const d of win) {
     for (const r of d.rows) {
@@ -581,5 +607,16 @@ export function applyFlows(flows: FlowSnapshot[], a: HistArgs): HistResult {
       iCol.set(code, Math.round(x.i / E));
     }
   }
-  return { keep, conds, extra: new Map([[`외국인${n === 1 ? "" : `${n}일`}억`, fCol], [`기관${n === 1 ? "" : `${n}일`}억`, iCol]]) };
+  return { keep, conds, extra: new Map([[`외국인${n === 1 ? "" : `${n}일`}억`, fCol], [`기관${n === 1 ? "" : `${n}일`}억`, iCol]]), sums: sum };
+}
+
+/** 수급 조건으로 찾았을 때 '순매수 금액 큰 순' 정렬값 — 조건에 쓴 투자자 기준 (외국인과 기관을 같이 걸면 합) */
+export function flowSortValue(a: HistArgs, x: { f: number; i: number; p: number }): number {
+  const fo = a.minForeignNetEok != null || a.maxForeignNetEok != null;
+  const ins = a.minInstNetEok != null || a.maxInstNetEok != null;
+  if (a.minForeignInstNetEok != null || (fo && ins)) return x.f + x.i;
+  if (fo) return x.f;
+  if (ins) return x.i;
+  if (a.minIndividualNetEok != null) return x.p;
+  return x.f + x.i;
 }

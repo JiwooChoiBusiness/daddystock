@@ -5,7 +5,7 @@ import type { KrxDailyRow, KrxMarket } from "@/lib/krx/openapi";
 import { HISTORY_DAYS, isIndividualStock, selectMovers, type StreakRow } from "@/lib/krx/movers";
 import { selectFlowStreaks, SUBJECT_LABEL, type FlowRow, type FlowSnapshot, type FlowStreakRow, type FlowSubject } from "@/lib/krx/flows";
 import { recentDisclosures } from "@/lib/naver/disclosures";
-import { applyFlows, applyHistory, buildSeries, historyDaysNeeded, needsFlows, needsHistory, type HistArgs, normSeq } from "./historyConds";
+import { applyFlows, applyHistory, buildSeries, historyDaysNeeded, needsFlows, needsHistory, type HistArgs, normSeq, adjustedCloses, flowSortValue } from "./historyConds";
 import { selectReversals } from "@/lib/krx/patterns";
 import {
   loadDerived,
@@ -281,7 +281,8 @@ async function stock(ctx: Ctx, a: Record<string, unknown>): Promise<ToolResult> 
   const long = ctx.longDays ? await ctx.longDays() : ctx.days;
   const series = long.map((d) => ({ dd: d.basDd, r: d.rows.find((x) => x.code === row.code) })).filter((e) => e.r) as { dd: string; r: KrxDailyRow }[];
   const rets = series.map((e) => e.r.changePct);
-  const closes = series.map((e) => e.r.close);
+  // 수정 종가(등락률을 이어 곱함) — 액면분할이 있어도 기간 수익률 순위와 같은 값 (2026-12-12 검토: 분할 종목이 −80%로 나오던 것)
+  const closes = adjustedCloses(series.map((e) => e.r.close), rets);
   const last20 = rets.slice(-20);
   const mean = last20.reduce((s, v) => s + v, 0) / (last20.length || 1);
   const vol20 = Math.sqrt(last20.reduce((s, v) => s + (v - mean) ** 2, 0) / Math.max(1, last20.length - 1));
@@ -414,7 +415,10 @@ async function screen(ctx: Ctx, input: Record<string, unknown>): Promise<ToolRes
   // 투자자 수급: 누적 순매수(억)를 표·정렬에 쓴다
   let invSum: Map<string, number> | null = null;
   let invLabel = "";
+  let invFromFlows = false; // 수급 금액 조건에서 온 정렬값 (표에는 이미 외국인·기관 칸이 있어 따로 안 붙임)
   if (a.investor && a.investorSide && a.investorDays) {
+    const lastF = ctx.flows.at(-1)?.basDd;
+    if (lastF !== latest(ctx)) return { data: { basDd: latest(ctx), error: `수급 자료가 ${lastF ? `${Number(lastF.slice(4, 6))}/${Number(lastF.slice(6, 8))}까지만 있어서` : "없어서"} 오늘 기준 연속 순매수를 계산할 수 없어요 (보통 그날 밤에 들어와요)` } };
     const n = clampDays(a.investorDays);
     const subject = (["individual", "foreign", "institution", "foreignInst"].includes(a.investor as string) ? a.investor : "foreign") as FlowSubject;
     const side = a.investorSide === "sell" ? "sell" : "buy";
@@ -588,10 +592,17 @@ async function screen(ctx: Ctx, input: Record<string, unknown>): Promise<ToolRes
   if (needsFlows(h)) {
     const n = Math.min(60, Math.max(1, Math.round(h.netDays ?? 1)));
     const fl = n > ctx.flows.length && ctx.flowsUntil ? await ctx.flowsUntil(n) : ctx.flows;
-    const res = applyFlows(fl, h);
+    const priceDates = (n > ctx.days.length && ctx.longDays ? await ctx.longDays(n) : ctx.days).map((d) => d.basDd);
+    const res = applyFlows(fl, h, priceDates);
+    if (res.problem) return { data: { basDd: latest(ctx), error: res.problem, conditions: conds } };
     keep(res.keep);
     conds.push(...res.conds);
     for (const [k, v] of res.extra) extraCols.set(k, v);
+    // '순매수 금액 큰 순' 정렬: 연속 순매수 조건이 없으면 이 금액으로 (2026-12-12 검토: 정렬값이 모두 0이던 것)
+    if (!invSum) {
+      invSum = new Map([...res.keep].map((c) => [c, flowSortValue(h, res.sums.get(c) ?? { f: 0, i: 0, p: 0 })]));
+      invFromFlows = true;
+    }
   }
 
   const minTv = num(a.minTradeValueEok);
@@ -635,7 +646,7 @@ async function screen(ctx: Ctx, input: Record<string, unknown>): Promise<ToolRes
 
   const columns = ["종목", "시장", "종가", "오늘%", "거래대금억"];
   if (pc) columns.push("기간수익률%", "기간평균거래대금억");
-  if (invSum) columns.push(invLabel);
+  if (invSum && !invFromFlows) columns.push(invLabel);
   const extraNames = [...extraCols.keys()].slice(0, 3);
   columns.push(...extraNames);
   columns.push("ML");
@@ -645,7 +656,7 @@ async function screen(ctx: Ctx, input: Record<string, unknown>): Promise<ToolRes
       const p = per(r.code, r.market);
       out.push(p ? r1(p.periodPct) : null, p ? eokNum(p.avgTradeValue) : null);
     }
-    if (invSum) out.push(eokNum(invSum.get(r.code) ?? 0));
+    if (invSum && !invFromFlows) out.push(eokNum(invSum.get(r.code) ?? 0));
     for (const k of extraNames) out.push(extraCols.get(k)?.get(r.code) ?? null);
     out.push(gradeOf(ctx, r.code));
     return out;
@@ -654,7 +665,7 @@ async function screen(ctx: Ctx, input: Record<string, unknown>): Promise<ToolRes
     const bits = [`오늘 ${pct(r.changePct, 2)}`];
     const p = pc ? per(r.code, r.market) : undefined;
     if (p) bits.push(`기간 ${pct(p.periodPct)}`);
-    if (invSum) bits.push(`누적 ${eok(invSum.get(r.code) ?? 0)}`);
+    if (invSum) bits.push(`${invFromFlows ? "순매수" : "누적"} ${eok(invSum.get(r.code) ?? 0)}`);
     const g = gradeOf(ctx, r.code);
     if (g) bits.push(`ML ${g}`);
     return bits.join(" · ");
@@ -662,7 +673,7 @@ async function screen(ctx: Ctx, input: Record<string, unknown>): Promise<ToolRes
   const periods = pc ? list.map((r) => per(r.code, r.market)?.periodPct).filter((v): v is number => v != null) : [];
   return {
     data: {
-      basDd: latest(ctx),
+      basDd: pc && toDd(a.periodTo) ? pc.last : latest(ctx),
       conditions: conds.length ? conds : ["조건 없음 (전체)"],
       ...(note ? { note } : {}),
       stats: { ...groupStats(ctx, list), ...(pc ? { medianPeriodPct: r1(median(periods)) } : {}), ...(invSum ? { investorSumEok: eokNum(list.reduce((t, r) => t + (invSum!.get(r.code) ?? 0), 0)) } : {}) },
