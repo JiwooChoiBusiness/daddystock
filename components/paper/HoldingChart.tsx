@@ -1,5 +1,5 @@
 "use client";
-// 모의 계좌 보유 종목의 미니 봉 차트 — 산 날 사흘 전(봉 8개 이상)부터 마지막 정산일까지 (최대 20거래일), 산 날 봉 아래 ▲, 평균 단가 점선.
+// 모의 계좌 미니 봉 차트 — 보유 종목: 산 날·평균 단가 / 판 종목: 판 날·판 값. 그날 사흘 전(봉 8개 이상)부터 최근까지 (최대 20거래일), 그날 봉 아래 ▲, 기준 값 점선.
 // 이미 모아 둔 KRX 일봉(/api/candles, AI 안 씀). 상승 빨강·하락 파랑
 import { useEffect, useState } from "react";
 
@@ -30,16 +30,16 @@ export function useHoldingCandles(codes: string[]): Map<string, Bar[] | null> {
   return cache;
 }
 
-export default function HoldingChart({ bars, since, avg, width = 84, height = 36 }: { bars: Bar[] | null | undefined; since: string; avg: number; width?: number; height?: number }) {
+export default function HoldingChart({ bars, at, line, label, width = 84, height = 36 }: { bars: Bar[] | null | undefined; at: string; line: number; label: string; width?: number; height?: number }) {
   if (bars === undefined) return <span className="block shrink-0 animate-pulse rounded bg-base" style={{ width, height }} aria-hidden />;
   if (!bars || !bars.length) return <span className="block shrink-0" style={{ width, height }} aria-hidden />;
-  const buyAt = bars.findIndex((b) => b[4] === since);
+  const buyAt = bars.findIndex((b) => b[4] === at);
   // 산 날 사흘 전부터 — 최근에 샀으면 봉이 8개는 되게 앞을 더 보여 줌. 산 날이 20일보다 오래면 최근 20일만 (점선만)
   const start = buyAt >= 0 ? Math.max(0, Math.min(buyAt - 3, bars.length - MIN_SLOTS)) : 0;
   const shown = bars.slice(start);
   const buyIdx = buyAt >= 0 ? buyAt - start : -1;
-  const hi = Math.max(avg, ...shown.map((d) => d[1]));
-  const lo = Math.min(avg, ...shown.map((d) => d[2]));
+  const hi = Math.max(line, ...shown.map((d) => d[1]));
+  const lo = Math.min(line, ...shown.map((d) => d[2]));
   const span = hi - lo || 1;
   const markH = 5; // 아래 ▲ 자리
   const y = (v: number) => 2 + ((hi - v) / span) * (height - 4 - markH);
@@ -49,8 +49,8 @@ export default function HoldingChart({ bars, since, avg, width = 84, height = 36
   const off = (slots - shown.length) * step; // 오른쪽 정렬
   const xOf = (i: number) => off + i * step + step / 2;
   return (
-    <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`} className="shrink-0 text-primary" aria-label="산 뒤 흐름">
-      <line x1={0} x2={width} y1={y(avg)} y2={y(avg)} stroke="currentColor" strokeWidth={0.8} strokeDasharray="2 2" opacity={0.45} />
+    <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`} className="shrink-0 text-primary" aria-label={label}>
+      <line x1={0} x2={width} y1={y(line)} y2={y(line)} stroke="currentColor" strokeWidth={0.8} strokeDasharray="2 2" opacity={0.45} />
       {shown.map(([o, h, l, c], i) => {
         const up = c >= o;
         const x = xOf(i);

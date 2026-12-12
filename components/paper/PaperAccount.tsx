@@ -92,7 +92,7 @@ export default function PaperAccount() {
     };
   }, []);
 
-  const candleMap = useHoldingCandles((data?.account?.holdings ?? []).map((h) => h.code)); // 보유 종목 미니 봉
+  const candleMap = useHoldingCandles([...new Set([...(data?.account?.holdings ?? []), ...(data?.account?.sold ?? [])].map((x) => x.code))]); // 보유·판 종목 미니 봉
 
   async function reset() {
     if (data?.account && !confirm("처음부터 다시 시작할까요? 보유 종목·주문·거래 내역이 모두 지워지고 가상 1억으로 돌아가요.")) return;
@@ -210,7 +210,7 @@ export default function PaperAccount() {
                           )}
                         </span>
                       </span>
-                      <HoldingChart bars={candleMap.get(h.code)} since={h.since} avg={h.avg} />
+                      <HoldingChart bars={candleMap.get(h.code)} at={h.since} line={h.avg} label="산 뒤 흐름" />
                       <span className="tabular shrink-0 text-right">
                         <span className="block text-[14px] font-semibold">{wonShort(value)}</span>
                         <span className={`block text-[12.5px] font-semibold ${tone(pnl)}`}>{pctText(pct)}</span>
@@ -226,7 +226,7 @@ export default function PaperAccount() {
         ) : (
           <ul className="mt-2 divide-y divide-[var(--border-subtle)] rounded-2xl bg-surface">
             {(a.sold ?? []).map((x) => (
-              <SoldRow key={x.code} item={x} onRemove={() => removeSold(x.code)} />
+              <SoldRow key={x.code} item={x} bars={candleMap.get(x.code)} onRemove={() => removeSold(x.code)} />
             ))}
           </ul>
         )}
@@ -352,7 +352,7 @@ export default function PaperAccount() {
 }
 
 /** 판 종목 한 줄: 마지막으로 판 날·값, 그 뒤 지금 가격까지 몇 % (지금 가격은 종목 화면과 같은 실시간 값) */
-function SoldRow({ item, onRemove }: { item: SoldItem; onRemove: () => void }) {
+function SoldRow({ item, bars, onRemove }: { item: SoldItem; bars: Parameters<typeof HoldingChart>[0]["bars"]; onRemove: () => void }) {
   const symbol = `${item.code}.${item.market === "KOSDAQ" ? "KQ" : "KS"}`;
   const { data } = useChartData(symbol, "1d");
   const now = data?.meta.regularMarketPrice;
@@ -366,6 +366,7 @@ function SoldRow({ item, onRemove }: { item: SoldItem; onRemove: () => void }) {
             {ddLabel(item.dd)} 팖{TRADE_WHY[item.why] ? `(${TRADE_WHY[item.why]})` : ""} · {item.price.toLocaleString("ko-KR")}원 · 수익 <span className={tone(item.pnl)}>{pctText(item.pnlPct)}</span>
           </span>
         </span>
+        <HoldingChart bars={bars} at={item.dd} line={item.price} label="판 뒤 흐름" />
         <span className="tabular shrink-0 text-right">
           <span className="block text-[11px] text-tertiary">판 뒤</span>
           <span className={`block text-[14px] font-bold ${after == null ? "text-tertiary" : tone(after)}`}>{after == null ? "…" : pctText(after)}</span>
