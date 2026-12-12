@@ -107,7 +107,7 @@ function MoversAlertSettings({
       <div className="mt-2 rounded-xl bg-base p-3">
         <div className="flex items-center justify-between gap-3">
           <div className="min-w-0">
-            <div className="text-[14px] font-semibold">연속 상승·하락 종목</div>
+            <div className="text-[14px] font-semibold">연속 상승·하락 종목 (장 마감 알림)</div>
             <p className="mt-0.5 text-[12px] text-tertiary">
               국장 개별주 · 정규장 종가 기준 · 개장일 장 마감 후 저녁 (6~8시)
             </p>
@@ -231,11 +231,11 @@ export default function KakaoSection({ onToast }: { onToast: (msg: string) => vo
     <div className="mt-2 rounded-2xl bg-surface p-4">
       <div className="flex items-center justify-between gap-3">
         <div className="min-w-0">
-          <div className="text-[15px]">카카오톡 장 마감 알림</div>
+          <div className="text-[15px]">카카오톡 알림</div>
           <p className="mt-0.5 text-[12px] text-tertiary">
             {connected
               ? `${status?.nickname}님 계정으로 연결됨`
-              : "국장이 열리는 날 장 마감 후 저녁, 고른 알림을 카카오톡 나와의 채팅으로 보내드려요"}
+              : "고른 알림을 카카오톡 나와의 채팅으로 보내드려요 · 연속 종목은 장 마감 후 저녁에, 가격 알림은 정한 가격에 닿으면 장중에"}
           </p>
         </div>
         {connected ? (
