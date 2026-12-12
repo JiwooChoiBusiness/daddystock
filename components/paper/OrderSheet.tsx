@@ -86,10 +86,10 @@ function OrderForm({ side, code, name, price, onClose, onDone }: Props) {
     }
   }
 
-  if (!info) return <p className="py-6 text-center text-[14px] text-tertiary">불러오는 중…</p>;
+  if (!info) return <p className="px-5 py-6 text-center text-[14px] text-tertiary">불러오는 중…</p>;
   if (done)
     return (
-      <div className="pb-2">
+      <div className="px-5 pb-2 pt-1">
         <p className="text-[15px] font-semibold">주문을 넣었어요</p>
         <p className="mt-1 text-[14px] text-secondary">{done}</p>
         <div className="mt-4 flex gap-2">
@@ -105,7 +105,7 @@ function OrderForm({ side, code, name, price, onClose, onDone }: Props) {
 
   const chip = (on: boolean) => `h-9 rounded-full px-3.5 text-[13px] font-semibold ${on ? "bg-accent text-white" : "bg-surface text-secondary"}`;
   return (
-    <div className="pb-2 text-[14px]">
+    <div className="px-5 pb-2 pt-1 text-[14px]">
       <div className="flex items-baseline justify-between">
         <span className="font-semibold">{name}</span>
         <span className="tabular text-secondary">지금 {price.toLocaleString("ko-KR")}원</span>

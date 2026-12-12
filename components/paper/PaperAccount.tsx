@@ -303,7 +303,7 @@ export default function PaperAccount() {
       {/* 보유 종목 눌렀을 때 */}
       <BottomSheet open={!!pick} onClose={() => setPick(null)} title={pick?.name}>
         {pick && (
-          <div className="grid gap-2 pb-2">
+          <div className="grid gap-2 px-5 pb-2 pt-1">
             <Link href={`/stock/${pick.code}.${pick.market === "KOSDAQ" ? "KQ" : "KS"}`} className="flex h-12 items-center justify-center rounded-xl bg-surface text-[15px] font-semibold">
               종목 화면 보기
             </Link>
@@ -400,7 +400,7 @@ function StopsForm({ holding, onClose, onSaved }: { holding: Holding; onClose: (
   const slP = n(sl) ? Math.round(holding.avg * (1 - n(sl)! / 100)) : null;
   const tpP = n(tp) ? Math.round(holding.avg * (1 + n(tp)! / 100)) : null;
   return (
-    <div className="pb-2 text-[14px]">
+    <div className="px-5 pb-2 pt-1 text-[14px]">
       <p className="text-[13px] text-secondary">
         {holding.name} · 평균 단가 {wonFull(holding.avg)}. 저녁 정산 때 그날 장중 고가·저가로 판정해요. 비우면 안 해요.
       </p>
