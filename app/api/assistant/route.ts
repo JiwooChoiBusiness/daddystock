@@ -112,7 +112,7 @@ export async function POST(req: NextRequest) {
               model: testModel,
               context,
               onStep: (step) => {
-                steps.push(step);
+                if (step.type !== "result") steps.push(step); // 먼저 보여 줄 결과는 기록에 안 넣음
                 send({ type: "step", step });
               },
             });

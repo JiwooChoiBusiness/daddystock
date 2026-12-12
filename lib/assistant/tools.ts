@@ -671,7 +671,14 @@ async function screen(ctx: Ctx, input: Record<string, unknown>): Promise<ToolRes
     const bits = [`오늘 ${pct(r.changePct, 2)}`];
     const p = pc ? per(r.code, r.market) : undefined;
     if (p) bits.push(`기간 ${pct(p.periodPct)}`);
-    if (invSum) bits.push(`${invFromFlows ? "순매수" : "누적"} ${eok(invSum.get(r.code) ?? 0)}`);
+    if (invSum && !invFromFlows) bits.push(`누적 ${eok(invSum.get(r.code) ?? 0)}`);
+    // 조건을 통과한 수치 (저점 대비·꾸준함·외국인 순매수 등, 최대 3개) — 카드에서 왜 나왔는지 보이게 (2026-12-12)
+    for (const k of extraNames.slice(0, 3)) {
+      const v = extraCols.get(k)?.get(r.code);
+      if (v == null) continue;
+      const label = k.replace(/[%억]$/, "").replace(/(\d+)일/, "$1일 ");
+      bits.push(k.endsWith("%") ? `${label} ${pct(v)}` : k.endsWith("억") ? `${label} ${v > 0 ? "+" : ""}${v}억` : `${label} ${v}`);
+    }
     const g = gradeOf(ctx, r.code);
     if (g) bits.push(`ML ${g}`);
     return bits.join(" · ");

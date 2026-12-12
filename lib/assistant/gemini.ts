@@ -315,7 +315,9 @@ async function call(
 export type Step =
   | { type: "model"; model: string; note?: string } // 이 모델로 시작 (앞 모델 실패 시 note에 이유)
   | { type: "thought"; text: string } // AI의 생각 요약
-  | ({ type: "tool" } & ToolStep); // 실제로 한 조회
+  | ({ type: "tool" } & ToolStep) // 실제로 한 조회
+  // 조회가 끝나자마자 화면에 먼저 보여 줄 결과 (AI 설명보다 먼저 — 2026-12-12). 생각 과정 목록엔 안 넣음
+  | { type: "result"; cards: NonNullable<ToolResult["cards"]>; conditions: string[]; basDd?: string };
 
 export interface AssistantReply {
   text: string;
@@ -327,6 +329,8 @@ export interface AssistantReply {
   elapsedMs: number;
   /** 답에 쓴 데이터 기준일 (YYYYMMDD) */
   basDd?: string;
+  /** 마지막 목록 조회에 실제로 넣은 조건 (화면의 조건 칩) */
+  conditions?: string[];
   /** AI가 부른 도구와 조건 (질문 기록용 — 화면엔 안 씀) */
   /** 부른 도구 (모델이 바뀌면 다음 모델이 같은 조회를 다시 요청할 수 있음 — cached면 저장해 둔 결과 재사용) */
   calls?: { name: string; args: unknown; model?: string; cached?: boolean }[];
@@ -503,7 +507,7 @@ export async function ask(history: ChatTurn[], opts: { model?: string; onStep?: 
           }
           await chain;
           const dds = [...results.values()].map((r) => (r.data as { basDd?: unknown } | null)?.basDd).filter((d): d is string => typeof d === "string");
-          return { text: fixFoundLine(tidyAnswer(fixDateHeader(text, dds)), lastConds) || "답을 만들지 못했어요. 다르게 물어봐 주세요.", cards, lastQuery, model, tokens, steps, elapsedMs: Date.now() - started, basDd: lastDd ?? ctx.days.at(-1)?.basDd, calls: callLog };
+          return { text: fixFoundLine(tidyAnswer(fixDateHeader(text, dds)), lastConds) || "답을 만들지 못했어요. 다르게 물어봐 주세요.", cards, lastQuery, model, tokens, steps, elapsedMs: Date.now() - started, basDd: lastDd ?? ctx.days.at(-1)?.basDd, conditions: lastConds ?? undefined, calls: callLog };
         }
         convo.push(content); // 모델 응답 그대로 (서명 등 포함)
         const responses: Part[] = [];
@@ -529,6 +533,8 @@ export async function ask(history: ChatTurn[], opts: { model?: string; onStep?: 
             if (isList) lastConds = Array.isArray(cs) ? cs.filter((c): c is string => typeof c === "string") : null;
             const dd = (result.data as { basDd?: unknown } | null)?.basDd;
             if (typeof dd === "string") lastDd = dd;
+            // 결과 먼저: 목록이 나오면 AI 설명을 기다리지 않고 화면에 바로 (같은 조회를 다시 받은 거면 안 보냄)
+            if (isList && result.cards && !again) opts.onStep?.({ type: "result", cards: result.cards, conditions: lastConds ?? [], basDd: lastDd });
           }
           if (isList) listSeen = true;
           responses.push({ functionResponse: { name, response: { result: result.data } } });

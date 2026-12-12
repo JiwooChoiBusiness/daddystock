@@ -15,12 +15,15 @@ type Card = { code: string; name: string; market: "KOSPI" | "KOSDAQ"; sub: strin
 type Step =
   | { type: "model"; model: string; note?: string }
   | { type: "thought"; text: string }
-  | { type: "tool"; title: string; detail: string; result: string };
+  | { type: "tool"; title: string; detail: string; result: string }
+  | { type: "result"; cards: { title: string; items: Card[] }; conditions: string[]; basDd?: string };
 type Msg = {
   role: "user" | "assistant";
   text: string;
   lastQuery?: string;
   cards?: { title: string; items: Card[] };
+  /** 실제로 찾은 조건 (조건 칩 — ×로 빼고 다시 찾기) */
+  conditions?: string[];
   error?: boolean;
   steps?: Step[];
   model?: string;
@@ -101,7 +104,7 @@ function StepsView({ steps }: { steps: Step[] }) {
             <div className="mb-0.5 text-[11px] font-semibold">AI 생각</div>
             <RichText text={st.text} />
           </li>
-        ) : (
+        ) : st.type === "result" ? null : (
           <li key={i} className="text-[12.5px] leading-relaxed text-tertiary">
             <div className="font-semibold text-secondary">조회 · {st.title}</div>
             {st.detail && <div>조건: {st.detail}</div>}
@@ -138,6 +141,51 @@ const PER_PAGE = 10;
 type SortKey = "base" | "chg" | "tv" | "per";
 
 /** 종목 카드: 10개씩 페이지, 정렬(기본·오늘 등락·거래대금·기간 수익률), 종목명 검색 */
+/** 실제로 찾은 조건을 버튼으로 — ×를 누르면 그 조건만 빼고 다시, 시장은 코스피·코스닥 고르기. 기본 조건은 회색 (2026-12-12) */
+function ConditionChips({ conditions, busy, onSend }: { conditions: string[]; busy: boolean; onSend: (q: string) => void }) {
+  const [pickMarket, setPickMarket] = useState(false);
+  const list = conditions.filter((c) => !c.startsWith("조건 없음"));
+  const market = list.find((c) => c === "코스피" || c === "코스닥");
+  const rest = list.filter((c) => c !== market);
+  const chip = (isDefault: boolean) => `inline-flex max-w-full items-center gap-1 rounded-full px-2.5 py-1 text-[12px] ${isDefault ? "bg-surface text-tertiary" : "bg-accent-bg text-accent"}`;
+  const x = (label: string, q: string) => (
+    <button disabled={busy} onClick={() => onSend(q)} aria-label={`${label} 빼고 다시 찾기`} className="-mr-1 shrink-0 px-1 font-bold disabled:opacity-40">
+      ×
+    </button>
+  );
+  return (
+    <div className="mt-2 flex max-w-[92%] flex-wrap items-center gap-1.5">
+      {rest.map((c) => {
+        const isDefault = c.includes("(기본 조건)");
+        return (
+          <span key={c} className={chip(isDefault)}>
+            <span className="min-w-0 truncate">{c.replace(" (기본 조건)", "")}</span>
+            {x(c, isDefault ? "거래대금 조건 없이 전체로 다시 찾아줘" : `'${c}' 조건은 빼고 다시 찾아줘`)}
+          </span>
+        );
+      })}
+      {market ? (
+        <span className={chip(false)}>
+          {market}만
+          {x(market, "코스피·코스닥 전체로 다시 찾아줘")}
+        </span>
+      ) : pickMarket ? (
+        <>
+          {["코스피", "코스닥"].map((mk) => (
+            <button key={mk} disabled={busy} onClick={() => onSend(`그중 ${mk}만`)} className="rounded-full border border-subtle px-2.5 py-1 text-[12px] text-secondary disabled:opacity-40">
+              {mk}만
+            </button>
+          ))}
+        </>
+      ) : (
+        <button onClick={() => setPickMarket(true)} disabled={busy} className={`${chip(true)} disabled:opacity-40`}>
+          전체 시장 ▾
+        </button>
+      )}
+    </div>
+  );
+}
+
 function CardList({ cards, onPick }: { cards: { title: string; items: Card[] }; onPick: (c: Card) => void }) {
   const [page, setPage] = useState(0);
   const [sort, setSort] = useState<SortKey>("base");
@@ -530,7 +578,7 @@ export default function Assistant() {
       const reader = res.body.getReader();
       const dec = new TextDecoder();
       let buf = "";
-      type Reply = { text: string; lastQuery?: string; cards?: Msg["cards"]; model: string; basDd?: string; logId?: string; logDay?: string };
+      type Reply = { text: string; lastQuery?: string; cards?: Msg["cards"]; conditions?: string[]; model: string; basDd?: string; logId?: string; logDay?: string };
       let done = null as Reply | null;
       for (;;) {
         const { value, done: end } = await reader.read();
@@ -541,7 +589,10 @@ export default function Assistant() {
           buf = buf.slice(nl + 1);
           if (!line) continue;
           const ev = JSON.parse(line) as { type: string; step?: Step; reply?: Reply; message?: string };
-          if (ev.type === "step" && ev.step) {
+          if (ev.type === "step" && ev.step?.type === "result") {
+            // 결과 먼저: 조회가 끝나면 AI 설명을 기다리지 않고 종목 목록·조건부터 (생각 과정은 접음)
+            patchLast({ cards: ev.step.cards, conditions: ev.step.conditions, basDd: ev.step.basDd, open: false });
+          } else if (ev.type === "step" && ev.step) {
             steps.push(ev.step);
             patchLast({ steps: [...steps] });
           } else if (ev.type === "done") done = ev.reply ?? null;
@@ -551,7 +602,7 @@ export default function Assistant() {
       }
       if (!done) throw new Error("답을 가져오지 못했어요");
       const d: Reply = done;
-      patchLast({ text: d.text, lastQuery: d.lastQuery, cards: d.cards, model: d.model, basDd: d.basDd, logId: d.logId, logDay: d.logDay, steps, elapsedMs: Date.now() - startedAt, pending: false, open: false });
+      patchLast({ text: d.text, lastQuery: d.lastQuery, cards: d.cards, conditions: d.conditions, model: d.model, basDd: d.basDd, logId: d.logId, logDay: d.logDay, steps, elapsedMs: Date.now() - startedAt, pending: false, open: false });
     } catch (e) {
       patchLast({ text: (e as Error).message, error: true, steps, elapsedMs: Date.now() - startedAt, pending: false, open: false });
     } finally {
@@ -683,7 +734,7 @@ export default function Assistant() {
                         <div className="mb-1.5 max-w-[92%]">
                           {m.pending ? (
                             <div className="animate-pulse pl-1 text-[12px] font-semibold text-tertiary">
-                              AI가 생각하는 중… {clock ? secs(clock.now - clock.startedAt) : ""}
+                              {m.cards ? "찾은 종목부터 보여 드려요 · AI가 설명을 쓰는 중…" : "AI가 생각하는 중…"} {clock ? secs(clock.now - clock.startedAt) : ""}
                             </div>
                           ) : (
                             <button onClick={() => toggle(i)} className="pl-1 text-[12px] font-semibold text-secondary">
@@ -730,6 +781,7 @@ export default function Assistant() {
                           </span>
                         </div>
                       )}
+                      {m.conditions && m.conditions.length > 0 && !m.error && i === msgs.length - 1 && <ConditionChips conditions={m.conditions} busy={busy} onSend={send} />}
                       {m.cards && m.cards.items.length > 0 && <CardList cards={m.cards} onPick={openStock} />}
                     </div>
                   )
