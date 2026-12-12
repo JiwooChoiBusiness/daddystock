@@ -1,5 +1,5 @@
 "use client";
-// 모의 계좌 보유 종목의 미니 봉 차트 — 산 날 사흘 전부터 마지막 정산일까지 (최대 20거래일), 산 날 봉 아래 ▲, 평균 단가 점선.
+// 모의 계좌 보유 종목의 미니 봉 차트 — 산 날 사흘 전(봉 8개 이상)부터 마지막 정산일까지 (최대 20거래일), 산 날 봉 아래 ▲, 평균 단가 점선.
 // 이미 모아 둔 KRX 일봉(/api/candles, AI 안 씀). 상승 빨강·하락 파랑
 import { useEffect, useState } from "react";
 
@@ -34,8 +34,10 @@ export default function HoldingChart({ bars, since, avg, width = 84, height = 36
   if (bars === undefined) return <span className="block shrink-0 animate-pulse rounded bg-base" style={{ width, height }} aria-hidden />;
   if (!bars || !bars.length) return <span className="block shrink-0" style={{ width, height }} aria-hidden />;
   const buyAt = bars.findIndex((b) => b[4] === since);
-  const shown = buyAt >= 0 ? bars.slice(Math.max(0, buyAt - 3)) : bars; // 산 날이 20일보다 오래면 최근 20일만 (점선만)
-  const buyIdx = buyAt >= 0 ? buyAt - Math.max(0, buyAt - 3) : -1;
+  // 산 날 사흘 전부터 — 최근에 샀으면 봉이 8개는 되게 앞을 더 보여 줌. 산 날이 20일보다 오래면 최근 20일만 (점선만)
+  const start = buyAt >= 0 ? Math.max(0, Math.min(buyAt - 3, bars.length - MIN_SLOTS)) : 0;
+  const shown = bars.slice(start);
+  const buyIdx = buyAt >= 0 ? buyAt - start : -1;
   const hi = Math.max(avg, ...shown.map((d) => d[1]));
   const lo = Math.min(avg, ...shown.map((d) => d[2]));
   const span = hi - lo || 1;
@@ -55,7 +57,7 @@ export default function HoldingChart({ bars, since, avg, width = 84, height = 36
         const top = y(Math.max(o, c));
         const bot = y(Math.min(o, c));
         return (
-          <g key={i} className={up ? "fill-up stroke-up" : "fill-down stroke-down"} opacity={buyIdx >= 0 && i < buyIdx ? 0.45 : 1}>
+          <g key={i} className={up ? "fill-up stroke-up" : "fill-down stroke-down"} opacity={buyIdx >= 0 && i < buyIdx ? 0.5 : 1}>
             <line x1={x} x2={x} y1={y(h)} y2={y(l)} strokeWidth={1} />
             <rect x={x - bw / 2} y={top} width={bw} height={Math.max(1.2, bot - top)} strokeWidth={0} rx={0.5} />
           </g>
