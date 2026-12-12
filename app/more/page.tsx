@@ -1,6 +1,7 @@
 "use client";
-// 전체 — 하단 맨 오른쪽. 실험실·모의 계좌·설정
+// 전체 — 하단 맨 오른쪽. 실험실·모의 계좌·설정 (+ 관리자 계정이면 관리자 화면)
 import Link from "next/link";
+import { useEffect, useState } from "react";
 
 const ITEMS = [
   {
@@ -23,12 +24,31 @@ const ITEMS = [
   },
 ];
 
+const ADMIN = {
+  href: "/admin",
+  title: "관리자",
+  desc: "누가 무엇을 했는지 · 가격 알림 · 모의 계좌 · 저장소",
+  icon: "M12 3 4 6v6c0 4.5 3.4 8.2 8 9 4.6-.8 8-4.5 8-9V6l-8-3ZM9 12l2 2 4-4",
+};
+
 export default function MorePage() {
+  const [admin, setAdmin] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    fetch("/api/auth/me", { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((b: { account?: { role?: string } | null } | null) => alive && setAdmin(b?.account?.role === "admin"))
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, []);
+  const items = admin ? [...ITEMS, ADMIN] : ITEMS;
   return (
     <main className="px-5 pt-6">
       <h1 className="text-2xl font-bold">전체</h1>
       <ul className="mt-5 space-y-2.5">
-        {ITEMS.map((x) => (
+        {items.map((x) => (
           <li key={x.href}>
             <Link href={x.href} className="flex items-center gap-3.5 rounded-2xl bg-surface p-4">
               <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-accent-bg text-accent">
