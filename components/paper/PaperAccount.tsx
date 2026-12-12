@@ -6,6 +6,7 @@ import BottomSheet from "@/components/ui/BottomSheet";
 import OrderSheet from "@/components/paper/OrderSheet";
 import type { Account, Holding, SoldItem } from "@/lib/paper/engine";
 import { useChartData } from "@/lib/hooks/useChartData";
+import HoldingChart, { useHoldingCandles } from "@/components/paper/HoldingChart";
 import { ddLabel, orderText, pctText, summary, TRADE_WHY, wonFull, wonShort } from "@/lib/paper/format";
 
 interface Resp {
@@ -90,6 +91,8 @@ export default function PaperAccount() {
       alive = false;
     };
   }, []);
+
+  const candleMap = useHoldingCandles((data?.account?.holdings ?? []).map((h) => h.code)); // 보유 종목 미니 봉
 
   async function reset() {
     if (data?.account && !confirm("처음부터 다시 시작할까요? 보유 종목·주문·거래 내역이 모두 지워지고 가상 1억으로 돌아가요.")) return;
@@ -207,6 +210,7 @@ export default function PaperAccount() {
                           )}
                         </span>
                       </span>
+                      <HoldingChart bars={candleMap.get(h.code)} since={h.since} avg={h.avg} />
                       <span className="tabular shrink-0 text-right">
                         <span className="block text-[14px] font-semibold">{wonShort(value)}</span>
                         <span className={`block text-[12.5px] font-semibold ${tone(pnl)}`}>{pctText(pct)}</span>
