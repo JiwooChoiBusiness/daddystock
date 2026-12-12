@@ -141,6 +141,9 @@ const PER_PAGE = 10;
 type SortKey = "base" | "chg" | "tv" | "per";
 
 /** 종목 카드: 10개씩 페이지, 정렬(기본·오늘 등락·거래대금·기간 수익률), 종목명 검색 */
+/** 칩 글자 줄이기: '2026-11-12 종가 → 2026-12-11 종가 (21거래일) 수익률 10% 이상' → '21거래일 수익률 10% 이상' */
+const shortCond = (c: string) => c.replace(/\d{4}-\d{2}-\d{2} 종가 → \d{4}-\d{2}-\d{2} 종가 \((\d+)거래일\)/, "$1거래일").replace(/^가격 정확히 /, "");
+
 /** 실제로 찾은 조건을 버튼으로 — ×를 누르면 그 조건만 빼고 다시, 시장은 코스피·코스닥 고르기. 기본 조건은 회색 (2026-12-12) */
 function ConditionChips({ conditions, busy, onSend }: { conditions: string[]; busy: boolean; onSend: (q: string) => void }) {
   const [pickMarket, setPickMarket] = useState(false);
@@ -159,7 +162,7 @@ function ConditionChips({ conditions, busy, onSend }: { conditions: string[]; bu
         const isDefault = c.includes("(기본 조건)");
         return (
           <span key={c} className={chip(isDefault)}>
-            <span className="min-w-0 truncate">{c.replace(" (기본 조건)", "")}</span>
+            <span className="min-w-0 truncate">{shortCond(c.replace(" (기본 조건)", ""))}</span>
             {x(c, isDefault ? "거래대금 조건 없이 전체로 다시 찾아줘" : `'${c}' 조건은 빼고 다시 찾아줘`)}
           </span>
         );
