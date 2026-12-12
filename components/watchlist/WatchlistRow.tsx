@@ -12,7 +12,6 @@ import {
   type DashSettings,
 } from "@/lib/storage/settings";
 import type { WatchlistItem } from "@/lib/storage/watchlist";
-import { EMPTY_LEVELS, LEVELS_KEY, type LevelsMap } from "@/lib/storage/levels";
 import {
   EMPTY_OVERRIDES,
   SIGNAL_OVERRIDES_KEY,
@@ -30,19 +29,11 @@ export default function WatchlistRow({ item }: { item: WatchlistItem }) {
   const maLines = merged.maLines;
   const signalFilter = merged.signal;
 
-  const levelsMap = useStorageValue<LevelsMap>(LEVELS_KEY, EMPTY_LEVELS);
-  const levels = levelsMap[item.symbol];
   const overrides = useStorageValue<SignalOverrides>(SIGNAL_OVERRIDES_KEY, EMPTY_OVERRIDES);
   const overrideGap = overrides[item.symbol]?.minGapPct;
 
   const badge = useMemo(() => {
     if (!data || data.candles.length === 0) return null;
-    const price = data.meta.regularMarketPrice;
-    // 레벨 도달이 크로스보다 우선 (직접 설정한 조건이 더 급한 정보) — 가격 이벤트라 빨강/파랑 유지
-    if (levels?.target != null && price >= levels.target)
-      return { golden: true, level: true, text: "🎯 목표 도달" };
-    if (levels?.stop != null && price <= levels.stop)
-      return { golden: false, level: true, text: "⚠️ 손절선 이탈" };
     const signals = computeMaCrossSignals(
       item.symbol,
       data.candles,
@@ -59,20 +50,11 @@ export default function WatchlistRow({ item }: { item: WatchlistItem }) {
     const days = lastIdx - s.barIndex;
     return {
       golden: s.direction === "golden",
-      level: false,
       text: `${s.direction === "golden" ? "골든크로스" : "데드크로스"} · ${
         days === 0 ? "오늘" : `${days}일 전`
       }`,
     };
-  }, [data, item.symbol, maLines, signalFilter, overrideGap, levels]);
-
-  const myPnl = useMemo(() => {
-    if (!data || levels?.entry == null || levels.entry <= 0) return null;
-    const price = data.meta.regularMarketPrice;
-    const pct = (price / levels.entry - 1) * 100;
-    const amount = levels.qty != null ? (price - levels.entry) * levels.qty : null;
-    return { pct, amount };
-  }, [data, levels]);
+  }, [data, item.symbol, maLines, signalFilter, overrideGap]);
 
   const change = useMemo(() => {
     if (!data || data.candles.length < 2) return null;
@@ -94,15 +76,7 @@ export default function WatchlistRow({ item }: { item: WatchlistItem }) {
             <span className="truncate text-[15px] font-semibold">{item.name}</span>
             {badge && (
               <span
-                className={`shrink-0 rounded-md px-1.5 py-0.5 text-[11px] font-bold ${
-                  badge.level
-                    ? badge.golden
-                      ? "bg-up-bg text-up"
-                      : "bg-down-bg text-down"
-                    : badge.golden
-                      ? "bg-gc-bg text-gc"
-                      : "bg-dc-bg text-dc"
-                }`}
+                className={`shrink-0 rounded-md px-1.5 py-0.5 text-[11px] font-bold ${badge.golden ? "bg-gc-bg text-gc" : "bg-dc-bg text-dc"}`}
               >
                 {badge.text}
               </span>
@@ -132,19 +106,6 @@ export default function WatchlistRow({ item }: { item: WatchlistItem }) {
                   }`}
                 >
                   {change.text}
-                </div>
-              )}
-              {myPnl && (
-                <div
-                  className={`tabular text-[12px] font-medium ${
-                    myPnl.pct > 0 ? "text-up" : myPnl.pct < 0 ? "text-down" : "text-secondary"
-                  }`}
-                >
-                  내 {myPnl.amount != null
-                    ? `${myPnl.amount > 0 ? "+" : myPnl.amount < 0 ? "-" : ""}${formatPrice(Math.abs(myPnl.amount), data.meta.currency)}`
-                    : ""}{" "}
-                  ({myPnl.pct > 0 ? "+" : ""}
-                  {myPnl.pct.toFixed(1)}%)
                 </div>
               )}
             </>

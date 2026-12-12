@@ -18,7 +18,6 @@ import {
 import { storageGet, storageSet } from "@/lib/storage/store";
 import { EMPTY_RECENT, RECENT_KEY, type RecentData } from "@/lib/storage/recent";
 import { EMPTY_WATCHLIST, MAX_WATCHLIST, WATCHLIST_KEY, type WatchlistItem } from "@/lib/storage/watchlist";
-import { EMPTY_LEVELS, LEVELS_KEY, type LevelsMap, type StockLevels } from "@/lib/storage/levels";
 import {
   EMPTY_OVERRIDES,
   SIGNAL_OVERRIDES_KEY,
@@ -27,30 +26,7 @@ import {
 import { MAX_MA_LINES } from "@/lib/presets";
 import type { MaConfig } from "@/lib/types";
 
-// 가져오기 페이로드 정화: 잘못된 JSON이 localStorage에 영속돼 앱 전역이 깨지는 것을 방지
-function sanitizeLevels(raw: unknown): LevelsMap | null {
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
-  const out: LevelsMap = {};
-  const num = (v: unknown): number | undefined =>
-    typeof v === "number" && Number.isFinite(v) && v > 0 ? v : undefined;
-  for (const [symbol, value] of Object.entries(raw as Record<string, unknown>)) {
-    if (!value || typeof value !== "object") continue;
-    const v = value as Record<string, unknown>;
-    const levels: StockLevels = {
-      entry: num(v.entry),
-      qty: num(v.qty),
-      target: num(v.target),
-      stop: num(v.stop),
-      memo: typeof v.memo === "string" ? v.memo.slice(0, 80) : undefined,
-      updatedAt: typeof v.updatedAt === "number" ? v.updatedAt : Date.now(),
-    };
-    if (levels.entry != null || levels.qty != null || levels.target != null || levels.stop != null || levels.memo) {
-      out[symbol] = levels;
-    }
-  }
-  return out;
-}
-
+// 가져오기 페이로드 정화: 잘못된 JSON이 localStorage에 영속돼 앱 전역이 깨지는 것을 방지 (진입가·목표가는 2026-12-12 가격 알림으로 바뀌어 안 가져옴)
 function sanitizeSignalOverrides(raw: unknown): SignalOverrides | null {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
   const out: SignalOverrides = {};
@@ -68,7 +44,6 @@ function sanitizeImport(payload: unknown): {
   settings?: Partial<DashSettings>;
   watchlist?: WatchlistItem[];
   recent?: RecentData;
-  levels?: LevelsMap;
   signalOverrides?: SignalOverrides;
 } | null {
   if (!payload || typeof payload !== "object") return null;
@@ -79,12 +54,9 @@ function sanitizeImport(payload: unknown): {
     settings?: Partial<DashSettings>;
     watchlist?: WatchlistItem[];
     recent?: RecentData;
-    levels?: LevelsMap;
     signalOverrides?: SignalOverrides;
   } = {};
 
-  const levels = sanitizeLevels(p.levels);
-  if (levels) out.levels = levels;
   const signalOverrides = sanitizeSignalOverrides(p.signalOverrides);
   if (signalOverrides) out.signalOverrides = signalOverrides;
 
@@ -210,7 +182,6 @@ export default function SettingsPage() {
       settings: storageGet<Partial<DashSettings>>(SETTINGS_KEY, EMPTY_STORED_SETTINGS),
       watchlist: storageGet<WatchlistItem[]>(WATCHLIST_KEY, EMPTY_WATCHLIST),
       recent: storageGet<RecentData>(RECENT_KEY, EMPTY_RECENT),
-      levels: storageGet<LevelsMap>(LEVELS_KEY, EMPTY_LEVELS),
       signalOverrides: storageGet<SignalOverrides>(SIGNAL_OVERRIDES_KEY, EMPTY_OVERRIDES),
     };
     try {
@@ -232,15 +203,12 @@ export default function SettingsPage() {
       }
       // 파괴적 교체 — 범위를 알려주고 확인 받기
       const ok = window.confirm(
-        `관심종목 ${sanitized.watchlist?.length ?? 0}개, 포지션 ${
-          Object.keys(sanitized.levels ?? {}).length
-        }개로 지금 데이터를 교체해요. 계속할까요?`
+        `관심종목 ${sanitized.watchlist?.length ?? 0}개로 지금 데이터를 교체해요. 계속할까요?`
       );
       if (!ok) return;
       if (sanitized.settings) storageSet(SETTINGS_KEY, sanitized.settings);
       if (sanitized.watchlist) storageSet(WATCHLIST_KEY, sanitized.watchlist);
       if (sanitized.recent) storageSet(RECENT_KEY, sanitized.recent);
-      if (sanitized.levels) storageSet(LEVELS_KEY, sanitized.levels);
       if (sanitized.signalOverrides) storageSet(SIGNAL_OVERRIDES_KEY, sanitized.signalOverrides);
       showToast("설정을 불러왔어요");
     } catch {

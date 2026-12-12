@@ -20,7 +20,7 @@ interface KakaoStatus {
   alerts?: { movers: MoversPrefs; levels?: { enabled: boolean } };
 }
 
-/** 받을 알림: 목표가·손절가 도달 — 계정에 저장된 진입가·목표가 기준 */
+/** 받을 알림: 가격 알림 — 종목 화면에서 정한 가격에 닿으면 (장중 5분마다 확인) */
 function LevelsAlertSetting({
   connectId,
   enabled,
@@ -49,16 +49,16 @@ function LevelsAlertSetting({
     <div className="mt-2 rounded-xl bg-base p-3">
       <div className="flex items-center justify-between gap-3">
         <div className="min-w-0">
-          <div className="text-[14px] font-semibold">목표가·손절가 도달</div>
+          <div className="text-[14px] font-semibold">가격 알림</div>
           <p className="mt-0.5 text-[12px] text-tertiary">
-            종목 화면에서 정한 목표가·손절가에 장중 닿으면 · 같은 가격은 한 번만 · 저녁 (6~8시)
+            종목 화면 [가격 알림]에서 정한 가격에 닿으면 바로 · 장중 5분마다 확인 (몇 분 늦을 수 있어요)
           </p>
         </div>
         <button
           onClick={toggle}
           role="switch"
           aria-checked={enabled}
-          aria-label="목표가·손절가 도달 알림"
+          aria-label="가격 알림"
           className={`relative h-7 w-12 shrink-0 rounded-full transition-colors ${enabled ? "bg-accent" : "bg-fill"}`}
         >
           <span className={`absolute top-1 h-5 w-5 rounded-full bg-white transition-all ${enabled ? "left-6" : "left-1"}`} />

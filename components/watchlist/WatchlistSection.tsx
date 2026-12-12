@@ -1,18 +1,16 @@
 "use client";
-// 관심종목 + 최근 본 종목 (검색 탭에서 입력 전에 보여줌 — 2026-12-10 홈에서 옮김)
+// 가격 알림 + 관심종목 + 최근 본 종목 (검색 탭에서 입력 전에 보여줌 — 2026-12-10 홈에서 옮김, 가격 알림 2026-12-12)
 import Link from "next/link";
 import { useStorageValue } from "@/lib/hooks/useStorage";
 import { useAutoRefresh } from "@/lib/hooks/useAutoRefresh";
 import { EMPTY_RECENT, RECENT_KEY, type RecentData } from "@/lib/storage/recent";
 import { EMPTY_WATCHLIST, WATCHLIST_KEY, type WatchlistItem } from "@/lib/storage/watchlist";
-import { EMPTY_LEVELS, LEVELS_KEY, type LevelsMap } from "@/lib/storage/levels";
 import WatchlistRow from "./WatchlistRow";
-import PortfolioSummary from "./PortfolioSummary";
+import AlertList from "@/components/alerts/AlertList";
 
 export default function WatchlistSection({ onSearch }: { onSearch?: () => void }) {
   const recent = useStorageValue<RecentData>(RECENT_KEY, EMPTY_RECENT);
   const watchlist = useStorageValue<WatchlistItem[]>(WATCHLIST_KEY, EMPTY_WATCHLIST);
-  const levelsMap = useStorageValue<LevelsMap>(LEVELS_KEY, EMPTY_LEVELS);
   const recentOnly = recent.symbols.filter((s) => !watchlist.some((w) => w.symbol === s.symbol));
 
   // 장중 자동 새로고침: 관심종목 일봉 (1분, 탭이 보일 때만)
@@ -20,9 +18,9 @@ export default function WatchlistSection({ onSearch }: { onSearch?: () => void }
 
   return (
     <>
+      <AlertList />
       <section className="mt-7">
         <h2 className="text-2xl font-bold">관심종목</h2>
-        {watchlist.length > 0 && <PortfolioSummary watchlist={watchlist} levelsMap={levelsMap} />}
         {watchlist.length > 0 ? (
           <ul className="mt-3">
             {watchlist.map((item) => (

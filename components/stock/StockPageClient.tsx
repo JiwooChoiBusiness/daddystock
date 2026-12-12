@@ -9,8 +9,6 @@ import { disparity, macd, rsi, sma, ema } from "@/lib/indicators";
 import { formatBarDate, formatChange, formatMarketTime, formatPrice } from "@/lib/format";
 import { getKrxName } from "@/lib/krx/search";
 import { sigma20 } from "@/lib/ml/band";
-import { atr14, touchOdds, type TouchTable } from "@/lib/ml/touch";
-import touchJson from "@/lib/ml/touch.json";
 import MlChartCard, { mlChartHint, useMlGrade } from "@/components/ml/MlChartCard";
 import { addRecentSymbol } from "@/lib/storage/recent";
 import { useStorageValue } from "@/lib/hooks/useStorage";
@@ -30,7 +28,6 @@ import {
   unitForInterval,
 } from "@/lib/signals";
 import { signalKey } from "@/components/chart/markers";
-import { EMPTY_LEVELS, LEVELS_KEY, saveLevels, type LevelsMap } from "@/lib/storage/levels";
 import {
   EMPTY_OVERRIDES,
   SIGNAL_OVERRIDES_KEY,
@@ -54,9 +51,9 @@ import SignalList from "@/components/signals/SignalList";
 import TrendSummaryCard from "@/components/signals/TrendSummaryCard";
 import StrategyStatsCard from "@/components/signals/StrategyStatsCard";
 import FilterRecommendCard from "@/components/signals/FilterRecommendCard";
-import LevelsSheet from "@/components/levels/LevelsSheet";
+import AlertSheet from "@/components/alerts/AlertSheet";
+import { useAlerts } from "@/lib/alerts/useAlerts";
 import OrderSheet from "@/components/paper/OrderSheet";
-import PositionCard from "@/components/levels/PositionCard";
 import StockInfoTab from "@/components/stock/StockInfoTab";
 
 const INTRADAY_NOTE: Partial<Record<Interval, string>> = {
@@ -119,17 +116,12 @@ function StockPageInner({ symbol }: { symbol: string }) {
     toastTimerRef.current = setTimeout(() => setToast(null), action ? 4000 : 2500);
   }
 
-  const levelsMap = useStorageValue<LevelsMap>(LEVELS_KEY, EMPTY_LEVELS);
-  const levels = levelsMap[symbol];
-  // 목표가·손절가: 5거래일 안에 닿을 확률(국내 종목) + 손절가 제안용 하루 평균 진폭
+  // 가격 알림 (국내 종목): 아직 안 닿은 알림은 차트에 선으로, 정할 때 5거래일 안에 닿을 확률 보여 주기용 변동성
   const dailyCandles = daily.data?.candles;
-  const livePrice = daily.data?.meta.regularMarketPrice;
-  const odds = useMemo(() => {
-    if (!krxCode || !dailyCandles || !livePrice || !levels) return null;
-    return touchOdds(touchJson as unknown as TouchTable, livePrice, sigma20(dailyCandles), levels.target, levels.stop);
-  }, [krxCode, dailyCandles, livePrice, levels]);
-  const atr = useMemo(() => (dailyCandles ? atr14(dailyCandles) : null), [dailyCandles]);
-  const [levelsSheetOpen, setLevelsSheetOpen] = useState(false);
+  const sigma = useMemo(() => (dailyCandles ? sigma20(dailyCandles) : null), [dailyCandles]);
+  const allAlerts = useAlerts();
+  const alertLines = useMemo(() => (allAlerts ?? []).filter((a) => a.symbol === symbol && !a.hitAt).map((a) => ({ price: a.price, dir: a.dir })), [allAlerts, symbol]);
+  const [alertOpen, setAlertOpen] = useState(false);
   const [orderSide, setOrderSide] = useState<"buy" | "sell" | null>(null); // 모의 계좌 주문
   const [selectedSignal, setSelectedSignal] = useState<Signal | null>(null);
 
@@ -342,35 +334,15 @@ function StockPageInner({ symbol }: { symbol: string }) {
         )}
       </section>
 
-      {/* 내 포지션 (진입가·목표가·손절가·메모) */}
-      {meta &&
-        (levels ? (
-          <div className="mt-4">
-            <PositionCard
-              levels={levels}
-              price={meta.regularMarketPrice}
-              currency={meta.currency}
-              onEdit={() => setLevelsSheetOpen(true)}
-              odds={odds}
-            />
-          </div>
-        ) : (
-          <div className="mt-3 px-5">
-            <button
-              onClick={() => setLevelsSheetOpen(true)}
-              className="flex h-9 items-center gap-1.5 rounded-full bg-surface px-3.5 text-[12px] font-semibold text-secondary"
-            >
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round">
-                <path d="M12 5v14M5 12h14" />
-              </svg>
-              진입가·목표가 설정
-            </button>
-          </div>
-        ))}
-
-      {/* 모의 계좌 주문 (국내 종목만) */}
+      {/* 가격 알림 · 모의 계좌 주문 (국내 종목만) */}
       {meta && krxCode && (
         <div className="mt-3 flex gap-2 px-5">
+          <button onClick={() => setAlertOpen(true)} className="flex h-9 flex-1 items-center justify-center gap-1 rounded-full bg-surface text-[13px] font-semibold text-secondary">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+              <path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a1.9 1.9 0 0 0 3.4 0" />
+            </svg>
+            가격 알림{alertLines.length ? ` ${alertLines.length}` : ""}
+          </button>
           <button onClick={() => setOrderSide("buy")} className="h-9 flex-1 rounded-full bg-up-bg text-[13px] font-semibold text-up">
             가상 매수
           </button>
@@ -509,7 +481,7 @@ function StockPageInner({ symbol }: { symbol: string }) {
               indicators={indicators}
               signals={signals}
               selectedSignal={activeSelectedSignal}
-              levels={levels ? { entry: levels.entry, target: levels.target, stop: levels.stop } : undefined}
+              levels={alertLines}
               apiRef={chartApiRef}
               datasetId={`${symbol}|${interval}`}
               rangeMemoryRef={rangeMemoryRef}
@@ -607,18 +579,8 @@ function StockPageInner({ symbol }: { symbol: string }) {
         lines={settings.maLines}
         onChange={(maLines) => updateSettings({ ...settings, maLines })}
       />
-      {meta && (
-        <LevelsSheet
-          open={levelsSheetOpen}
-          onClose={() => setLevelsSheetOpen(false)}
-          symbol={symbol}
-          currentPrice={meta.regularMarketPrice}
-          currency={meta.currency}
-          levels={levels}
-          onSave={(next) => saveLevels(symbol, next)}
-          atr={atr}
-          krx={!!krxCode}
-        />
+      {meta && krxCode && (
+        <AlertSheet open={alertOpen} onClose={() => setAlertOpen(false)} symbol={symbol} name={displayName} price={meta.regularMarketPrice} sigma={sigma} />
       )}
       {meta && krxCode && (
         <OrderSheet open={!!orderSide} onClose={() => setOrderSide(null)} side={orderSide ?? "buy"} code={krxCode} name={displayName} price={meta.regularMarketPrice} />

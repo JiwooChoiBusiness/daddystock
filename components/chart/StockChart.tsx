@@ -52,12 +52,8 @@ export interface StockChartApi {
   focusBar: (barIndex: number) => void;
 }
 
-/** 사용자 포지션 가격 레벨 — 차트에 수평선으로 표시 */
-export interface PriceLevels {
-  entry?: number;
-  target?: number;
-  stop?: number;
-}
+/** 가격 알림 (아직 안 닿은 것) — 차트에 수평선으로 표시 */
+export type PriceLevels = { price: number; dir: "above" | "below" }[];
 
 interface StockChartProps {
   candles: Candle[];
@@ -478,14 +474,10 @@ export default function StockChart({
     }
     hadZoneRef.current = !!zoneRef.current;
 
-    // 포지션 가격 레벨 수평선 (목표=빨강 실선, 진입=회색 점선, 손절=파랑 점선)
+    // 가격 알림 수평선 (이상=빨강, 이하=파랑 점선)
     levelLinesRef.current.forEach((line) => candleSeries.removePriceLine(line));
     levelLinesRef.current = [];
-    const levelDefs = [
-      levels?.target != null && { price: levels.target, color: cssVar("--up"), style: LineStyle.Solid, title: "목표" },
-      levels?.entry != null && { price: levels.entry, color: cssVar("--text-secondary"), style: LineStyle.Dashed, title: "진입" },
-      levels?.stop != null && { price: levels.stop, color: cssVar("--down"), style: LineStyle.Dashed, title: "손절" },
-    ].filter((d): d is { price: number; color: string; style: LineStyle; title: string } => !!d);
+    const levelDefs = (levels ?? []).map((l) => ({ price: l.price, color: cssVar(l.dir === "above" ? "--up" : "--down"), style: LineStyle.Dashed, title: "알림" }));
     for (const d of levelDefs) {
       levelLinesRef.current.push(
         candleSeries.createPriceLine({
