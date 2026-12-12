@@ -55,10 +55,7 @@ export default function AlertList() {
   const done = items.filter((a) => a.hitAt).sort((x, y) => (y.hitAt ?? 0) - (x.hitAt ?? 0));
   return (
     <section className="mt-7">
-      <div className="flex items-baseline justify-between">
-        <h2 className="text-2xl font-bold">가격 알림</h2>
-        <span className="text-[12px] text-tertiary">정한 가격에 닿으면 카톡</span>
-      </div>
+      <h2 className="text-2xl font-bold">가격 알림</h2>
       <ul className="mt-3 divide-y divide-[var(--border-subtle)] rounded-2xl bg-surface">
         {[...active, ...done].map((a) => (
           <Row key={a.id} a={a} />
