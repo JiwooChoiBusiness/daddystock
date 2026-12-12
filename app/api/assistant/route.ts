@@ -85,7 +85,7 @@ export async function POST(req: NextRequest) {
       calls: reply?.calls ?? [],
       notes: steps.flatMap((s) => (s.type === "model" && s.note ? [s.note] : [])),
       thoughts: steps.flatMap((s) => (s.type === "thought" ? [s.text] : [])).join("\n---\n").slice(0, 1500) || undefined,
-      answer: reply?.text.slice(0, 1200),
+      answer: reply?.text.slice(0, 3000), // 관리자 화면에서 답 전체를 보려고 (2026-12-13, 전엔 1,200자)
       cards: reply?.cards?.items.length,
       basDd: reply?.basDd,
       error,

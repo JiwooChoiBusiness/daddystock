@@ -211,7 +211,7 @@ export default function AdminDashboard() {
                         </div>
                       ))}
                       {e.notes.length > 0 && <div className="mt-1 text-tertiary">모델: {e.notes.join(" / ")} → {e.model}</div>}
-                      {e.answer && <div className="mt-1 whitespace-pre-line">{e.answer.slice(0, 400)}</div>}
+                      {e.answer && <div className="mt-1 max-h-72 overflow-y-auto whitespace-pre-line rounded-md bg-base p-2">{e.answer}</div>}
                     </div>
                   )}
                 </li>
