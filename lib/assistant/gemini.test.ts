@@ -72,5 +72,11 @@ describe("묻지 않은 거래대금 조건 빼기 (2026-12-12 평가 기록)", 
     expect(stripUnaskedTradeValue("screen_stocks", args, "3~10% 연속상승 하고 거래대금이 10억")).toBe(args);
     expect(stripUnaskedTradeValue("screen_stocks", args, "그중 코스닥만")).toBe(args);
     expect(stripUnaskedTradeValue("find_streak_movers", args, "아무 질문")).toBe(args);
+    expect(stripUnaskedTradeValue("screen_stocks", args, "거래가 많은 종목 중 고가에서 5% 하락")).toBe(args);
+  });
+  it("'2거래일'·'거래량 3배'·'순매수 10억'은 거래대금을 말한 게 아님 (질문 해석 원칙)", () => {
+    for (const q of ["2거래일 동안 5% 상승", "거래량 3배 늘어난 종목", "외국인 순매수 10억 이상"]) {
+      expect(stripUnaskedTradeValue("screen_stocks", args, q)).toEqual({ maxCloseVsHighPct: -5, limit: 10 });
+    }
   });
 });
