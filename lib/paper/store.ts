@@ -2,7 +2,7 @@
 // 정산은 '확정된' 날 시세(저녁 확정 또는 아침 공식값)만 쓴다. 계좌를 열 때·저녁 작업 때 빠진 날까지 차례로 따라잡는다.
 import { deleteKeys, getText, listKeys, putText, storeEnabled } from "@/lib/server/objectStore";
 import { loadIndexSnapshot, loadSnapshot, priceDates } from "@/lib/krx/snapshot";
-import { newAccount, settleDay, type Account, type DayBar } from "./engine";
+import { newAccount, settleDay, type Account, type DayBar, type Order } from "./engine";
 
 const DEV_DIR = ".lab-store";
 const key = (owner: string) => `paper/${owner}.json`;
@@ -96,6 +96,18 @@ export async function resetPaper(owner: string, now = Date.now()): Promise<Accou
   const prev = await read(owner);
   const a = newAccount(now, settled, idx?.rows.find((r) => r.family === "KOSPI" && r.name === "코스피")?.close ?? null);
   a.rev = prev?.rev ?? 0;
+  await write(owner, a);
+  return a;
+}
+
+/** 관리자 예시·시험용: from(마감 기준일)에서 1억으로 시작해, 지난 날짜 주문들을 실제 저장된 시세로 하루씩 다시 정산 */
+export async function replayPaper(owner: string, from: string, orders: Order[], now = Date.now()): Promise<Account> {
+  const idx = await loadIndexSnapshot(from).catch(() => null);
+  const prev = await read(owner);
+  const a = newAccount(now, from, idx?.rows.find((r) => r.family === "KOSPI" && r.name === "코스피")?.close ?? null);
+  a.rev = prev?.rev ?? 0;
+  a.orders = orders;
+  await catchUp(a);
   await write(owner, a);
   return a;
 }
