@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { classify, readCandlePixels, type Rgba } from "./candlePixels";
+import { classify, readCandlePixels, tint, type Rgba } from "./candlePixels";
 
 type RGB = [number, number, number];
 const RED: RGB = [232, 51, 58], BLUE: RGB = [47, 107, 220], GREEN: RGB = [26, 163, 74], PURPLE: RGB = [155, 77, 202];
@@ -32,7 +32,7 @@ function rng(seed: number) {
 }
 
 /** 나무증권처럼: 봉 30개 + 5·20일선(초록·빨강) + 거래량 칸 + 현재가 상자 + 최고가 글자 조각. 그린 봉의 픽셀 좌표를 정답으로 */
-function chart(seed: number, opts: { bg?: RGB; dojiAt?: number; grayAt?: number } = {}) {
+function chart(seed: number, opts: { bg?: RGB; dojiAt?: number; grayAt?: number; faintWicks?: boolean; arrow?: boolean } = {}) {
   const r = rng(seed);
   const W = 420, H = 640, N = 30, L = 10, R = 370, T = 60, B = 400;
   const b = board(W, H, opts.bg);
@@ -54,7 +54,9 @@ function chart(seed: number, opts: { bg?: RGB; dojiAt?: number; grayAt?: number 
     const x = xOf(i);
     const yt = y(Math.max(o, c)), yb = y(Math.min(o, c));
     if (i !== opts.grayAt) {
-      b.rect(x, y(h), x, y(l), col); // 꼬리 1px
+      // 꼬리 1px — 실제 나무 화면을 줄이면 바탕과 섞여 옅어짐 (빨강 222,199,201 · 파랑 207,225,229)
+      const wickCol: RGB = opts.faintWicks ? (c >= o ? [222, 199, 201] : [207, 225, 229]) : col;
+      b.rect(x, y(h), x, y(l), wickCol);
       b.rect(x - (bw - 1) / 2, yt, x + (bw - 1) / 2, Math.max(yt, yb), col); // 몸통 7px
     } else b.rect(x - 3, yt, x + 3, yt, [120, 120, 120]); // 회색 도지 (못 읽는 봉)
     return { up: c >= o, yt, yb, yh: y(h), yl: y(l) };
@@ -69,6 +71,13 @@ function chart(seed: number, opts: { bg?: RGB; dojiAt?: number; grayAt?: number 
   bars.forEach(([o, , , c], i) => b.rect(xOf(i) - 3, 600 - 10 - Math.round(r() * 100), xOf(i) + 3, 600, c >= o ? RED : BLUE));
   // 현재가 상자(넓은 빨강), 최고가 글자 조각(얇은 획), 위쪽 범례 네모
   b.rect(372, y(bars[N - 1][3]) - 8, 419, y(bars[N - 1][3]) + 8, RED);
+  // 최저가 표시의 '←' 화살표: 마지막 봉 다음 자리, 현재가 상자 바로 앞 (도지로 읽혀 한 칸 밀리던 것)
+  if (opts.arrow) {
+    const ay = y(lo) + 6;
+    b.rect(364, ay, 371, ay, BLUE);
+    b.line(364, ay, 368, ay - 4, BLUE, 1);
+    b.line(364, ay, 368, ay + 4, BLUE, 1);
+  }
   for (let k = 0; k < 6; k++) b.rect(60 + k * 8, 40, 61 + k * 8, 50, RED);
   b.rect(14, 20, 24, 30, GREEN);
   b.rect(40, 20, 50, 30, RED);
@@ -137,5 +146,26 @@ describe("차트 사진 픽셀에서 봉 읽기", () => {
     b.rect(10, 10, 60, 60, [200, 200, 200]);
     b.line(0, 100, 200, 120, GREEN);
     expect(readCandlePixels(b.img, 5)).toMatchObject({ ok: false, confident: false });
+  });
+
+  it("실제 나무 화면처럼: 옅은 꼬리·회색 바탕·마지막 봉 옆 '←' 화살표가 있어도 마지막 10봉을 정확히, 화살표는 오늘 봉이 아님", () => {
+    for (const seed of [11, 12, 13]) {
+      const { img, truth } = chart(seed, { bg: [237, 237, 237], faintWicks: true, arrow: true });
+      const r = readCandlePixels(img, 10);
+      expect(r.confident).toBe(true);
+      expect(r.total).toBe(30);
+      const want = expected(truth, 10);
+      expect(r.candles.map((x, i) => (x.color === "도" && Math.abs(want[i].o - want[i].c) <= 6 ? want[i].color : x.color)).join("")).toBe(want.map((x) => x.color).join(""));
+      r.candles.forEach((got, i) => {
+        for (const k of ["o", "h", "l", "c"] as const) expect(Math.abs(got[k] - want[i][k])).toBeLessThanOrEqual(6);
+      });
+    }
+  });
+
+  it("옅은 색 판정: 바탕과 섞인 꼬리는 그 색, 회색·초록은 아님", () => {
+    expect(tint(222, 199, 201)).toBe(1);
+    expect(tint(207, 225, 229)).toBe(2);
+    expect(tint(237, 237, 237)).toBe(0);
+    expect(tint(26, 163, 74)).toBe(0);
   });
 });
