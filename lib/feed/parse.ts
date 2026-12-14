@@ -1,22 +1,25 @@
-// 인플루언서·소식 순수 함수 — 네이버 뉴스 정리, 유튜브 응답 읽기, 종목 이름 → 코드, 기준일, 언급 뒤 성과·사람별 집계
+// 인플루언서·소식 순수 함수 — 구글 뉴스 RSS 정리, 유튜브 응답 읽기, 종목 이름 → 코드, 기준일, 언급 뒤 성과·사람별 집계
 import type { KrxDailyRow } from "@/lib/krx/openapi";
 import type { FeedItem, Mention, MentionPerf, NewsItem, SourceStats, StanceStats } from "./types";
 
 const ENTITIES: Record<string, string> = { "&quot;": '"', "&amp;": "&", "&lt;": "<", "&gt;": ">", "&#39;": "'", "&apos;": "'", "&nbsp;": " " };
 export const cleanText = (s: string) => s.replace(/<[^>]+>/g, "").replace(/&(quot|amp|lt|gt|#39|apos|nbsp);/g, (m) => ENTITIES[m] ?? m).replace(/\s+/g, " ").trim();
 
-/** 네이버 뉴스 검색 결과 한 줄 → 소식 */
-export function newsFromNaver(it: { title?: string; originallink?: string; link?: string; description?: string; pubDate?: string }, query: string): NewsItem | null {
-  const url = it.originallink || it.link;
-  const title = cleanText(it.title ?? "");
-  if (!url || !title) return null;
-  let press = "";
-  try {
-    press = new URL(url).hostname.replace(/^(www|m|news|n)\./, "").split(".")[0];
-  } catch {
-    press = "";
+const tagText = (s: string, name: string) => (s.match(new RegExp(`<${name}[^>]*>([\\s\\S]*?)</${name}>`))?.[1] ?? "").replace(/^<!\[CDATA\[([\s\S]*)\]\]>$/, "$1");
+
+/** 구글 뉴스 RSS → 소식 (2026-12-14: 네이버 검색 API가 개발자센터 신규 신청을 막아 키 없는 RSS로). 제목 끝의 ' - 언론사'는 떼고 언론사는 따로 */
+export function newsFromRss(xml: string, query: string): NewsItem[] {
+  const out: NewsItem[] = [];
+  for (const m of xml.matchAll(/<item>([\s\S]*?)<\/item>/g)) {
+    const it = m[1];
+    const press = cleanText(tagText(it, "source"));
+    let title = cleanText(tagText(it, "title"));
+    if (press && title.endsWith(` - ${press}`)) title = title.slice(0, -(press.length + 3)).trim();
+    const url = cleanText(tagText(it, "link"));
+    if (!title || !/^https?:\/\//.test(url)) continue;
+    out.push({ id: cleanText(tagText(it, "guid")) || url, title, url, press, publishedAt: Date.parse(cleanText(tagText(it, "pubDate"))) || Date.now(), desc: "", query });
   }
-  return { id: url, title, url, press, publishedAt: Date.parse(it.pubDate ?? "") || Date.now(), desc: cleanText(it.description ?? "").slice(0, 200), query };
+  return out;
 }
 
 /** 유튜브 업로드 목록(playlistItems) → 새 영상 */

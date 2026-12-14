@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { NO_STORE, reportViewer } from "@/lib/report/access";
 import { loadItems, loadNews, loadPrefs, loadSources, loadStats, savePrefs } from "@/lib/feed/store";
-import { naverConfigured, youtubeConfigured } from "@/lib/feed/fetchers";
+import { newsConfigured, youtubeConfigured } from "@/lib/feed/fetchers";
 import { HOME_DEFAULT_COUNT } from "@/lib/feed/types";
 import { homeRows } from "@/lib/feed/view";
 
@@ -17,7 +17,7 @@ export async function GET(req: NextRequest) {
   const active = sources.filter((s) => s.active);
   const ids = new Set(active.map((s) => s.id));
   const follow = prefs ? prefs.follow.filter((id) => ids.has(id)) : active.filter((s) => s.isDefault).slice(0, HOME_DEFAULT_COUNT).map((s) => s.id);
-  const configured = { youtube: youtubeConfigured(), news: naverConfigured() };
+  const configured = { youtube: youtubeConfigured(), news: newsConfigured() };
   if (req.nextUrl.searchParams.get("view") === "home") {
     const people = await Promise.all(follow.map(async (id) => ({ name: active.find((x) => x.id === id)!.name, items: (await loadItems(id)).filter((i) => i.status === "done") })));
     return NextResponse.json({ configured, admin: a.role === "admin", rows: homeRows(people) }, { headers: NO_STORE });

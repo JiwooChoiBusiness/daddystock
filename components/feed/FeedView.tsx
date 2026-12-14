@@ -270,7 +270,7 @@ export default function FeedView() {
             <p className="mt-3 rounded-xl bg-surface px-4 py-3 text-[13px] text-secondary">
               관리자만 보여요 · 아직 모은 게 없어요.{" "}
               {(() => {
-                const miss = [!data.configured.youtube && "유튜브", !data.configured.news && "네이버"].filter(Boolean).join("·");
+                const miss = [!data.configured.youtube && "유튜브"].filter(Boolean).join("·");
                 return miss ? `${miss} 키를 넣으면 다음 수집 때부터 채워져요.` : "다음 수집을 기다리는 중이에요.";
               })()}
             </p>

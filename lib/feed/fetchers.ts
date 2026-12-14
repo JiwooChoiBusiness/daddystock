@@ -1,11 +1,10 @@
-// 유튜브(공식 Data API v3)·네이버 뉴스 검색 API 가져오기 (서버 전용). 키가 없으면 configured() = false — 예약 작업이 건너뜀.
-// 키(Vercel 환경 변수, 사용자가 직접 넣음): YOUTUBE_API_KEY / NAVER_CLIENT_ID · NAVER_CLIENT_SECRET
+// 유튜브(공식 Data API v3)·구글 뉴스 RSS 가져오기 (서버 전용). 유튜브 키가 없으면 youtubeConfigured() = false — 예약 작업이 건너뜀.
+// 키(Vercel 환경 변수, 사용자가 직접 넣음): YOUTUBE_API_KEY. 소식은 키 없음 (네이버 검색 API는 2026-07-31부터 개발자센터 신규 신청 막힘 → NAVER API HUB로 옮겨 감)
 import type { FeedItem, FeedSource, NewsItem } from "./types";
-import { itemsFromYoutube, newsFromNaver } from "./parse";
+import { itemsFromYoutube, newsFromRss } from "./parse";
 
 const YT = "https://www.googleapis.com/youtube/v3";
 export const youtubeConfigured = () => !!process.env.YOUTUBE_API_KEY;
-export const naverConfigured = () => !!process.env.NAVER_CLIENT_ID && !!process.env.NAVER_CLIENT_SECRET;
 
 async function yt<T>(path: string, params: Record<string, string>): Promise<T> {
   const qs = new URLSearchParams({ ...params, key: process.env.YOUTUBE_API_KEY ?? "" });
@@ -35,15 +34,13 @@ export async function latestVideos(s: FeedSource, max = 10): Promise<FeedItem[]>
   return itemsFromYoutube(json, s.id);
 }
 
-/** 네이버 뉴스 검색 (최신순) */
-export async function searchNews(query: string, display = 20): Promise<NewsItem[]> {
-  const qs = new URLSearchParams({ query, display: String(display), sort: "date" });
-  const r = await fetch(`https://openapi.naver.com/v1/search/news.json?${qs}`, {
-    headers: { "X-Naver-Client-Id": process.env.NAVER_CLIENT_ID ?? "", "X-Naver-Client-Secret": process.env.NAVER_CLIENT_SECRET ?? "" },
-    cache: "no-store",
-    signal: AbortSignal.timeout(10_000),
-  });
-  if (!r.ok) throw new Error(`naver news ${r.status}`);
-  const b = (await r.json()) as { items?: Parameters<typeof newsFromNaver>[0][] };
-  return (b.items ?? []).map((it) => newsFromNaver(it, query)).filter((x): x is NewsItem => !!x);
+/** 시장 소식: 구글 뉴스 RSS (키 없음, 최근 하루). 개인용 약관이라 공개 배포 때 NAVER API HUB 등으로 바꿀지 확인 (메모 feed-public-tone) */
+export const newsConfigured = () => true;
+export async function searchNews(query: string, max = 30): Promise<NewsItem[]> {
+  const qs = new URLSearchParams({ q: `${query} when:1d`, hl: "ko", gl: "KR", ceid: "KR:ko" });
+  const r = await fetch(`https://news.google.com/rss/search?${qs}`, { headers: { "User-Agent": "Mozilla/5.0" }, cache: "no-store", signal: AbortSignal.timeout(10_000) });
+  if (!r.ok) throw new Error(`google news ${r.status}`);
+  return newsFromRss(await r.text(), query)
+    .sort((a, b) => b.publishedAt - a.publishedAt)
+    .slice(0, max);
 }

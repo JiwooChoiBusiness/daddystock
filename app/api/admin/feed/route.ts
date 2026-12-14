@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { isAdmin } from "@/lib/admin/auth";
 import { loadItems, loadNews, loadRequests, loadSources, loadStats, newFeedId, saveRequests, saveSources } from "@/lib/feed/store";
-import { naverConfigured, youtubeConfigured } from "@/lib/feed/fetchers";
+import { newsConfigured, youtubeConfigured } from "@/lib/feed/fetchers";
 import type { FeedSource } from "@/lib/feed/types";
 import { summarizeItem } from "@/lib/feed/summarize";
 import { latestRows } from "@/lib/lab/data";
@@ -33,7 +33,7 @@ export async function GET(req: NextRequest) {
       };
     }),
   );
-  return json({ configured: { youtube: youtubeConfigured(), news: naverConfigured() }, requests, sources: rows, news: { count: news.length, last: news[0]?.publishedAt ?? null } });
+  return json({ configured: { youtube: youtubeConfigured(), news: newsConfigured() }, requests, sources: rows, news: { count: news.length, last: news[0]?.publishedAt ?? null } });
 }
 
 function addSource(sources: FeedSource[], b: { name?: string; query?: string; channelId?: string; desc?: string }): FeedSource | string {

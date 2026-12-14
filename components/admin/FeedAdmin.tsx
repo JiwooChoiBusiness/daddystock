@@ -46,8 +46,7 @@ export default function FeedAdmin({ data, reload }: { data: FeedAdminData; reloa
   return (
     <div className="space-y-6">
       <p className="text-secondary">
-        유튜브 키 <b className={data.configured.youtube ? "text-accent" : "text-down"}>{data.configured.youtube ? "있음" : "없음"}</b> · 네이버 키{" "}
-        <b className={data.configured.news ? "text-accent" : "text-down"}>{data.configured.news ? "있음" : "없음"}</b> · 소식 {data.news.count}개{data.news.last ? ` (마지막 ${when(data.news.last)})` : ""}
+        유튜브 키 <b className={data.configured.youtube ? "text-accent" : "text-down"}>{data.configured.youtube ? "있음" : "없음"}</b> · 소식(구글 뉴스, 키 없음) {data.news.count}개{data.news.last ? ` (마지막 ${when(data.news.last)})` : ""}
       </p>
       {err && <p className="text-down">{err}</p>}
 

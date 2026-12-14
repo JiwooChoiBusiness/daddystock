@@ -7,7 +7,7 @@ import { loadRecentIndexSnapshots } from "@/lib/krx/snapshot";
 import { krxTradingDay } from "@/lib/market/krxCalendar";
 import { reportConfigured } from "@/lib/report/llm";
 import { latestRows } from "@/lib/lab/data";
-import { latestVideos, naverConfigured, resolveChannel, searchNews, youtubeConfigured } from "./fetchers";
+import { latestVideos, resolveChannel, searchNews, youtubeConfigured } from "./fetchers";
 import { summarizeItem } from "./summarize";
 import { baseDay, mentionPerf, sourceStats, type FeedStep } from "./parse";
 export { plannedSteps, type FeedStep } from "./parse";
@@ -53,26 +53,26 @@ export async function runFeed(opts: { steps: Set<FeedStep>; backfill?: boolean; 
   }
 
   if (opts.steps.has("news")) {
-    if (!naverConfigured()) out.news = "건너뜀 — 네이버 키 없음";
-    else {
-      const news = await loadNews();
-      const have = new Set(news.map((n) => n.id));
-      let n = 0;
-      for (const q of MARKET_NEWS_QUERIES) {
-        try {
-          for (const it of await searchNews(q)) {
-            if (have.has(it.id)) continue;
-            have.add(it.id);
-            news.push(it);
-            n++;
-          }
-        } catch (e) {
-          console.error("[feed] news", q, e);
+    // 구글 뉴스 RSS (키 없음). 같은 기사는 id로, 다른 검색어에서 같은 제목이 또 오면 제목으로 거름
+    const news = await loadNews();
+    const have = new Set(news.map((n) => n.id));
+    const titles = new Set(news.map((n) => n.title));
+    let n = 0;
+    for (const q of MARKET_NEWS_QUERIES) {
+      try {
+        for (const it of await searchNews(q)) {
+          if (have.has(it.id) || titles.has(it.title)) continue;
+          have.add(it.id);
+          titles.add(it.title);
+          news.push(it);
+          n++;
         }
+      } catch (e) {
+        console.error("[feed] news", q, e);
       }
-      await saveNews(news);
-      out.news = n;
     }
+    await saveNews(news);
+    out.news = n;
   }
 
   if (opts.steps.has("summarize")) {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { KrxDailyRow } from "@/lib/krx/openapi";
-import { baseDay, cleanText, itemsFromYoutube, matchStock, mentionPerf, newsFromNaver, plannedSteps, sourceStats } from "./parse";
+import { baseDay, cleanText, itemsFromYoutube, matchStock, mentionPerf, newsFromRss, plannedSteps, sourceStats } from "./parse";
 import type { Mention } from "./types";
 
 const row = (code: string, name: string, market: "KOSPI" | "KOSDAQ" = "KOSPI", tv = 1e9): KrxDailyRow => ({ market, code, name, close: 1000, change: 0, changePct: 0, sector: "", tradeValue: tv });
@@ -8,10 +8,17 @@ const rows = [row("005930", "삼성전자", "KOSPI", 9e12), row("005935", "삼�
 const all = () => true;
 
 describe("인플루언서·소식 정리", () => {
-  it("네이버 뉴스: 태그·엔티티 빼고 언론사 이름", () => {
-    const n = newsFromNaver({ title: "<b>코스피</b> 2% &quot;급등&quot;", originallink: "https://www.hankyung.com/article/1", description: "외국인 &amp; 기관 <b>매수</b>", pubDate: "Mon, 14 Dec 2026 09:30:00 +0900" }, "코스피 증시");
-    expect(n).toMatchObject({ title: '코스피 2% "급등"', press: "hankyung", desc: "외국인 & 기관 매수", url: "https://www.hankyung.com/article/1" });
-    expect(n?.publishedAt).toBe(Date.parse("2026-12-14T09:30:00+09:00"));
+  it("구글 뉴스 RSS: 제목 끝 언론사 떼고, 엔티티·CDATA 풀고, 링크 없는 건 뺌", () => {
+    const xml = `<rss><channel><title>x</title>
+<item><title>[증시-마감] 코스피 1.3% &quot;상승&quot; - 연합인포맥스</title><link>https://news.google.com/rss/articles/AAA?oc=5&amp;x=1</link><guid isPermaLink="false">AAA</guid><pubDate>Mon, 14 Dec 2026 07:04:05 GMT</pubDate><description>&lt;a href="#"&gt;무시&lt;/a&gt;</description><source url="https://news.einfomax.co.kr">연합인포맥스</source></item>
+<item><title><![CDATA[코스닥 외국인 & 기관 매수 - 한국경제]]></title><link>https://news.google.com/rss/articles/BBB</link><pubDate>Mon, 14 Dec 2026 08:00:00 GMT</pubDate><source url="https://www.hankyung.com">한국경제</source></item>
+<item><title>링크 없음</title><source url="x">y</source></item>
+</channel></rss>`;
+    const n = newsFromRss(xml, "코스피 증시");
+    expect(n).toEqual([
+      { id: "AAA", title: '[증시-마감] 코스피 1.3% "상승"', url: "https://news.google.com/rss/articles/AAA?oc=5&x=1", press: "연합인포맥스", publishedAt: Date.parse("2026-12-14T07:04:05Z"), desc: "", query: "코스피 증시" },
+      { id: "https://news.google.com/rss/articles/BBB", title: "코스닥 외국인 & 기관 매수", url: "https://news.google.com/rss/articles/BBB", press: "한국경제", publishedAt: Date.parse("2026-12-14T08:00:00Z"), desc: "", query: "코스피 증시" },
+    ]);
     expect(cleanText("a &lt;b&gt;  c")).toBe("a <b> c");
   });
 
