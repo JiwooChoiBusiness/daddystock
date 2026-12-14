@@ -1,21 +1,23 @@
 "use client";
 // 관리자 화면 (2026-12-12) — 설정 '기록' 칸을 대신함. 사람·기간을 골라 무엇을 했는지 읽기 쉬운 목록으로.
-// 데이터 비서 / 리포트 / 실험실 / 모의 계좌 / 가격 알림 / 저장소. 원본은 각 기록 API (관리자만)
+// 데이터 비서 / 리포트 / 실험실 / 모의 계좌 / 가격 알림 / 요청(인플루언서) / 저장소. 원본은 각 기록 API (관리자만)
 import { useEffect, useMemo, useState } from "react";
 import type { QLogEntry } from "@/lib/assistant/qlog";
 import type { RLogEntry } from "@/lib/report/rlog";
 import { LLOG_KIND, llogLines, type LLogEntry } from "@/lib/lab/llogText";
 import { PLOG_KIND, plogLine, type PLogEntry } from "@/lib/paper/plogText";
 import type { PriceAlert } from "@/lib/alerts/price";
+import FeedAdmin, { type FeedAdminData } from "./FeedAdmin";
 
 type Q = QLogEntry & { flagged?: boolean; flagNote?: string };
-type Tab = "assistant" | "report" | "lab" | "paper" | "alerts" | "storage";
+type Tab = "assistant" | "report" | "lab" | "paper" | "alerts" | "requests" | "storage";
 const TABS: [Tab, string][] = [
   ["assistant", "데이터 비서"],
   ["report", "리포트"],
   ["lab", "실험실"],
   ["paper", "모의 계좌"],
   ["alerts", "가격 알림"],
+  ["requests", "요청"],
   ["storage", "저장소"],
 ];
 const PERIODS: [number, string][] = [
@@ -71,6 +73,8 @@ export default function AdminDashboard() {
   const [accts, setAccts] = useState<PaperAcct[] | null>(null);
   const [alerts, setAlerts] = useState<{ name: string; items: (PriceAlert & { lastClose: number | null })[] }[] | null>(null);
   const [storage, setStorage] = useState<Storage | null>(null);
+  const [feed, setFeed] = useState<FeedAdminData | null>(null);
+  const [feedTick, setFeedTick] = useState(0);
   const [months, setMonths] = useState<string[]>([]);
   const [open, setOpen] = useState<string | null>(null);
   const [now] = useState(() => Date.now()); // 화면을 연 때 기준
@@ -98,6 +102,14 @@ export default function AdminDashboard() {
       alive = false;
     };
   }, [ok]);
+  useEffect(() => {
+    if (!ok) return;
+    let alive = true;
+    getJson<FeedAdminData>("/api/admin/feed").then((b) => alive && b && setFeed(b));
+    return () => {
+      alive = false;
+    };
+  }, [ok, feedTick]);
   useEffect(() => {
     if (!ok || tab !== "storage" || storage) return;
     let alive = true;
@@ -162,6 +174,7 @@ export default function AdminDashboard() {
         {card("실험실", `${fl.length}번`, undefined, "lab")}
         {card("모의 계좌", `${fp.length}건`, undefined, "paper")}
         {card("가격 알림", `${myAlerts.filter((a) => !a.hitAt).length}개`, `도착 ${myAlerts.filter((a) => a.hitAt).length}`, "alerts")}
+        {card("요청", feed ? `${feed.requests.filter((x) => x.status === "pending").length}개` : "…", "인플루언서", "requests")}
         {card("저장소", storage ? `${storage.mb}MB` : "보기", storage ? `한도 ${storage.limitMb}MB` : undefined, "storage")}
       </div>
 
@@ -343,6 +356,8 @@ export default function AdminDashboard() {
               ))}
             </ul>
           ))}
+
+        {tab === "requests" && (feed ? <FeedAdmin data={feed} reload={() => setFeedTick((t) => t + 1)} /> : <Loading />)}
 
         {tab === "storage" && (
           <div>
