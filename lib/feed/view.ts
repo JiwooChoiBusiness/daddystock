@@ -30,18 +30,19 @@ export type HomeRow =
   | { key: string; person: string; at: number; kind: "mention"; mention: Mention }
   | { key: string; person: string; at: number; kind: "video"; title: string; url: string };
 
-/** 홈 '최근 언급' 줄: 최근 영상의 종목 언급(좋게·안 좋게만, 같은 종목은 한 번) — 처음엔 사람마다 하나씩, 모자라면 더, 그래도 모자라면 최근 영상 제목 */
+/** 홈 '최근 언급' 줄: 최근 영상의 종목 언급(같은 종목은 한 번) — 좋게·안 좋게 본 것 먼저(처음엔 사람마다 하나씩), 모자라면 '언급만', 그래도 모자라면 최근 영상 제목 */
 export function homeRows(people: { name: string; items: FeedItemView[] }[], limit = 3): HomeRow[] {
   const all = people.flatMap((p) => p.items.filter((i) => i.status === "done").map((i) => ({ p: p.name, i }))).sort((a, b) => b.i.publishedAt - a.i.publishedAt);
   const rows: HomeRow[] = [];
   const codes = new Set<string>();
   const usedPerson = new Set<string>();
   const usedItem = new Set<string>();
-  for (const onePerPerson of [true, false]) {
+  // 1) 좋게·안 좋게 본 종목, 사람마다 하나씩 2) 같은 사람 더 3) 그래도 모자라면 '언급만' 종목 (영상 제목보다 종목 이야기가 나아서 — 2026-12-14 첫 수집에서 부동산 영상이 홈에 뜸)
+  for (const [onePerPerson, neutral] of [[true, false], [false, false], [false, true]] as const) {
     for (const { p, i } of all) {
       if (rows.length >= limit) break;
       if (onePerPerson && usedPerson.has(p)) continue;
-      const m = (i.mentions ?? []).find((x) => x.code && x.stance !== "neu" && !codes.has(x.code));
+      const m = (i.mentions ?? []).find((x) => x.code && (neutral ? x.stance === "neu" : x.stance !== "neu") && !codes.has(x.code));
       if (!m) continue;
       codes.add(m.code!);
       usedPerson.add(p);

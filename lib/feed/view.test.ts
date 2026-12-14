@@ -29,5 +29,9 @@ describe("인플루언서 화면", () => {
     const rows = homeRows([{ name: "A", items: [item("a1", 50, []), item("a2", 40, [m("005930", "pos")])] }]);
     expect(rows.map((r) => r.kind)).toEqual(["video", "mention"]);
     expect(homeRows([{ name: "A", items: [] }])).toEqual([]);
+    // '언급만' 종목이 영상 제목보다 먼저
+    const r2 = homeRows([{ name: "A", items: [item("a1", 60, []), item("a2", 50, [m("005930", "neu")]), item("a3", 40, [m("000660", "pos")])] }]);
+    expect(r2.map((r) => (r.kind === "mention" ? `${r.mention.code}:${r.mention.stance}` : r.kind))).toEqual(["video", "005930:neu", "000660:pos"]);
+    expect(homeRows([{ name: "A", items: [item("a1", 60, []), item("a2", 50, [m("005930", "neu")])] }], 1).map((r) => r.kind)).toEqual(["mention"]);
   });
 });

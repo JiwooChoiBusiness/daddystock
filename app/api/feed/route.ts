@@ -37,7 +37,7 @@ export async function GET(req: NextRequest) {
       all: active.map((s) => ({ id: s.id, name: s.name, desc: s.desc })),
       follow,
       people,
-      news: news.slice(0, 15).map((n) => ({ id: n.id, title: n.title, url: n.url, press: n.press, publishedAt: n.publishedAt })),
+      news: news.slice(0, 15).map((n) => ({ id: n.id, title: n.title, url: n.url, press: n.press.replace(/^https?:\/\/(www\.)?/, "").replace(/\/.*$/, ""), publishedAt: n.publishedAt })),
     },
     { headers: NO_STORE },
   );
