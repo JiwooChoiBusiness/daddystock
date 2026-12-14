@@ -1264,7 +1264,7 @@ export const TOOL_DECLS = [
   },
   {
     name: "get_stock",
-    description: "한 종목 자세히: 업종·밸류, 시세·거래대금, 기간 수익률·이평선·RSI·52주, 투자자별 수급, ML 등급",
+    description: "한 종목 자세히: 업종·밸류, 시세·거래대금, 기간 수익률·이평선·RSI·52주, 최근 5·20거래일 최고가·최저가와 그날, 최근 6일 시가·고가·저가, 투자자별 수급, ML 등급",
     parameters: { type: "OBJECT", properties: { query: STOCK }, required: ["query"] },
   },
   {
