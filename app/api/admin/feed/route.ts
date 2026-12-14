@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { isAdmin } from "@/lib/admin/auth";
 import { loadItems, loadNews, loadRequests, loadSources, loadStats, newFeedId, saveRequests, saveSources } from "@/lib/feed/store";
-import { newsConfigured, youtubeConfigured } from "@/lib/feed/fetchers";
+import { latestVideos, newsConfigured, resolveChannel, youtubeConfigured } from "@/lib/feed/fetchers";
 import type { FeedSource } from "@/lib/feed/types";
 import { summarizeItem } from "@/lib/feed/summarize";
 import { latestRows } from "@/lib/lab/data";
@@ -12,6 +12,7 @@ export const maxDuration = 60;
 // POST {action:"request", id, status:"added"|"held"|"pending", addAs?:{name, query?, channelId?, desc?}}  요청 처리 (추가면 목록에 넣음)
 // POST {action:"source", id?, name?, query?, channelId?, desc?, active?, isDefault?}  사람 추가(id 없음)·고치기 (채널 id를 바꾸면 업로드 목록을 다시 찾음)
 // POST {action:"try", title, desc?, source?}  요약 미리보기 — 저장 안 함 (AI 한 번 부름)
+// POST {action:"preview", query? | channelId?}  채널 미리보기 — 최근 영상 제목 (저장 안 함, 유튜브 검색 100단위)
 const json = (b: unknown, status = 200) => NextResponse.json(b, { status, headers: { "Cache-Control": "no-store" } });
 const str = (v: unknown, n: number) => (typeof v === "string" && v.trim() ? v.trim().slice(0, n) : undefined);
 const CHANNEL = /^UC[\w-]{22}$/;
@@ -100,6 +101,18 @@ export async function POST(req: NextRequest) {
     if (typeof b.isDefault === "boolean") s.isDefault = b.isDefault;
     await saveSources(sources);
     return json({ ok: true, source: s });
+  }
+  if (b.action === "preview") {
+    const query = str(b.query, 60);
+    const channelId = str(b.channelId, 30);
+    if (!query && !channelId) return json({ error: { code: "BAD_REQUEST", message: "검색어나 채널 id가 없어요" } }, 400);
+    if (channelId && !CHANNEL.test(channelId)) return json({ error: { code: "BAD_REQUEST", message: "채널 id는 UC로 시작하는 24자예요" } }, 400);
+    if (!youtubeConfigured()) return json({ error: { code: "NO_KEY", message: "유튜브 키가 없어요" } }, 400);
+    const probe = { id: "preview", name: query ?? channelId!, query: query ?? "", ...(channelId ? { channelId } : {}), desc: "", isDefault: false, active: true, order: 0, addedAt: 0 };
+    const ch = await resolveChannel(probe).catch(() => null);
+    if (!ch?.uploads) return json({ error: { code: "NOT_FOUND", message: "채널을 못 찾았어요" } }, 404);
+    const videos = await latestVideos({ ...probe, ...ch }, 15).catch(() => []);
+    return json({ ok: true, ...ch, videos: videos.map((v) => ({ title: v.title, publishedAt: v.publishedAt })) });
   }
   if (b.action === "try") {
     const title = str(b.title, 200);
