@@ -45,6 +45,11 @@ const DECL = {
 export const toHaeyo = (s: string) =>
   s.replace(/봅니다/g, "봐요").replace(/합니다/g, "해요").replace(/됩니다/g, "돼요").replace(/있습니다/g, "있어요").replace(/없습니다/g, "없어요").replace(/줍니다/g, "줘요");
 
+/** 내용 없는 이유 — 가벼운 모델이 프롬프트를 안 따를 때가 있어 코드로도 거름 (2026-12-15 '[친절한 종목상담] 솔트룩스 …' → 5종목 모두 '종목 상담 진행',
+ *  해시태그 '#하이닉스' → '이번 주 주목할 종목으로 언급'). 이유가 없거나 이런 말뿐이면 그 종목은 뺌 */
+const EMPTY_REASON = /종목\s*상담|상담\s*진행|해시태그|(으로|로)\s*언급$|^(언급|언급만|분석|소개|종목 분석|종목 소개)$/;
+export const meaningfulReason = (r: string | undefined) => !!r && r.trim().length >= 4 && !EMPTY_REASON.test(r.trim());
+
 /** 영상 하나 요약 → 종목 이름은 우리 종목 코드로 (못 찾으면 코드 없이 남김 — 화면엔 이름만) */
 export async function summarizeItem(item: FeedItem, sourceName: string, rows: KrxDailyRow[]): Promise<{ summary: string; short?: string; mentions: Mention[] }> {
   const prompt = `[채널] ${sourceName}\n[제목] ${item.title}\n[설명]\n${item.desc.slice(0, 1500) || "(없음)"}`;
@@ -58,6 +63,7 @@ export async function summarizeItem(item: FeedItem, sourceName: string, rows: Kr
   for (const m of Array.isArray(a.mentions) ? a.mentions : []) {
     const x = m as { name?: unknown; reason?: unknown };
     if (typeof x.name !== "string" || !x.name.trim()) continue;
+    if (!meaningfulReason(typeof x.reason === "string" ? x.reason : undefined)) continue;
     const hit = matchStock(rows, x.name, isIndividualStock);
     const key = hit?.code ?? x.name;
     if (seen.has(key)) continue;
