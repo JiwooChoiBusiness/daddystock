@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useEffect, useState, type ReactNode } from "react";
 import BottomSheet from "@/components/ui/BottomSheet";
 import type { FeedRequest, MentionPerf } from "@/lib/feed/types";
-import { ago, pct, symbolOf, tone } from "@/lib/feed/view";
+import { ago, pct, spreadBySource, symbolOf, tone } from "@/lib/feed/view";
 
 interface BMention {
   sourceId: string;
@@ -356,7 +356,7 @@ export default function FeedView() {
   const empty = !data || (data.videos.length === 0 && data.topics.length === 0 && data.news.length === 0);
   const main = data?.board.stocks.filter((s) => !s.big) ?? [];
   const big = data?.board.stocks.filter((s) => s.big) ?? [];
-  const withStock = data?.videos.filter((v) => v.mentions.some((m) => m.code)) ?? [];
+  const withStock = spreadBySource(data?.videos.filter((v) => v.mentions.some((m) => m.code)) ?? []);
   const others = data?.videos.filter((v) => !v.mentions.some((m) => m.code)) ?? [];
 
   return (

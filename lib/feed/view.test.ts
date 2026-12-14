@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { bigCaps, recentVideos, stockBoard, teaserStocks, type Channel, type FeedItemView } from "./view";
+import { bigCaps, recentVideos, spreadBySource, stockBoard, teaserStocks, uniqueItems, type Channel, type FeedItemView } from "./view";
 import type { Mention } from "./types";
 
 const H = 3600_000;
@@ -47,5 +47,13 @@ describe("인플루언서 화면 (종목 중심)", () => {
   it("대형주: 시가총액 상위, 시총 없으면 삼성전자·SK하이닉스", () => {
     expect([...bigCaps([{ code: "a", mktcap: 5 }, { code: "b", mktcap: 9 }, { code: "c", mktcap: 7 }])].sort()).toEqual(["b", "c"]);
     expect([...bigCaps([{ code: "a" }])]).toEqual(["005930", "000660"]);
+  });
+
+  it("같은 채널 같은 제목은 한 번 (새 것 남김), 채널마다 2개씩 먼저", () => {
+    expect(uniqueItems([{ id: 1, title: "코스닥 3% 급등" }, { id: 2, title: "코스닥  3%  급등" }, { id: 3, title: "다른 영상" }]).map((x) => x.id)).toEqual([1, 3]);
+    const dup = { ...item("a2", 3, [m("111111")]), title: "원래 제목 a1" };
+    expect(stockBoard([ch("A", [item("a1", 1, [m("111111")]), dup])], NOW, BIG).stocks[0].mentions).toHaveLength(1);
+    const vs = ["A", "A", "A", "B", "A", "C"].map((source, i) => ({ source, i }));
+    expect(spreadBySource(vs).map((v) => v.i)).toEqual([0, 1, 3, 5, 2, 4]);
   });
 });

@@ -41,7 +41,8 @@ export async function runFeed(opts: { steps: Set<FeedStep>; backfill?: boolean; 
           const fresh = await latestVideos(s, opts.backfill ? 50 : 10);
           const items = await loadItems(s.id);
           const have = new Set(items.map((i) => i.id));
-          const newOnes = fresh.filter((f) => !have.has(f.id));
+          const titles = new Set(items.map((i) => i.title.replace(/\s+/g, "")));
+          const newOnes = fresh.filter((f) => !have.has(f.id) && !titles.has(f.title.replace(/\s+/g, ""))); // 같은 제목으로 또 올린 것은 빼기 (요약 AI 아끼기)
           if (newOnes.length) await saveItems(s.id, [...newOnes, ...items]);
           added[s.id] = newOnes.length;
         } catch (e) {

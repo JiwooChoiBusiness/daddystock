@@ -42,13 +42,24 @@ export interface BoardStock {
 
 const H = 3600_000;
 
+/** 같은 채널이 같은 제목으로 또 올린 영상은 한 번만 (2026-12-15 한국경제TV '코스닥 3% 급등…' 두 번). items는 새 것부터 */
+export function uniqueItems<T extends { title: string }>(items: T[]): T[] {
+  const seen = new Set<string>();
+  return items.filter((i) => {
+    const k = i.title.replace(/\s+/g, "");
+    if (seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
+}
+
 /** '많이 나온 종목': 최근 하루 영상에서 말한 종목을 채널 수 → 언급 수 → 최근 순으로. 대형주 말고 3개가 안 되면 사흘로 넓힘 (주말·월요일 아침) */
 export function stockBoard(chs: Channel[], now: number, big: Set<string>, windows = [24, 72]): { hours: number; stocks: BoardStock[] } {
   let res: { hours: number; stocks: BoardStock[] } = { hours: windows[0], stocks: [] };
   for (const hours of windows) {
     const map = new Map<string, BoardStock>();
     for (const c of chs)
-      for (const it of c.items) {
+      for (const it of uniqueItems(c.items)) {
         if (it.status !== "done" || it.publishedAt < now - hours * H) continue;
         for (const m of it.mentions ?? []) {
           if (!m.code) continue;
@@ -76,9 +87,22 @@ export const teaserStocks = (stocks: BoardStock[], n = 3) => [...stocks.filter((
 
 /** 최근 영상: 최근 이틀 (모자라면 최근 min개), 새 것부터 */
 export function recentVideos(chs: Channel[], now: number, hours = 48, min = 10) {
-  const all = chs.flatMap((c) => c.items.filter((i) => i.status !== "failed").map((i) => ({ ...i, source: c.name }))).sort((a, b) => b.publishedAt - a.publishedAt);
+  const all = chs.flatMap((c) => uniqueItems(c.items.filter((i) => i.status !== "failed")).map((i) => ({ ...i, source: c.name }))).sort((a, b) => b.publishedAt - a.publishedAt);
   const fresh = all.filter((i) => i.publishedAt >= now - hours * H);
   return fresh.length >= min ? fresh : all.slice(0, min);
+}
+
+/** 채널마다 per개씩 먼저 (시간 순 유지), 나머지는 뒤로 — 영상을 많이 올리는 채널(한국경제TV 하루 40개 안팎)이 목록을 다 차지하지 않게 */
+export function spreadBySource<T extends { source: string }>(vs: T[], per = 2): T[] {
+  const n = new Map<string, number>();
+  const first: T[] = [];
+  const rest: T[] = [];
+  for (const v of vs) {
+    const k = n.get(v.source) ?? 0;
+    (k < per ? first : rest).push(v);
+    n.set(v.source, k + 1);
+  }
+  return [...first, ...rest];
 }
 
 /** 대형주: 시가총액 상위 n개 (넘겨주는 rows는 개별 종목만). 시총이 없는 옛 자료면 삼성전자·SK하이닉스
