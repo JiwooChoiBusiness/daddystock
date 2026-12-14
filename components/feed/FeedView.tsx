@@ -72,8 +72,8 @@ function Section({ title, note, children }: { title: string; note?: string; chil
   return (
     <section className="mt-6">
       <div className="flex items-baseline justify-between gap-2">
-        <h2 className="text-[17px] font-bold">{title}</h2>
-        {note && <span className="truncate text-[12px] text-tertiary">{note}</span>}
+        <h2 className="shrink-0 whitespace-nowrap text-[17px] font-bold">{title}</h2>
+        {note && <span className="min-w-0 truncate text-[12px] text-tertiary">{note}</span>}
       </div>
       {children}
     </section>
@@ -391,7 +391,7 @@ export default function FeedView() {
             </section>
           )}
 
-          <Section title="많이 나온 종목" note={`${data.board.hours <= 24 ? "최근 하루" : "최근 사흘"} · 채널 수 순${data.basDd ? ` · 등락 ${ddLabel(data.basDd)} 마감` : ""}`}>
+          <Section title="많이 나온 종목" note={`${data.board.hours <= 24 ? "최근 하루" : "최근 사흘"}${data.basDd ? ` · 등락 ${ddLabel(data.basDd)} 마감` : ""}`}>
             {main.length + big.length === 0 ? (
               <p className={`mt-2 ${card} py-3 text-[13px] text-tertiary`}>최근 사흘 동안 종목 얘기가 없었어요</p>
             ) : (
