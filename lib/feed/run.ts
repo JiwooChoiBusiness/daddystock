@@ -14,7 +14,8 @@ export { plannedSteps, type FeedStep } from "./parse";
 import { loadItems, loadNews, loadSources, loadStats, saveItems, saveNews, saveSources, saveStats } from "./store";
 import { MARKET_NEWS_QUERIES, type FeedItem } from "./types";
 
-const MAX_SUMMARIZE = 12;
+const MAX_SUMMARIZE = 18;
+const PARALLEL = 3; // 한 번에 3개씩 (한 개에 10초 안팎이라 하나씩이면 한 번에 5개뿐 — 2026-12-14 첫 수집)
 
 export async function runFeed(opts: { steps: Set<FeedStep>; backfill?: boolean; deadline: number }) {
   const out: Record<string, unknown> = {};
@@ -82,10 +83,8 @@ export async function runFeed(opts: { steps: Set<FeedStep>; backfill?: boolean; 
       for (const s of sources) bySource.set(s.id, await loadItems(s.id));
       const queue = [...bySource.values()].flat().filter((i) => i.status === "pending").sort((a, b) => b.publishedAt - a.publishedAt);
       const rows = queue.length ? await latestRows() : [];
-      const touched = new Set<string>();
       let done = 0;
-      for (const it of queue) {
-        if (done >= MAX_SUMMARIZE || Date.now() > opts.deadline - 12_000) break;
+      const one = async (it: FeedItem) => {
         const name = sources.find((s) => s.id === it.sourceId)?.name ?? "";
         try {
           const r = await summarizeItem(it, name, rows);
@@ -99,10 +98,14 @@ export async function runFeed(opts: { steps: Set<FeedStep>; backfill?: boolean; 
             it.desc = "";
           }
         }
-        touched.add(it.sourceId);
+      };
+      // 묶음마다 바로 저장 — 함수 시간 제한(60초)에 걸려도 그때까지 한 건 남게
+      for (let i = 0; i < queue.length && done < MAX_SUMMARIZE && Date.now() < opts.deadline - 15_000; i += PARALLEL) {
+        const batch = queue.slice(i, i + PARALLEL);
+        await Promise.all(batch.map(one));
+        for (const id of new Set(batch.map((b) => b.sourceId))) await saveItems(id, bySource.get(id)!);
       }
-      for (const id of touched) await saveItems(id, bySource.get(id)!);
-      out.summarize = { done, left: Math.max(0, queue.length - done) };
+      out.summarize = { done, left: queue.filter((q) => q.status === "pending").length };
     }
   }
 

@@ -12,9 +12,10 @@ export function newsFromRss(xml: string, query: string): NewsItem[] {
   const out: NewsItem[] = [];
   for (const m of xml.matchAll(/<item>([\s\S]*?)<\/item>/g)) {
     const it = m[1];
-    const press = cleanText(tagText(it, "source"));
+    const src = cleanText(tagText(it, "source"));
+    const press = /^https?:\/\//.test(src) ? src.replace(/^https?:\/\/(www\.)?/, "").replace(/\/.*$/, "") : src; // 이름 대신 주소만 올 때
     let title = cleanText(tagText(it, "title"));
-    if (press && title.endsWith(` - ${press}`)) title = title.slice(0, -(press.length + 3)).trim();
+    for (const tail of [src, press]) if (tail && title.endsWith(` - ${tail}`)) title = title.slice(0, -(tail.length + 3)).trim();
     const url = cleanText(tagText(it, "link"));
     if (!title || !/^https?:\/\//.test(url)) continue;
     out.push({ id: cleanText(tagText(it, "guid")) || url, title, url, press, publishedAt: Date.parse(cleanText(tagText(it, "pubDate"))) || Date.now(), desc: "", query });

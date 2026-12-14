@@ -13,12 +13,14 @@ describe("인플루언서·소식 정리", () => {
 <item><title>[증시-마감] 코스피 1.3% &quot;상승&quot; - 연합인포맥스</title><link>https://news.google.com/rss/articles/AAA?oc=5&amp;x=1</link><guid isPermaLink="false">AAA</guid><pubDate>Mon, 14 Dec 2026 07:04:05 GMT</pubDate><description>&lt;a href="#"&gt;무시&lt;/a&gt;</description><source url="https://news.einfomax.co.kr">연합인포맥스</source></item>
 <item><title><![CDATA[코스닥 외국인 & 기관 매수 - 한국경제]]></title><link>https://news.google.com/rss/articles/BBB</link><pubDate>Mon, 14 Dec 2026 08:00:00 GMT</pubDate><source url="https://www.hankyung.com">한국경제</source></item>
 <item><title>링크 없음</title><source url="x">y</source></item>
+<item><title>코스피 반등 - https://www.theconnectmoney.com/</title><link>https://news.google.com/rss/articles/CCC</link><guid>CCC</guid><source url="https://www.theconnectmoney.com/">https://www.theconnectmoney.com/</source></item>
 </channel></rss>`;
-    const n = newsFromRss(xml, "코스피 증시");
+    const n = newsFromRss(xml, "코스피 증시").filter((x) => x.id !== "CCC");
     expect(n).toEqual([
       { id: "AAA", title: '[증시-마감] 코스피 1.3% "상승"', url: "https://news.google.com/rss/articles/AAA?oc=5&x=1", press: "연합인포맥스", publishedAt: Date.parse("2026-12-14T07:04:05Z"), desc: "", query: "코스피 증시" },
       { id: "https://news.google.com/rss/articles/BBB", title: "코스닥 외국인 & 기관 매수", url: "https://news.google.com/rss/articles/BBB", press: "한국경제", publishedAt: Date.parse("2026-12-14T08:00:00Z"), desc: "", query: "코스피 증시" },
     ]);
+    expect(newsFromRss(xml, "q").find((x) => x.id === "CCC")).toMatchObject({ press: "theconnectmoney.com", title: "코스피 반등" }); // 이름 대신 주소만 오면 주소를 짧게
     expect(cleanText("a &lt;b&gt;  c")).toBe("a <b> c");
   });
 
