@@ -66,6 +66,24 @@ export interface HistArgs {
   minTrendFit?: number; // 꾸준함(추세선 적합도 R² × 100) 최소 (기본 70)
   maxDrawdownPct?: number; // 그 기간 고점 대비 가장 크게 빠진 폭 N% 이하 (양수, '큰 하락 없이')
   maAligned?: "bull" | "bear"; // 이평선 정배열(종가 > 5일 > 20일 > 60일 > 120일) / 역배열
+  // 2026-12-14 아버지 기록에서: "12일 하락 후 2일 전부터 상승", "5,20,60일선 교차"(3번), "5일선이 9일선보다 20% 아래",
+  // "망치양봉 이후 양봉", "FVG"(2번), "5개월 동안 저점이 10~50% 상승"(저점 자체가 올라감)
+  priorEndDaysAgo?: number; // 앞 구간(priorDays)이 끝나는 날: 1 = 어제(기본), M = M거래일 전 — 'N일 하락 후 M일 상승'
+  maCrossList?: number[]; // 이평선 여러 개 차례로 교차: [5, 20, 60] → 5×20, 20×60 모두 crossWithinDays 안에 같은 방향으로
+  maGapFast?: number; // 이평선 간격: 1 = 종가, 2~120 = 그 이평선
+  maGapSlow?: number;
+  minMaGapPct?: number; // (빠른 선 ÷ 느린 선 − 1) × 100
+  maxMaGapPct?: number;
+  prevMinLowerWickToBody?: number; // 어제 아랫꼬리 ÷ 몸통 N배 이상 (어제 망치형)
+  prevMinUpperWickToBody?: number;
+  fvg?: "bullish" | "bearish"; // FVG: 봉 3개 중 첫 봉 고가 < 셋째 봉 저가 (상승) / 첫 봉 저가 > 셋째 봉 고가 (하락)
+  fvgDays?: number; // 셋째 봉이 오늘 포함 최근 N거래일 안 (기본 3)
+  fvgFilledOk?: boolean; // true면 그 뒤에 갭을 메웠어도 됨 (기본: 아직 안 메운 것만)
+  minFvgPct?: number; // 갭 크기 최소 %
+  lowRiseDays?: number; // 저점 상승: 비교할 전체 기간 (오늘 포함 최근 N거래일, 30~125, 기본 105 ≈ 5개월)
+  lowRiseRecent?: number; // 그중 '최근 저점'을 볼 기간 (5~60, 기본 20) — 나머지 앞 기간의 저점과 비교
+  minLowRisePct?: number; // (최근 저점 ÷ 앞 기간 저점 − 1) × 100
+  maxLowRisePct?: number;
 }
 
 export const HIST_KEYS: (keyof HistArgs)[] = [
@@ -76,6 +94,7 @@ export const HIST_KEYS: (keyof HistArgs)[] = [
   "minFromLowPct", "maxFromLowPct", "minLowDaysAgo", "maxLowDaysAgo", "minFromHighPct", "maxFromHighPct",
   "candleSeq", "changeSeq", "engulfing",
   "trend", "maxDrawdownPct", "maAligned",
+  "maCrossList", "minMaGapPct", "maxMaGapPct", "prevMinLowerWickToBody", "prevMinUpperWickToBody", "fvg", "minLowRisePct", "maxLowRisePct",
 ];
 export const FLOW_KEYS: (keyof HistArgs)[] = ["minForeignNetEok", "minInstNetEok", "minIndividualNetEok", "minForeignInstNetEok", "maxForeignNetEok", "maxInstNetEok"];
 
@@ -86,8 +105,13 @@ export const needsFlows = (a: HistArgs) => FLOW_KEYS.some((k) => a[k] != null);
 export function historyDaysNeeded(a: HistArgs): number {
   let n = 25;
   if (a.maCross) n = Math.max(n, maPair(a.maFast, a.maSlow)[1] + (a.crossWithinDays ?? 1) + 2);
+  const chain = maChain(a.maCrossList);
+  if (chain) n = Math.max(n, chain[chain.length - 1] + clampN(a.crossWithinDays, 5, 1, 10) + 2);
+  if (hasGapCond(a)) n = Math.max(n, gapPair(a.maGapFast, a.maGapSlow)[1] + 2);
+  if (a.fvg) n = Math.max(n, clampN(a.fvgDays, 3, 1, 20) + 4);
+  if (hasLowRise(a)) n = Math.max(n, clampN(a.lowRiseDays, 105, 30, 125) + 1);
   if (a.maTurn) n = Math.max(n, (maPeriod(a.maTurnPeriod) ?? 20) + 3);
-  if (a.priorDays) n = Math.max(n, a.priorDays + 2);
+  if (a.priorDays) n = Math.max(n, a.priorDays + clampN(a.priorEndDaysAgo, 1, 1, 20) + 2);
   if (a.lowestInDays) n = Math.max(n, a.lowestInDays + 1);
   if (a.highestInDays) n = Math.max(n, a.highestInDays + 1);
   if (hasLowCond(a)) n = Math.max(n, clampN(a.lowDays, 20, 2, 120) + 1);
@@ -105,6 +129,22 @@ const clampN = (v: unknown, d: number, lo: number, hi: number) => {
 };
 const hasLowCond = (a: HistArgs) => a.minFromLowPct != null || a.maxFromLowPct != null || a.minLowDaysAgo != null || a.maxLowDaysAgo != null;
 const hasHighCond = (a: HistArgs) => a.minFromHighPct != null || a.maxFromHighPct != null;
+const hasGapCond = (a: HistArgs) => a.minMaGapPct != null || a.maxMaGapPct != null;
+const hasLowRise = (a: HistArgs) => a.minLowRisePct != null || a.maxLowRisePct != null;
+
+/** 차례로 교차할 이평선들: 2~120일, 짧은 것부터, 중복 없이 2~4개. 아니면 null */
+export function maChain(v: unknown): number[] | null {
+  if (!Array.isArray(v)) return null;
+  const xs = [...new Set(v.map((x) => maPeriod(x)).filter((x): x is number => x != null))].sort((a, b) => a - b).slice(0, 4);
+  return xs.length >= 2 ? xs : null;
+}
+/** 이평선 간격 두 선: 1 = 종가. 빠른 선이 더 짧게 (기본 종가·20일) */
+export function gapPair(fast: unknown, slow: unknown): [number, number] {
+  const p = (v: unknown, d: number) => (Number(v) === 1 ? 1 : maPeriod(v) ?? d);
+  const f = p(fast, 1);
+  const s = p(slow, 20);
+  return f < s ? [f, s] : f > s ? [s, f] : [1, s === 1 ? 20 : s]; // 같은 선이면 종가와 비교
+}
 
 /** 로그 종가에 직선을 맞춘 기울기(하루 %)와 R² (0~1, 1이면 직선에 딱 붙어 움직임) */
 export function trendFit(closes: number[]): { slope: number; r2: number } {
@@ -230,22 +270,54 @@ export function applyHistory(series: Map<string, Series>, a: HistArgs): HistResu
   };
   const tests: ((s: Series, code: string) => boolean)[] = [];
 
-  if (a.maCross) {
+  /** f일선이 sl일선을 최근 w일 안(오늘 포함)에 그 방향으로 뚫었나 */
+  const crossed = (s: Series, f: number, sl: number, w: number, golden: boolean) => {
+    const t = s.A.length - 1;
+    for (let k = 0; k < w; k++) {
+      const x = t - k;
+      const d0 = ma(s.A, f, x - 1) - ma(s.A, sl, x - 1);
+      const d1 = ma(s.A, f, x) - ma(s.A, sl, x);
+      if (!Number.isFinite(d0) || !Number.isFinite(d1)) return false;
+      if (golden ? d0 <= 0 && d1 > 0 : d0 >= 0 && d1 < 0) return true;
+    }
+    return false;
+  };
+  const chain = maChain(a.maCrossList);
+  if (chain) {
+    // 이평선 여러 개 차례로 교차 (2026-12-14 '5,20,60일선 교차' 3번): 오늘 5 > 20 > 60 차례로 놓였고(데드는 반대), 그렇게 만든 교차 중 하나가 최근 w일 안.
+    // 반등 뒤 5×20과 20×60 교차는 보통 10~15거래일 떨어져 있어 '모두 w일 안'은 거의 없음 — 마지막 교차가 최근이면 '차례로 올라선 때'
+    const w = clampN(a.crossWithinDays, 5, 1, 10);
+    const golden = a.maCross !== "dead";
+    tests.push((s) => {
+      const t = s.A.length - 1;
+      const m = chain.map((k) => ma(s.A, k, t));
+      if (!m.every(Number.isFinite)) return false;
+      for (let i = 1; i < m.length; i++) if (golden ? !(m[i - 1] > m[i]) : !(m[i - 1] < m[i])) return false;
+      return chain.some((f, i) => i < chain.length - 1 && crossed(s, f, chain[i + 1], w, golden));
+    });
+    const order = chain.map((k) => `${k}일선`).join(golden ? " > " : " < ");
+    conds.push(`${order} 차례로 ${golden ? "올라섬" : "내려섬"} — 그 교차(${golden ? "골든" : "데드"}크로스) 중 마지막이 ${w === 1 ? "오늘" : `최근 ${w}거래일 안`}`);
+  } else if (a.maCross) {
     const [f, sl] = maPair(a.maFast, a.maSlow);
     const w = Math.min(10, Math.max(1, Math.round(Number(a.crossWithinDays) || 1)));
     const golden = a.maCross === "golden";
-    tests.push((s) => {
-      const t = s.A.length - 1;
-      for (let k = 0; k < w; k++) {
-        const x = t - k;
-        const d0 = ma(s.A, f, x - 1) - ma(s.A, sl, x - 1);
-        const d1 = ma(s.A, f, x) - ma(s.A, sl, x);
-        if (!Number.isFinite(d0) || !Number.isFinite(d1)) return false;
-        if (golden ? d0 <= 0 && d1 > 0 : d0 >= 0 && d1 < 0) return true;
-      }
-      return false;
-    });
+    tests.push((s) => crossed(s, f, sl, w, golden));
     conds.push(`${w === 1 ? "오늘" : `최근 ${w}일 안`} ${f}일선이 ${sl}일선을 ${golden ? "위로 뚫음(골든크로스)" : "아래로 뚫음(데드크로스)"}`);
+  }
+  if (hasGapCond(a)) {
+    // 이평선 간격 (2026-12-14 '9이평선 아래로 5이평선이 -20%') — 빠른 선 1이면 종가 (이격도)
+    const [f, sl] = gapPair(a.maGapFast, a.maGapSlow);
+    const c = col(`${f === 1 ? "종가" : `${f}일선`}/${sl}일선%`);
+    tests.push((s, code) => {
+      const t = s.A.length - 1;
+      const x = f === 1 ? s.A[t] : ma(s.A, f, t);
+      const y = ma(s.A, sl, t);
+      if (!Number.isFinite(x) || !Number.isFinite(y) || !(y > 0)) return false;
+      const g = (x / y - 1) * 100;
+      c.set(code, r1(g));
+      return (a.minMaGapPct == null || g >= a.minMaGapPct) && (a.maxMaGapPct == null || g <= a.maxMaGapPct);
+    });
+    conds.push(`오늘 ${f === 1 ? "종가가" : `${f}일선이`} ${sl}일선보다 ${range(a.minMaGapPct, a.maxMaGapPct)}`);
   }
   if (a.maTurn) {
     const k = maPeriod(a.maTurnPeriod) ?? 20;
@@ -260,15 +332,17 @@ export function applyHistory(series: Map<string, Series>, a: HistArgs): HistResu
   }
   if (a.priorDays && (a.minPriorReturnPct != null || a.maxPriorReturnPct != null)) {
     const n = Math.min(120, Math.max(1, Math.round(a.priorDays)));
+    // 앞 구간 끝: 1 = 어제(기본). 'N일 하락 후 M일 상승'이면 M거래일 전에서 끝나 뒤의 상승 M일과 겹치지 않게 (2026-12-14 기록)
+    const e = clampN(a.priorEndDaysAgo, 1, 1, 20);
     const col1 = col(`앞${n}일%`);
     tests.push((s, code) => {
       const t = s.A.length - 1;
-      if (t - 1 - n < 0) return false;
-      const r = (s.A[t - 1] / s.A[t - 1 - n] - 1) * 100;
+      if (t - e - n < 0) return false;
+      const r = (s.A[t - e] / s.A[t - e - n] - 1) * 100;
       col1.set(code, r1(r));
       return (a.minPriorReturnPct == null || r >= a.minPriorReturnPct) && (a.maxPriorReturnPct == null || r <= a.maxPriorReturnPct);
     });
-    conds.push(`어제까지 ${n}거래일 등락 ${range(a.minPriorReturnPct, a.maxPriorReturnPct)}`);
+    conds.push(`${e === 1 ? "어제까지" : `${e}거래일 전까지`} ${n}거래일 등락 ${range(a.minPriorReturnPct, a.maxPriorReturnPct)}`);
   }
   for (const [key, down] of [["priorDownStreak", true], ["priorUpStreak", false]] as const) {
     const v = a[key];
@@ -351,11 +425,11 @@ export function applyHistory(series: Map<string, Series>, a: HistArgs): HistResu
   dropCond(a.maxLowVsOpenPct, "장중 저가가 시가보다", "시가대비저가%", (s, t) => (s.l[t] / s.o[t] - 1) * 100);
   dropCond(a.maxCloseVsHighPct, "종가가 장중 고가보다", "고가대비종가%", (s, t) => (s.A[t] / s.h[t] - 1) * 100);
   // 꼬리 ÷ 몸통 배수 (몸통이 거의 없으면 꼬리가 있는 한 통과)
-  const ratioCond = (v: number | undefined, which: "lower" | "upper", label: string, colName: string) => {
+  const ratioCond = (v: number | undefined, which: "lower" | "upper", label: string, colName: string, back = 0) => {
     if (v == null || !(v > 0)) return;
     const c = col(colName);
     tests.push((s, code) => {
-      const t = s.A.length - 1;
+      const t = s.A.length - 1 - back;
       if (t < 1) return false;
       const x = shape(s, t);
       const wick = which === "lower" ? x.lower : x.upper;
@@ -368,6 +442,9 @@ export function applyHistory(series: Map<string, Series>, a: HistArgs): HistResu
   };
   ratioCond(a.minLowerWickToBody, "lower", "아랫꼬리", "아랫꼬리/몸통");
   ratioCond(a.minUpperWickToBody, "upper", "윗꼬리", "윗꼬리/몸통");
+  // 어제 봉 모양 (2026-12-14 '망치양봉 이후 양봉')
+  ratioCond(a.prevMinLowerWickToBody, "lower", "어제 아랫꼬리", "어제아랫꼬리/몸통", 1);
+  ratioCond(a.prevMinUpperWickToBody, "upper", "어제 윗꼬리", "어제윗꼬리/몸통", 1);
   if (a.minGapPct != null || a.maxGapPct != null) {
     const c = col("갭%");
     tests.push((s, code) => {
@@ -448,6 +525,54 @@ export function applyHistory(series: Map<string, Series>, a: HistArgs): HistResu
       return (a.minFromHighPct == null || p >= a.minFromHighPct) && (a.maxFromHighPct == null || p <= a.maxFromHighPct);
     });
     conds.push(`오늘 종가가 최근 ${n}거래일 최고가 대비 ${range(a.minFromHighPct, a.maxFromHighPct)}`);
+  }
+
+  // 저점 상승 (2026-12-14 '5개월 동안 저점이 10~50% 상승'): 최근 R일 최저가를 그 앞(최대 N일 전까지) 최저가와 비교 — 저점 자체가 올라갔나
+  if (hasLowRise(a)) {
+    const n = clampN(a.lowRiseDays, 105, 30, 125);
+    const rc = Math.min(clampN(a.lowRiseRecent, 20, 5, 60), n - 10);
+    const c = col("저점상승%");
+    tests.push((s, code) => {
+      const t = s.l.length - 1;
+      if (t - n + 1 < 0) return false;
+      const before = Math.min(...s.l.slice(t - n + 1, t - rc + 1).filter((v) => v > 0));
+      const recent = Math.min(...s.l.slice(t - rc + 1, t + 1).filter((v) => v > 0));
+      if (!(before > 0) || !Number.isFinite(before) || !(recent > 0) || !Number.isFinite(recent)) return false;
+      const p = (recent / before - 1) * 100;
+      c.set(code, r1(p));
+      return (a.minLowRisePct == null || p >= a.minLowRisePct) && (a.maxLowRisePct == null || p <= a.maxLowRisePct);
+    });
+    conds.push(`최근 ${rc}거래일 저점이 그 앞(최대 ${n}거래일 전까지) 저점보다 ${range(a.minLowRisePct, a.maxLowRisePct)} 높음`);
+  }
+  // FVG (2026-12-14 2번): 봉 3개 — 상승은 첫 봉 고가 < 셋째 봉 저가 (사이 빈 구간), 하락은 첫 봉 저가 > 셋째 봉 고가.
+  // 셋째 봉이 최근 N일 안, 기본은 그 뒤로 아직 그 구간을 다 메우지 않은 것 (상승: 이후 저가가 첫 봉 고가까지 안 내려옴)
+  if (a.fvg) {
+    const up = a.fvg === "bullish";
+    const w = clampN(a.fvgDays, 3, 1, 20);
+    const cs = col("FVG%");
+    const cd = col("FVG며칠전");
+    tests.push((s, code) => {
+      const t = s.A.length - 1;
+      for (let k = t; k >= Math.max(2, t - w + 1); k--) {
+        const lo = up ? s.h[k - 2] : s.h[k]; // 빈 구간 아래
+        const hi = up ? s.l[k] : s.l[k - 2]; // 빈 구간 위
+        if (!(lo > 0) || !(hi > lo)) continue;
+        const size = (hi / lo - 1) * 100;
+        if (a.minFvgPct != null && size < a.minFvgPct) continue;
+        if (!a.fvgFilledOk) {
+          let filled = false;
+          for (let j = k + 1; j <= t; j++) if (up ? s.l[j] <= lo : s.h[j] >= hi) filled = true;
+          if (filled) continue;
+        }
+        cs.set(code, r1(size));
+        cd.set(code, t - k);
+        return true;
+      }
+      return false;
+    });
+    conds.push(
+      `${up ? "상승" : "하락"} FVG — 봉 3개 중 첫 봉 ${up ? "고가와 셋째 봉 저가" : "저가와 셋째 봉 고가"} 사이 빈 구간${a.minFvgPct != null ? ` ${a.minFvgPct}% 이상` : ""}, 셋째 봉이 ${w === 1 ? "오늘" : `최근 ${w}거래일 안`}${a.fvgFilledOk ? "" : " · 아직 안 메움"}`,
+    );
   }
 
   // 봉 순서 (오래된 → 오늘)

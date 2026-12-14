@@ -3,6 +3,7 @@
 // 환경변수: GEMINI_API_KEY (필수, 여러 개면 쉼표로 이어서 — 앞이 우선), GEMINI_MODELS (선택, 쉼표 구분·앞이 우선).
 // GEMINI_MODELS가 없으면 모델 목록 API로 쓸 수 있는 Flash 계열을 찾아 최신순 체인을 만든다 (모델 이름이 자주 바뀌어서).
 import { describeToolStep, loadCtx, TOOL_DECLS, TOOL_IMPL, TOOL_TITLE, type ToolResult, type ToolStep } from "./tools";
+import { krxTradingDay } from "@/lib/market/krxCalendar";
 
 const BASE = "https://generativelanguage.googleapis.com/v1beta/models";
 
@@ -117,6 +118,13 @@ const SYSTEM = `너는 'daddystock' 국장 대시보드의 데이터 비서야. 
   · "음봉 음봉 양봉" → candleSeq "음음양" (봉 색은 시가 대비 종가. 전날보다 오르고 내린 건 changeSeq) · "음봉 음봉 음봉 양봉도지" → candleSeq "음음음도", candle bullish · "도지" → candleSeq 끝을 "도"로 · "마지막 양봉이 첫 음봉을 넘는" → seqBreaksFirst true
   · "2일 연속 하락 후 2일 연속 5~10% 상승"(날마다) → changeSeq "하하상상", seqUpMinPct 5, seqUpMaxPct 10
   · "장악형"·"상승 장악형" → engulfing bullish · "하락 장악형" → engulfing bearish
+  · "12일 하락 후 2일 전부터 상승" → priorDays 12, maxPriorReturnPct 0, priorEndDaysAgo 2, changeSeq "상상" · "20일 동안 -20% 하락 후 3일 연속 상승" → priorDays 20, maxPriorReturnPct -20, priorEndDaysAgo 3, changeSeq "상상상" (앞 하락 구간이 뒤 상승한 날들 바로 앞에서 끝나게. '하락 장세'처럼 폭을 안 말하면 maxPriorReturnPct 0. 오늘 하루만 오른 거면 priorEndDaysAgo 없이)
+  · "저점에서 [봉·패턴]"(저점에서 장악형, 저점에서 양봉 양봉) = 저점을 최근에 찍었다는 뜻 → lowDays 20, maxLowDaysAgo 3 + 그 봉 조건. minFromLowPct는 "저점에서 10% 상승"처럼 저점 대비 오른 폭을 말할 때만. "저점에서 5% 상승 장악형"처럼 % 바로 뒤에 봉 이름이 오면 그 봉의 오늘 등락 → minTodayChangePct 5
+  · "5,20,60일선 교차"·"5·9·20 이평선 교차"(세 선 이상) → maCrossList [5,20,60], crossWithinDays 5 (방향을 안 말하면 golden으로 찾고 답에 '5일선 > 20일선 > 60일선으로 차례로 올라섰고 마지막 교차가 최근 5거래일 안인 것 기준'이라고 밝혀)
+  · "5일선이 9일선보다 20% 아래" → maGapFast 5, maGapSlow 9, maxMaGapPct -20 · "20일선보다 10% 위"·"20일 이격도 110 이상" → maGapFast 1, maGapSlow 20, minMaGapPct 10 · "5일선과 20일선이 붙은(수렴)" → maGapFast 5, maGapSlow 20, minMaGapPct -2, maxMaGapPct 2
+  · "망치형 다음 양봉"·"어제 망치형" → prevMinLowerWickToBody 2 (+ 오늘 양봉이면 candle bullish)
+  · "FVG"·"공정가치갭" → fvg bullish ('하락 FVG'면 bearish), fvgDays 3 — 답에 '최근 3거래일 안에 생기고 아직 안 메운 상승 FVG 기준'이라고 밝혀
+  · "5개월 동안 저점이 10~50% 상승"·"저점이 높아진" (저점 자체가 올라감) → lowRiseDays 105, lowRiseRecent 20, minLowRisePct 10, maxLowRisePct 50 (1개월 ≈ 21거래일, 최대 125). '오늘 종가가 저점보다 X% 위'(minFromLowPct)와 다른 것
   · "6개월 동안 우상향"·"꾸준히 오른" → trend up, trendDays 125 (수익률만 보는 rank_period_returns 말고 이것) · "100일 이전부터 우상향이고 30~50% 상승" → trend up, trendDays 100 + periodDays 100, minPeriodReturnPct 30, maxPeriodReturnPct 50 · "큰 하락 없이" → maxDrawdownPct 15 · "정배열" → maAligned bull · "우하향" → trend down
 - 조건 검색으로 답할 때는 기준일 바로 다음에 '이렇게 찾았어요: …' 한 줄로 쓴 조건을 쉬운 말로 밝혀 (사용자가 맞게 이해됐는지 확인할 수 있게). 결과가 0개면 어느 조건이 까다로운지와 조금 느슨하게 한 조건을 제안해.
 - '이렇게 찾았어요'와 본문에는 **이번에 도구에 실제로 넣은 조건만** 써 (도구 결과의 conditions). 앞 대화에서 쓴 조건(예: 거래대금 50억)이나 넣지 않은 조건을 적지 마.
@@ -128,6 +136,7 @@ const SYSTEM = `너는 'daddystock' 국장 대시보드의 데이터 비서야. 
 - 숫자·조건은 **마지막 질문에 적힌 것만** 써. 앞 질문의 숫자(예: 앞에서 8%, 지금은 10%)를 가져오지 마. 답을 못 받은 앞 질문이 보이면 무시하고 마지막 질문에만 답해.
 - 이어지는 질문("그중 코스닥만", "4일로")은 [직전 조회]의 조건을 바꿔 다시 도구를 불러. [직전 조회]는 내부 메모라 답변에 절대 적지 마.
 - 질문 끝의 [지금 화면: …]은 사용자가 보고 있는 종목이야. "이거", "이 종목", 이름 없는 질문이면 그 종목으로 조회해. 이 메모도 답변에 적지 마.
+- [자료 기준: …]이 붙어 있으면 최신 자료가 오늘 것이 아니야. 그날 일은 '오늘'이 아니라 날짜('12/11')로 말해. 이 메모도 답변에 적지 마.
 - 도구 이름(screen_stocks 같은 영문)이나 매개변수는 사용자에게 말하지 마. "조건을 겹쳐 찾아볼까요?"처럼 쉬운 말로.
 - 생각(thinking)도 한국어로 해. 질문을 어떻게 이해했는지, 어떤 조건으로 무엇을 찾을지, 결과에서 무엇이 눈에 띄는지 순서대로.`;
 
@@ -428,6 +437,9 @@ export async function ask(history: ChatTurn[], opts: { model?: string; onStep?: 
   const stockMemo = opts.context?.stock
     ? `\n[지금 화면: 종목 ${opts.context.stock.name ?? ""}(${opts.context.stock.code})]`
     : "";
+  const tradeQ = tradeQuestion(history); // 거래대금 조건 판정용 ('네'면 바로 앞 제안까지)
+  const latestDd = await loadCtx().then((c) => c.days.at(-1)?.basDd ?? "", () => "");
+  const dateInfo = dataDateInfo(latestDd, new Date(), krxTradingDay().open);
   const contents: Content[] = turns.map((t, i) => ({
     role: t.role === "user" ? "user" : "model",
     parts: [
@@ -436,7 +448,7 @@ export async function ask(history: ChatTurn[], opts: { model?: string; onStep?: 
           t.role === "assistant" && t.lastQuery
             ? `${t.text}\n[직전 조회: ${t.lastQuery}]`
             : i === turns.length - 1 && t.role === "user"
-              ? `${t.text}${stockMemo}` // 이번 질문에만 화면 메모
+              ? `${t.text}${stockMemo}${dateInfo?.memo ?? ""}` // 이번 질문에만 화면·자료 기준 메모
               : t.text,
       },
     ],
@@ -496,7 +508,7 @@ export async function ask(history: ChatTurn[], opts: { model?: string; onStep?: 
             .filter((p) => !p.thought)
             .map((p) => p.text ?? "")
             .join("")
-            .replace(/\s*\[(?:직전 조회|지금 화면):[\s\S]*$/, "")
+            .replace(/\s*\[(?:직전 조회|지금 화면|자료 기준):[\s\S]*$/, "")
             .trim();
           // 데이터 질문인데 조회 없이 숫자로 답하려 하면 한 번 되돌려 조회부터 하게 (2026-12-12 검토: 근거 없는 숫자)
           if (needsLookup(lastQ, text, callLog.length) && !nudged) {
@@ -507,13 +519,15 @@ export async function ask(history: ChatTurn[], opts: { model?: string; onStep?: 
           }
           await chain;
           const dds = [...results.values()].map((r) => (r.data as { basDd?: unknown } | null)?.basDd).filter((d): d is string => typeof d === "string");
-          return { text: fixFoundLine(tidyAnswer(fixDateHeader(text, dds)), lastConds) || "답을 만들지 못했어요. 다르게 물어봐 주세요.", cards, lastQuery, model, tokens, steps, elapsedMs: Date.now() - started, basDd: lastDd ?? ctx.days.at(-1)?.basDd, conditions: lastConds ?? undefined, calls: callLog };
+          const usedDd = lastDd ?? ctx.days.at(-1)?.basDd;
+          const dated = addDataNote(fixDateHeader(text, dds), usedDd === latestDd ? dateInfo : null);
+          return { text: fixFoundLine(tidyAnswer(dated), lastConds) || "답을 만들지 못했어요. 다르게 물어봐 주세요.", cards, lastQuery, model, tokens, steps, elapsedMs: Date.now() - started, basDd: lastDd ?? ctx.days.at(-1)?.basDd, conditions: lastConds ?? undefined, calls: callLog };
         }
         convo.push(content); // 모델 응답 그대로 (서명 등 포함)
         const responses: Part[] = [];
         for (const p of calls) {
           const { name, args: rawArgs = {} } = p.functionCall!;
-          const args = stripUnaskedTradeValue(name, rawArgs, lastQ);
+          const args = stripUnaskedTradeValue(name, rawArgs, tradeQ);
           const impl = TOOL_IMPL[name];
           const sig = `${name} ${JSON.stringify(args, Object.keys(args).sort())}`;
           const again = results.get(sig);
@@ -593,6 +607,44 @@ const TRADE_KEYS = ["minTradeValueEok", "minAvgTradeValueEok"] as const;
 // '거래대금'을 말한 질문만 — '2거래일', '거래량 3배', '외국인 순매수 10억'은 거래대금 제한이 아님 (질문 해석 원칙)
 const TRADE_WORDS = /거래\s*대금|대금|거래액|거래가?\s*(많|적|활발|큰|크)|활발|유동성/;
 const NARROW_WORDS = /그\s?중|이\s?중|여기서|거기서|그 결과|위 결과|이 종목들/;
+
+const AFFIRM = /^(네|넵|예|응|어|그래|좋아|ㅇㅇ|ㅇㅋ|오케이|ok|부탁|해\s?줘|그렇게|붙여)/i;
+/** 거래대금 판정에 쓸 말: 짧은 '네·응·좋아요'면 바로 앞 답의 끝(제안)까지 함께 본다
+ *  (2026-12-14 아버지 기록: '거래대금 조건을 붙여 볼까요?' → '네' 에서 서버가 조건을 빼 '반영되지 않아'라고 답함) */
+export function tradeQuestion(history: { role: string; text: string }[]): string {
+  const q = (history.at(-1)?.text ?? "").trim();
+  const prev = history.at(-2);
+  return prev?.role === "assistant" && q.length <= 12 && AFFIRM.test(q) ? `${q} ${prev.text.slice(-200)}` : q;
+}
+
+const WD = "일월화수목금토";
+const ddDay = (dd: string) => WD[new Date(`${dd.slice(0, 4)}-${dd.slice(4, 6)}-${dd.slice(6, 8)}T00:00:00Z`).getUTCDay()];
+const ddMd = (dd: string) => `${Number(dd.slice(4, 6))}/${Number(dd.slice(6, 8))}`;
+/** 자료 기준일이 오늘이 아닐 때: AI에 주는 메모(그날을 '오늘'이라 하지 않게) + 개장일 장 시작 뒤면 답에 붙일 안내 한 줄
+ *  (2026-12-14 아버지 기록: 월요일 18:23 '오늘 갭상승'에 금요일 자료로 "오늘 시장 전체에서…"라고 답함 — 저녁 수집은 18~19시대) */
+export function dataDateInfo(basDd: string, now: Date, todayOpen: boolean): { dd: string; memo: string; note: string | null } | null {
+  const k = new Date(now.getTime() + 9 * 3600_000);
+  const today = k.toISOString().slice(0, 10).replace(/-/g, "");
+  if (!/^\d{8}$/.test(basDd) || basDd >= today) return null;
+  const mins = k.getUTCHours() * 60 + k.getUTCMinutes();
+  const was = `지금은 ${ddMd(basDd)}(${ddDay(basDd)}) 마감 자료예요.`;
+  const note = !todayOpen || mins < 9 * 60 ? null : mins < 20 * 60 ? `오늘(${ddMd(today)}) 장 자료는 저녁 7시쯤 들어와요. ${was}` : `오늘(${ddMd(today)}) 장 자료가 아직 안 들어왔어요. ${was}`;
+  const memo = `\n[자료 기준: ${ddMd(basDd)}(${ddDay(basDd)}) 마감. 오늘은 ${ddMd(today)}(${ddDay(today)})라서 답에서 그날을 '오늘'이라고 하지 말고 '${ddMd(basDd)}'처럼 날짜로 말해]`;
+  return { dd: basDd, memo, note };
+}
+/** 머리말 'O월 O일 마감 기준'에 요일을 붙이고, 안내가 있으면 그 줄 바로 아래에 */
+export function addDataNote(text: string, info: { dd: string; note: string | null } | null): string {
+  if (!info) return text;
+  const md = `${Number(info.dd.slice(4, 6))}월 ${Number(info.dd.slice(6, 8))}일`;
+  const re = new RegExp(`${Number(info.dd.slice(4, 6))}월\\s*${Number(info.dd.slice(6, 8))}일(?!\\()(\\s*마감\\s*기준)`);
+  if (!re.test(text)) return text;
+  const out = text.replace(re, `${md}(${ddDay(info.dd)})$1`);
+  if (!info.note) return out;
+  const lines = out.split("\n");
+  const i = lines.findIndex((l) => /마감\s*기준/.test(l));
+  lines.splice(i + 1, 0, info.note);
+  return lines.join("\n");
+}
 
 /** 질문에 거래대금 말이 없는데 AI가 붙인 거래대금 조건은 뺌 (2026-12-12: 평가 8건 중 4건, 아버지 질문에도 앞 질문의 '50억'이 계속 붙음).
  *  '그중·여기서'처럼 앞 결과를 좁히는 질문은 앞 조건을 이어 쓰는 거라 그대로 둠. 기간 순위의 기본 10억은 도구 안 기본값이라 여기서 안 건드림 */

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { KrxDailyRow } from "@/lib/krx/openapi";
 import type { FlowSnapshot } from "@/lib/krx/flows";
-import { clampPeriod, describeToolStep, fixScreenArgs, TOOL_DECLS, TOOL_IMPL, type Ctx } from "./tools";
+import { clampPeriod, describeToolStep, fixScreenArgs, TOOL_DECLS, TOOL_IMPL, withPriorEnd, type Ctx } from "./tools";
 
 const row = (code: string, name: string, changePct: number, close = 10000): KrxDailyRow => ({
   market: "KOSPI", code, name, close, change: 0, changePct, sector: "", open: close, high: close, low: close, tradeValue: 5e9,
@@ -198,5 +198,27 @@ describe("검색 엔진 회귀 (고정 데이터)", () => {
     const d = (await TOOL_IMPL.get_stock(c2, { query: "분할주" })).data as { returns: Record<string, number | null> };
     expect(d.returns["5일%"]).toBe(0);
     expect(d.returns["20일%"]).toBe(0);
+    // 최근 장중 최고·최저가도 지금 가격 단위로 (2026-12-14 '20거래일 중 최저가')
+    const hl = (d as unknown as { recentHighLow: Record<string, { 최저가: number; 최고가: number } | null> }).recentHighLow;
+    expect(hl["20거래일"]).toMatchObject({ 최저가: 10_000, 최고가: 10_000 });
+  });
+});
+
+describe("2026-12-14 아버지 기록", () => {
+  it("오늘 등락에 최소만 주면 '5% 이상' ('5% ~ …%'로 나오던 것)", async () => {
+    const r = (await TOOL_IMPL.screen_stocks(ctx, { minTodayChangePct: 2 })).data as { conditions: string[] };
+    expect(r.conditions).toContain("오늘 등락 2% 이상");
+    const r2 = (await TOOL_IMPL.screen_stocks(ctx, { maxTodayChangePct: -1 })).data as { conditions: string[] };
+    expect(r2.conditions).toContain("오늘 등락 -1% 이하");
+  });
+  it("'N일 하락 후 M일 연속 상승'에 앞 구간 끝을 안 주면 채움", () => {
+    expect(withPriorEnd({ priorDays: 20, maxPriorReturnPct: -20, priceDirection: "up", priceDays: 3 })).toMatchObject({ priorEndDaysAgo: 3 });
+    expect(withPriorEnd({ priorDays: 12, maxPriorReturnPct: 0, changeSeq: "상상" })).toMatchObject({ priorEndDaysAgo: 2 });
+    const today = { priorDays: 5, maxPriorReturnPct: -20, minTodayChangePct: 5 };
+    expect(withPriorEnd(today)).toBe(today); // 오늘 하루면 그대로 (어제까지)
+    const mixed = { priorDays: 5, maxPriorReturnPct: -5, changeSeq: "하상" };
+    expect(withPriorEnd(mixed)).toBe(mixed);
+    const given = { priorDays: 5, priorEndDaysAgo: 1, changeSeq: "상상" };
+    expect(withPriorEnd(given)).toBe(given);
   });
 });

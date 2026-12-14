@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { __test, fixDateHeader, fixFoundLine, needsLookup, stripUnaskedTradeValue, tidyAnswer, timeoutText } from "./gemini";
+import { __test, addDataNote, dataDateInfo, fixDateHeader, fixFoundLine, needsLookup, stripUnaskedTradeValue, tidyAnswer, timeoutText, tradeQuestion } from "./gemini";
 
 describe("Gemini 모델 자동 선택", () => {
   it("정식 Flash·Flash-Lite만 고르고 미리보기·특수 모델은 뺀다", () => {
@@ -92,5 +92,37 @@ describe("조회 없이 숫자로 답하기 막기 (2026-12-12 검토)", () => {
     expect(needsLookup("5% 넘게 오른 종목", "합쳐서 5%인가요, 매일 5%인가요?", 0)).toBe(false);
     expect(needsLookup("안녕", "안녕하세요! 무엇을 찾아 드릴까요?", 0)).toBe(false);
     expect(needsLookup("이거 어떻게 써?", "종목 이름이나 조건을 말로 물어보시면 돼요. 예를 들어 3일 연속 오른 종목처럼요.", 0)).toBe(false);
+  });
+});
+
+describe("2026-12-14 아버지 기록", () => {
+  it("'거래대금 조건을 붙여 볼까요?' → '네'면 거래대금 조건을 살림", () => {
+    const h = [
+      { role: "user", text: "갭 상승" },
+      { role: "assistant", text: "12월 11일 마감 기준 … 거래가 적은 종목이 많아요. 거래대금 조건을 붙여 볼까요?" },
+      { role: "user", text: "네" },
+    ];
+    const q = tradeQuestion(h);
+    expect(stripUnaskedTradeValue("screen_stocks", { minGapPct: 3, minTradeValueEok: 10 }, q)).toEqual({ minGapPct: 3, minTradeValueEok: 10 });
+    expect(tradeQuestion([{ role: "assistant", text: "거래대금 조건을 붙여 볼까요?" }, { role: "user", text: "네 그런데 코스닥만 3일 연속 상승한 종목으로 바꿔줘" }])).toBe("네 그런데 코스닥만 3일 연속 상승한 종목으로 바꿔줘"); // 긴 말은 그대로
+    expect(tradeQuestion([{ role: "user", text: "갭 상승" }])).toBe("갭 상승");
+  });
+
+  it("자료가 오늘 것이 아니면: AI 메모 + 개장일 장 시작 뒤엔 안내 한 줄, 머리말에 요일", () => {
+    const mon1823 = new Date("2026-12-14T18:23:00+09:00");
+    const info = dataDateInfo("20261211", mon1823, true)!;
+    expect(info.note).toBe("오늘(12/14) 장 자료는 저녁 7시쯤 들어와요. 지금은 12/11(금) 마감 자료예요.");
+    expect(info.memo).toContain("[자료 기준: 12/11(금) 마감. 오늘은 12/14(월)");
+    const text = "12월 11일 마감 기준\n\n이렇게 찾았어요: 시가 갭 1% 이상";
+    expect(addDataNote(text, info)).toBe("12월 11일(금) 마감 기준\n오늘(12/14) 장 자료는 저녁 7시쯤 들어와요. 지금은 12/11(금) 마감 자료예요.\n\n이렇게 찾았어요: 시가 갭 1% 이상");
+    expect(addDataNote("12월 11일 마감 기준이에요.", info).startsWith("12월 11일(금) 마감 기준이에요.\n오늘(12/14)")).toBe(true);
+    // 일요일: 안내 없이 요일만 / 장 전: 안내 없음 / 오늘 자료면 아무것도
+    const sun = dataDateInfo("20261211", new Date("2026-12-13T21:00:00+09:00"), false)!;
+    expect(sun.note).toBeNull();
+    expect(addDataNote(text, sun).split("\n")[0]).toBe("12월 11일(금) 마감 기준");
+    expect(dataDateInfo("20261211", new Date("2026-12-14T08:00:00+09:00"), true)?.note).toBeNull();
+    expect(dataDateInfo("20261214", new Date("2026-12-14T20:00:00+09:00"), true)).toBeNull();
+    expect(dataDateInfo("20261211", new Date("2026-12-14T21:00:00+09:00"), true)?.note).toContain("아직 안 들어왔어요");
+    expect(addDataNote("헤더 없는 되묻기?", info)).toBe("헤더 없는 되묻기?");
   });
 });

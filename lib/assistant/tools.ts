@@ -297,6 +297,19 @@ async function stock(ctx: Ctx, a: Record<string, unknown>): Promise<ToolResult> 
   const { map: dmap } = await derivedMapOf(ctx);
   const d = dmap.get(row.code);
   const m = (await metaOf(ctx))?.rows[row.code];
+  // 최근 N거래일 장중 최고가·최저가와 그날 (2026-12-14 '20거래일 중 최저가'에 답을 못 하던 것) — 분할이 있어도 지금 가격 단위로
+  const rangeOf = (n: number) => {
+    if (series.length < n) return null;
+    let hi = -Infinity, lo = Infinity, hiDd = "", loDd = "";
+    for (let i = series.length - n; i < series.length; i++) {
+      const f = closes[i] / series[i].r.close;
+      const h = (series[i].r.high || series[i].r.close) * f;
+      const l = (series[i].r.low || series[i].r.close) * f;
+      if (h >= hi) [hi, hiDd] = [h, series[i].dd];
+      if (l <= lo) [lo, loDd] = [l, series[i].dd];
+    }
+    return { 최고가: Math.round(hi), 최고가날: hiDd, 최저가: Math.round(lo), 최저가날: loDd, 최저가대비지금: `${r1((row.close / lo - 1) * 100)}%`, 최고가대비지금: `${r1((row.close / hi - 1) * 100)}%` };
+  };
   const flows20 = ctx.flowsUntil ? await ctx.flowsUntil(20) : ctx.flows;
   const sum20 = (k: "individual" | "foreign" | "institution") => eokNum(flows20.reduce((acc, f) => acc + (f.rows.find((x) => x.code === row.code)?.[k]?.[0] ?? 0), 0));
   return {
@@ -327,6 +340,7 @@ async function stock(ctx: Ctx, a: Record<string, unknown>): Promise<ToolResult> 
       returns: { "5일%": closes.length > 5 ? r1((row.close / closes.at(-6)! - 1) * 100) : null, "20일%": closes.length > 20 ? r1((row.close / closes.at(-21)! - 1) * 100) : null },
       vsMovingAvg: { "5일선%": ma(5) ? r1((row.close / ma(5)! - 1) * 100) : null, "20일선%": ma(20) ? r1((row.close / ma(20)! - 1) * 100) : null },
       volatility20dPct: r2(vol20),
+      recentHighLow: { "5거래일": rangeOf(5), "20거래일": rangeOf(20) }, // 장중 최고가·최저가와 그날 (오늘 포함)
       recentDays: table(["날짜", "시가", "고가", "저가", "종가", "등락%"], series.slice(-6).map((e) => [e.dd, e.r.open ?? null, e.r.high ?? null, e.r.low ?? null, e.r.close, e.r.changePct])),
       investorNetBuyEok: table(["날짜", "개인", "외국인", "기관"], ctx.flows.map((f, i) => [f.basDd, eokNum(inv.개인[i]), eokNum(inv.외국인[i]), eokNum(inv.기관[i])])),
       investorStreak: { 개인: signStreak(inv.개인), 외국인: signStreak(inv.외국인), 기관: signStreak(inv.기관) }, // +순매수/−순매도 연속 일수 (최근 6일 안)
@@ -376,7 +390,8 @@ function summary(ctx: Ctx): ToolResult {
 
 /** AI가 서로 모순된 조건을 줄 때 바로잡기 — '3일 연속 떨어지다가 오늘 5% 넘게 오른' 을 '정확히 3일 연속 하락 중(오늘 포함)' + '오늘 상승' 으로 보내
  *  늘 0개가 나오던 것 (2026-12-10 기록). 오늘 방향이 반대면 '어제까지 N일 연속'으로 읽는다. */
-export function fixScreenArgs(a: Record<string, unknown>): Record<string, unknown> {
+export function fixScreenArgs(input: Record<string, unknown>): Record<string, unknown> {
+  const a = withPriorEnd(input);
   const n = Number(a.priceDays);
   if (!a.priceDirection || !Number.isFinite(n) || n < 1) return a;
   const min = Number(a.minTodayChangePct);
@@ -389,6 +404,14 @@ export function fixScreenArgs(a: Record<string, unknown>): Record<string, unknow
   void _d;
   void _n;
   return { ...rest, [key]: a[key] ?? n };
+}
+
+/** 'N일 하락 후 M일 연속 상승'인데 앞 구간 끝(priorEndDaysAgo)을 안 줬으면, 뒤의 연속 상승 M일(2일 이상)과 겹치지 않게 채움 (2026-12-14 기록) */
+export function withPriorEnd(a: Record<string, unknown>): Record<string, unknown> {
+  if (a.priorDays == null || a.priorEndDaysAgo != null) return a;
+  const seq = typeof a.changeSeq === "string" ? a.changeSeq.replace(/\s/g, "") : "";
+  const m = a.priceDirection === "up" && Number(a.priceDays) >= 2 ? Math.round(Number(a.priceDays)) : /^상{2,}$/.test(seq) ? seq.length : 0;
+  return m >= 2 ? { ...a, priorEndDaysAgo: Math.min(20, m) } : a;
 }
 
 /** 여러 조건을 겹쳐 거르는 만능 검색 (모든 조건 AND) */
@@ -581,6 +604,22 @@ async function screen(ctx: Ctx, input: Record<string, unknown>): Promise<ToolRes
     minTrendFit: num(a.minTrendFit) ?? undefined,
     maxDrawdownPct: num(a.maxDrawdownPct) ?? undefined,
     maAligned: a.maAligned === "bull" || a.maAligned === "bear" ? a.maAligned : undefined,
+    priorEndDaysAgo: num(a.priorEndDaysAgo) ?? undefined,
+    maCrossList: Array.isArray(a.maCrossList) ? (a.maCrossList as unknown[]).map(Number) : undefined,
+    maGapFast: num(a.maGapFast) ?? undefined,
+    maGapSlow: num(a.maGapSlow) ?? undefined,
+    minMaGapPct: num(a.minMaGapPct) ?? undefined,
+    maxMaGapPct: num(a.maxMaGapPct) ?? undefined,
+    prevMinLowerWickToBody: num(a.prevMinLowerWickToBody) ?? undefined,
+    prevMinUpperWickToBody: num(a.prevMinUpperWickToBody) ?? undefined,
+    fvg: a.fvg === "bullish" || a.fvg === "bearish" ? a.fvg : undefined,
+    fvgDays: num(a.fvgDays) ?? undefined,
+    fvgFilledOk: a.fvgFilledOk === true || undefined,
+    minFvgPct: num(a.minFvgPct) ?? undefined,
+    lowRiseDays: num(a.lowRiseDays) ?? undefined,
+    lowRiseRecent: num(a.lowRiseRecent) ?? undefined,
+    minLowRisePct: num(a.minLowRisePct) ?? undefined,
+    maxLowRisePct: num(a.maxLowRisePct) ?? undefined,
   };
   const extraCols = new Map<string, Map<string, number>>();
   if (needsHistory(h)) {
@@ -624,7 +663,7 @@ async function screen(ctx: Ctx, input: Record<string, unknown>): Promise<ToolRes
   const maxT = num(a.maxTodayChangePct);
   if (minT != null || maxT != null) {
     keep(new Set(last.filter((r) => (minT == null || r.changePct >= minT) && (maxT == null || r.changePct <= maxT)).map((r) => r.code)));
-    conds.push(`오늘 등락 ${minT ?? "…"}% ~ ${maxT ?? "…"}%`);
+    conds.push(`오늘 등락 ${minT != null && maxT != null ? `${minT}% ~ ${maxT}%` : minT != null ? `${minT}% 이상` : `${maxT}% 이하`}`);
   }
 
   const per = (code: string, market: KrxMarket) => pc?.byKey.get(`${market}:${code}`);
@@ -1148,6 +1187,7 @@ export const TOOL_DECLS = [
         maTurn: S("STRING", "이평선 방향 전환: up 내리다 고개 듦, down 오르다 꺾임", { enum: ["up", "down"] }),
         maTurnPeriod: S("INTEGER", "방향 전환 이평선 (2~120일; 기본 20)"),
         priorDays: S("INTEGER", "어제까지 N거래일 (오늘 제외) — 'N일 동안 X% 하락 후 오늘…'"),
+        priorEndDaysAgo: S("INTEGER", "priorDays 구간이 끝나는 날: 1 어제(기본), M = M거래일 전 — 'N일 하락 후 M일 (연속) 상승'이면 M (뒤의 M일과 겹치지 않게)"),
         minPriorReturnPct: S("NUMBER", "어제까지 N거래일 등락 최소 %"),
         maxPriorReturnPct: N,
         priorDownStreak: S("INTEGER", "어제까지 N일 이상 연속 하락"),
@@ -1197,6 +1237,21 @@ export const TOOL_DECLS = [
         minTrendFit: S("NUMBER", "꾸준함 최소 0~100 (기본 70, '아주 꾸준히' → 85)"),
         maxDrawdownPct: S("NUMBER", "그 기간 고점 대비 최대 하락폭 % 이하 (양수, '큰 하락 없이' → 15)"),
         maAligned: S("STRING", "이평선 정배열 bull(종가>5>20>60>120일) / 역배열 bear", { enum: ["bull", "bear"] }),
+        maCrossList: S("ARRAY", "이평선 3개 이상 차례로 교차 (예 [5,20,60] → 오늘 5>20>60일선 차례로 놓였고 그 교차 중 마지막이 crossWithinDays(기본 5) 안; maCross dead면 반대)", { items: { type: "INTEGER" } }),
+        maGapFast: S("INTEGER", "이평선 간격의 빠른 선: 1 종가(이격도), 2~120 이평선"),
+        maGapSlow: S("INTEGER", "이평선 간격의 느린 선 (2~120; 기본 20)"),
+        minMaGapPct: S("NUMBER", "(빠른 선 ÷ 느린 선 − 1) × 100 최소"),
+        maxMaGapPct: S("NUMBER", "같은 값 최대 ('5일선이 9일선보다 20% 아래' → -20)"),
+        prevMinLowerWickToBody: S("NUMBER", "어제 아랫꼬리가 몸통의 N배 이상 (어제 망치형)"),
+        prevMinUpperWickToBody: S("NUMBER", "어제 윗꼬리가 몸통의 N배 이상"),
+        fvg: S("STRING", "FVG(봉 3개 사이 빈 구간): bullish 상승(첫 봉 고가 < 셋째 봉 저가), bearish 하락", { enum: ["bullish", "bearish"] }),
+        fvgDays: S("INTEGER", "FVG 셋째 봉이 오늘 포함 최근 N거래일 안 (기본 3)"),
+        fvgFilledOk: S("BOOLEAN", "true면 그 뒤에 빈 구간을 메운 것도 포함 (기본은 아직 안 메운 것만)"),
+        minFvgPct: S("NUMBER", "FVG 빈 구간 크기 최소 %"),
+        lowRiseDays: S("INTEGER", "저점 상승 비교 전체 기간: 오늘 포함 최근 N거래일 (30~125, 기본 105 ≈ 5개월; 1개월 ≈ 21)"),
+        lowRiseRecent: S("INTEGER", "그중 '최근 저점' 기간 (5~60, 기본 20) — 앞 나머지 기간의 저점과 비교"),
+        minLowRisePct: S("NUMBER", "최근 저점이 앞 기간 저점보다 N% 이상 높음 ('5개월 동안 저점이 10~50% 상승' → 10)"),
+        maxLowRisePct: N,
         market: MARKET,
         ml: ML,
         sortBy: S("STRING", "정렬 (기본 changeDesc 오늘 상승률)", {

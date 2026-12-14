@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { KrxDailyRow } from "@/lib/krx/openapi";
-import { adjustedCloses, applyFlows, applyHistory, buildSeries, flowSortValue, maPair, maxDrawdown, normSeq, trendFit } from "./historyConds";
+import { adjustedCloses, applyFlows, applyHistory, buildSeries, flowSortValue, gapPair, historyDaysNeeded, maChain, maPair, maxDrawdown, normSeq, trendFit } from "./historyConds";
 
 /** 종가 배열 → 일봉 스냅샷들 (시가 = 전날 종가, 고가·저가 = 종가 ±1%) */
 function days(series: Record<string, number[]>, extra: Record<string, Partial<KrxDailyRow>[]> = {}) {
@@ -205,5 +205,79 @@ describe("만능 검색 이력 조건", () => {
     const A = adjustedCloses([50_000, 50_000, 10_000], [0, 0, 0]);
     expect(A).toEqual([10_000, 10_000, 10_000]);
     expect((A[2] / A[0] - 1) * 100).toBe(0);
+  });
+});
+
+describe("2026-12-14 아버지 기록에서 나온 조건", () => {
+  it("N일 하락 후 M일 상승: 앞 구간이 M거래일 전에서 끝남 (뒤 상승과 안 겹침)", () => {
+    const c = [...Array.from({ length: 21 }, (_, i) => 100 - 1.25 * i), 80, 86, 92]; // 20일 -25% 뒤 3일 상승
+    const d = days({ A: c });
+    expect(run(d, { priorDays: 20, maxPriorReturnPct: -20, priorEndDaysAgo: 3 }).keep.has("A")).toBe(true);
+    expect(run(d, { priorDays: 20, maxPriorReturnPct: -20 }).keep.has("A")).toBe(false); // 어제까지면 상승 이틀이 섞여 -11.8%
+    expect(run(d, { priorDays: 20, maxPriorReturnPct: -20, priorEndDaysAgo: 3 }).conds[0]).toBe("3거래일 전까지 20거래일 등락 -20% 이하");
+    expect(historyDaysNeeded({ priorDays: 20, maxPriorReturnPct: -20, priorEndDaysAgo: 3 })).toBe(25);
+  });
+
+  it("이평선 여러 개 차례로 교차: 오늘 5 > 20 > 60이고 마지막 교차가 최근", () => {
+    const v = (k: number) => {
+      const c: number[] = [];
+      let x = 100;
+      for (let i = 0; i < 80; i++) {
+        c.push(x);
+        x *= 0.995;
+      }
+      for (let i = 0; i < k; i++) c.push((x *= 1.02));
+      return c;
+    };
+    const a = { maCross: "golden" as const, maCrossList: [60, 5, 20], crossWithinDays: 5 };
+    expect(run(days({ A: v(16) }), a).keep.has("A")).toBe(true); // 20일선이 60일선을 막 넘음
+    expect(run(days({ A: v(10) }), a).keep.has("A")).toBe(false); // 아직 20일선 < 60일선
+    expect(run(days({ A: v(16) }), a).conds[0]).toBe("5일선 > 20일선 > 60일선 차례로 올라섬 — 그 교차(골든크로스) 중 마지막이 최근 5거래일 안");
+    expect(maChain([5])).toBeNull();
+    expect(maChain([20, 5, 5, 1, 60])).toEqual([5, 20, 60]);
+  });
+
+  it("이평선 간격: 5일선이 9일선보다 N% / 1이면 종가 (이격도)", () => {
+    const d = days({ A: [...Array(20).fill(100), ...Array(5).fill(70)], B: Array(25).fill(100) });
+    const r = run(d, { maGapFast: 5, maGapSlow: 9, maxMaGapPct: -15 });
+    expect([...r.keep]).toEqual(["A"]); // 70 ÷ 83.3 → -16%
+    expect(r.extra.get("5일선/9일선%")?.get("A")).toBe(-16);
+    expect(run(d, { maGapFast: 5, maGapSlow: 9, maxMaGapPct: -20 }).keep.size).toBe(0);
+    expect(run(d, { maGapFast: 1, maGapSlow: 20, maxMaGapPct: -20 }).conds[0]).toBe("오늘 종가가 20일선보다 -20% 이하");
+    expect(gapPair(20, 1)).toEqual([1, 20]);
+    expect(gapPair(9, 5)).toEqual([5, 9]);
+    expect(gapPair(20, 20)).toEqual([1, 20]);
+  });
+
+  it("어제 망치형 (어제 아랫꼬리 ÷ 몸통)", () => {
+    const c = [100, 100, 100, 101, 103];
+    const d = days({ A: c, B: c }, { A: [{}, {}, {}, { low: 95 }, {}] }); // 어제 시가 100·종가 101·저가 95 → 꼬리 5배
+    const r = run(d, { prevMinLowerWickToBody: 2, candle: "bullish" });
+    expect([...r.keep]).toEqual(["A"]);
+    expect(r.conds).toContain("어제 아랫꼬리가 몸통의 2배 이상");
+  });
+
+  it("FVG: 첫 봉 고가 < 셋째 봉 저가, 기본은 아직 안 메운 것만", () => {
+    const fresh = days({ A: [...Array(10).fill(100), 105, 110] }); // 고가 101 < 저가 108.9
+    const r = run(fresh, { fvg: "bullish" });
+    expect(r.keep.has("A")).toBe(true);
+    expect(r.extra.get("FVG%")?.get("A")).toBe(7.8);
+    expect(r.extra.get("FVG며칠전")?.get("A")).toBe(0);
+    const filled = days({ A: [...Array(10).fill(100), 105, 110, 100] }); // 다음 날 100으로 내려와 메움
+    expect(run(filled, { fvg: "bullish" }).keep.has("A")).toBe(false);
+    expect(run(filled, { fvg: "bullish", fvgFilledOk: true }).keep.has("A")).toBe(true);
+    expect(run(fresh, { fvg: "bearish" }).keep.has("A")).toBe(false);
+    expect(run(fresh, { fvg: "bullish", minFvgPct: 10 }).keep.has("A")).toBe(false);
+  });
+
+  it("저점 상승: 최근 20일 저점이 그 앞(5개월 안) 저점보다 X% 높음 — 오늘 종가가 저점보다 오른 폭과 다름", () => {
+    const up = [...Array(40).fill(100), 90, ...Array(44).fill(100), ...Array(21).fill(115)]; // 앞 저점 89.1, 최근 저점 113.85
+    const flat = Array(106).fill(100);
+    const d = days({ A: up, B: flat });
+    const r = run(d, { minLowRisePct: 10, maxLowRisePct: 50 });
+    expect([...r.keep]).toEqual(["A"]);
+    expect(r.extra.get("저점상승%")?.get("A")).toBe(27.8);
+    expect(r.conds[0]).toBe("최근 20거래일 저점이 그 앞(최대 105거래일 전까지) 저점보다 10%~50% 높음");
+    expect(historyDaysNeeded({ minLowRisePct: 10 })).toBe(106);
   });
 });
