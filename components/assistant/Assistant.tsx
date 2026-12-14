@@ -822,7 +822,7 @@ export default function Assistant() {
                         <div className="mt-1 flex max-w-[92%] items-center justify-between gap-2 pl-1 text-[11px] text-tertiary">
                           <span>{[m.model ? modelLabel(m.model) : "", m.elapsedMs != null ? secs(m.elapsedMs) : "", m.basDd ? `${ddLabel(m.basDd)} 마감 기준` : ""].filter(Boolean).join(" · ")}</span>
                           <span className="flex shrink-0 items-center gap-1">
-                            {loggedIn && m.lastQuery && !m.pending && (
+                            {loggedIn && m.lastQuery && !m.pending && !m.lastQuery.startsWith("match_candles") && ( // 차트 모양 찾기는 대시보드로 만들 게 없음
                               <button onClick={() => makeDashboard(i)} disabled={m.dashBusy} className="shrink-0 rounded-full bg-accent-bg px-2 py-0.5 font-semibold text-accent disabled:opacity-50">
                                 {m.dashBusy ? "만드는 중…" : "대시보드로 만들기"}
                               </button>
