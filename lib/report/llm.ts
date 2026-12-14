@@ -31,6 +31,7 @@ interface Attempt {
   idleMs: number;
   hardMs: number;
   thinkingLow?: boolean;
+  lightFirst?: boolean; // 가벼운 모델부터 (짧은 요약처럼 빨라야 하는 일 — 인플루언서 영상 요약)
   onText?: (delta: string) => void;
   signal?: AbortSignal;
   meta?: CallMeta;
@@ -133,7 +134,8 @@ async function attempt(model: string, key: string, o: Attempt): Promise<Part[]> 
 async function rotate(o: Attempt, onReset?: () => void): Promise<Part[]> {
   const ks = keys();
   if (!ks.length) throw new ModelBusy("리포트용 Gemini 키(REPORT_GEMINI_API_KEY)가 설정되지 않았어요");
-  const models = await currentModelChain();
+  const chain = await currentModelChain();
+  const models = o.lightFirst ? [...chain].reverse() : chain;
   const errors: string[] = [];
   for (const model of models) {
     for (let ki = 0; ki < ks.length; ki++) {
@@ -166,8 +168,8 @@ async function rotate(o: Attempt, onReset?: () => void): Promise<Part[]> {
 }
 
 /** 계획: 함수 호출 (글 답 + 도구 호출 목록) */
-export async function generateCalls(system: string, prompt: string, tools: unknown[], signal?: AbortSignal, meta?: CallMeta) {
-  const parts = await rotate({ system, prompt, tools, idleMs: 30_000, hardMs: 60_000, thinkingLow: true, signal, meta });
+export async function generateCalls(system: string, prompt: string, tools: unknown[], signal?: AbortSignal, meta?: CallMeta, quick?: { lightFirst: true; idleMs: number; hardMs: number }) {
+  const parts = await rotate({ system, prompt, tools, idleMs: quick?.idleMs ?? 30_000, hardMs: quick?.hardMs ?? 60_000, thinkingLow: true, signal, meta, lightFirst: quick?.lightFirst });
   return {
     text: parts.filter((p) => p.text).map((p) => p.text).join("").trim(),
     calls: parts.filter((p) => p.functionCall).map((p) => ({ name: p.functionCall!.name, args: p.functionCall!.args ?? {} })),

@@ -41,7 +41,8 @@ const DECL = {
 /** 영상 하나 요약 → 종목 이름은 우리 종목 코드로 (못 찾으면 코드 없이 남김 — 화면엔 이름만) */
 export async function summarizeItem(item: FeedItem, sourceName: string, rows: KrxDailyRow[]): Promise<{ summary: string; mentions: Mention[] }> {
   const prompt = `[채널] ${sourceName}\n[제목] ${item.title}\n[설명]\n${item.desc.slice(0, 1500) || "(없음)"}`;
-  const res = await generateCalls(SYSTEM, prompt, [DECL]);
+  // 가벼운 모델부터, 오래 기다리지 않게 (제목·설명 요약이라 가벼운 모델로 충분 — 2026-12-14 첫 수집에서 한 개 10~20초)
+  const res = await generateCalls(SYSTEM, prompt, [DECL], undefined, undefined, { lightFirst: true, idleMs: 10_000, hardMs: 18_000 });
   const call = res.calls.find((c) => c.name === "save_summary");
   const a = (call?.args ?? {}) as { summary?: unknown; mentions?: unknown };
   const summary = typeof a.summary === "string" && a.summary.trim() ? a.summary.trim().slice(0, 300) : res.text.slice(0, 300);

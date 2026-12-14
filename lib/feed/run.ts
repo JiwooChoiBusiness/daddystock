@@ -100,7 +100,7 @@ export async function runFeed(opts: { steps: Set<FeedStep>; backfill?: boolean; 
         }
       };
       // 묶음마다 바로 저장 — 함수 시간 제한(60초)에 걸려도 그때까지 한 건 남게
-      for (let i = 0; i < queue.length && done < MAX_SUMMARIZE && Date.now() < opts.deadline - 15_000; i += PARALLEL) {
+      for (let i = 0; i < queue.length && done < MAX_SUMMARIZE && Date.now() < opts.deadline - 22_000; i += PARALLEL) {
         const batch = queue.slice(i, i + PARALLEL);
         await Promise.all(batch.map(one));
         for (const id of new Set(batch.map((b) => b.sourceId))) await saveItems(id, bySource.get(id)!);
