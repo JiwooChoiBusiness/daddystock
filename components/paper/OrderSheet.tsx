@@ -1,5 +1,6 @@
 "use client";
 // 종목 화면의 [가상 매수] [가상 매도] — 모의 계좌 주문 넣기. 체결은 다음 개장일 시가(09시 전 주문이면 그날), 저녁에 정산
+// 같은 종목·같은 쪽 대기 주문이 이미 있으면 위에 알리고 버튼을 '그래도 하나 더'로 (2026-12-14 아버지가 한화오션을 1분 사이 두 번 주문)
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import BottomSheet from "@/components/ui/BottomSheet";
@@ -59,6 +60,7 @@ function OrderForm({ side, code, name, price, onClose, onDone }: Props) {
   }, []);
 
   const held = info?.account?.holdings.find((h) => h.code === code);
+  const same = (info?.account?.orders ?? []).filter((o) => o.status === "pending" && o.code === code && o.side === side);
   const free = info?.account ? (info.free ?? info.account.cash) : 100_000_000;
   const typedAmount = Number(amountText.replace(/[^0-9]/g, "")) * 10_000; // 만원 단위
   const useAmount = amountText ? typedAmount : amount;
@@ -195,6 +197,25 @@ function OrderForm({ side, code, name, price, onClose, onDone }: Props) {
         <p className="mt-4 text-secondary">모의 계좌에 이 종목이 없어요.</p>
       )}
 
+      {same.length > 0 && (
+        <div className="mt-4 rounded-xl bg-accent-bg px-3.5 py-3 text-[13px]">
+          <p className="font-semibold text-primary">이미 {side === "buy" ? "사기" : "팔기"} 주문이 있어요</p>
+          <ul className="tabular mt-1 space-y-0.5 text-secondary">
+            {same.map((o) => (
+              <li key={o.id}>
+                · {o.qty ? `${o.qty.toLocaleString("ko-KR")}주` : o.amount ? wonShort(o.amount) : "전부"} — {ddLabel(o.dd)} 시가
+              </li>
+            ))}
+          </ul>
+          <p className="mt-1 text-tertiary">
+            또 넣으면 따로 하나 더 체결돼요. 바꾸려면{" "}
+            <Link href="/paper" className="font-semibold text-accent">
+              모의 계좌
+            </Link>
+            에서 취소해 주세요.
+          </p>
+        </div>
+      )}
       {err && <p className="mt-3 text-[13px] text-down">{err}</p>}
       {(side === "buy" || held) && (
         <button
@@ -202,7 +223,7 @@ function OrderForm({ side, code, name, price, onClose, onDone }: Props) {
           disabled={busy || (side === "buy" ? estQty < 1 : !all && !(qty > 0))}
           className={`mt-5 h-12 w-full rounded-xl text-[15px] font-bold text-white disabled:opacity-40 ${side === "buy" ? "bg-up" : "bg-down"}`}
         >
-          {busy ? "주문 넣는 중…" : side === "buy" ? "가상으로 사기" : "가상으로 팔기"}
+          {busy ? "주문 넣는 중…" : same.length > 0 ? (side === "buy" ? "그래도 하나 더 사기" : "그래도 하나 더 팔기") : side === "buy" ? "가상으로 사기" : "가상으로 팔기"}
         </button>
       )}
     </div>
