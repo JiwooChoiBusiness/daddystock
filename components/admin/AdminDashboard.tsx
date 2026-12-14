@@ -8,6 +8,8 @@ import { LLOG_KIND, llogLines, type LLogEntry } from "@/lib/lab/llogText";
 import { PLOG_KIND, plogLine, type PLogEntry } from "@/lib/paper/plogText";
 import type { PriceAlert } from "@/lib/alerts/price";
 import FeedAdmin, { type FeedAdminData } from "./FeedAdmin";
+import MiniCandles from "@/components/assistant/MiniCandles";
+import { parsePattern } from "@/lib/assistant/candleMatch";
 
 type Q = QLogEntry & { flagged?: boolean; flagNote?: string };
 type Tab = "assistant" | "report" | "lab" | "paper" | "alerts" | "requests" | "storage";
@@ -27,6 +29,51 @@ const PERIODS: [number, string][] = [
 ];
 
 const won = (v: number) => Math.round(v).toLocaleString("ko-KR");
+const dayOf = (t: number) => new Date(t + 9 * 3600_000).toISOString().slice(0, 10).replace(/-/g, "");
+const isPhoto = (e: QLogEntry) => !!e.photo || /^\[사진/.test(e.q);
+const CONF = { high: "확실", review: "확인 받음", low: "못 읽음" } as const;
+
+/** 차트 사진 질문: 누가 읽었나·몇 봉·확실한지 + 읽은 모양(미니 봉). 펼치면 '사진 보기'로 기록해 둔 미리보기(차트 부분만, 30일) */
+function PhotoInfo({ e, open }: { e: QLogEntry; open: boolean }) {
+  const [src, setSrc] = useState<string | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const p = e.photo;
+  const pattern = parsePattern(p?.pattern ?? (e.calls.find((c) => c.name === "match_candles")?.args as { pattern?: string } | undefined)?.pattern);
+  const label = !p
+    ? "사진 (예전 기록 — 판독 정보 없음)"
+    : [p.via === "phone" ? "폰이 읽음" : "AI가 읽음", p.count ? `${p.count}봉` : "", p.total ? `사진 속 ${p.total}봉` : "", p.confidence ? CONF[p.confidence] : ""].filter(Boolean).join(" · ");
+  async function load() {
+    setErr(null);
+    const r = await fetch(`/api/assistant/logs/photo?id=${e.id}&day=${dayOf(e.at)}`, { cache: "no-store" }).catch(() => null);
+    const b = (await r?.json().catch(() => null)) as { src?: string; error?: { message?: string } } | null;
+    if (b?.src) setSrc(b.src);
+    else setErr(b?.error?.message ?? "사진을 불러오지 못했어요");
+  }
+  return (
+    <div className="mt-1">
+      <div className="flex items-center gap-2 text-[12px] text-tertiary">
+        <span className="min-w-0 flex-1 truncate">📷 {label}</span>
+        {pattern && <MiniCandles data={pattern.map((b) => [b.o, b.h, b.l, b.c])} count={pattern.length} width={Math.min(110, pattern.length * 10)} height={28} />}
+      </div>
+      {open && p?.reason && <div className="mt-0.5 text-[12px] text-secondary">폰 판독: {p.reason}</div>}
+      {open &&
+        (p?.img ? (
+          src ? (
+            // eslint-disable-next-line @next/next/no-img-element -- 기록에 남긴 작은 data URL
+            <img src={src} alt="질문에 붙인 차트 (차트 부분만 줄인 것)" className="mt-1.5 w-full max-w-[360px] rounded-md" />
+          ) : (
+            <button onClick={load} className="mt-1 text-[12.5px] font-semibold text-accent">
+              사진 보기
+            </button>
+          )
+        ) : (
+          <div className="mt-0.5 text-[12px] text-tertiary">남긴 사진 없음 (2026-12-15 전 기록이거나 줄이지 못함)</div>
+        ))}
+      {err && <div className="mt-0.5 text-[12px] text-down">{err}</div>}
+    </div>
+  );
+}
+
 const when = (t: number) => {
   const d = new Date(t + 9 * 3600_000);
   return `${d.getUTCMonth() + 1}/${d.getUTCDate()} ${String(d.getUTCHours()).padStart(2, "0")}:${String(d.getUTCMinutes()).padStart(2, "0")}`;
@@ -77,6 +124,7 @@ export default function AdminDashboard() {
   const [feedTick, setFeedTick] = useState(0);
   const [months, setMonths] = useState<string[]>([]);
   const [open, setOpen] = useState<string | null>(null);
+  const [photoOnly, setPhotoOnly] = useState(false);
   const [now] = useState(() => Date.now()); // 화면을 연 때 기준
 
   useEffect(() => {
@@ -134,6 +182,8 @@ export default function AdminDashboard() {
   const fl = pick(l, (e) => e.at, (e) => e.who.name);
   const fp = pick(p, (e) => e.at, (e) => e.who.name);
   const qFail = fq.filter((e) => e.error).length;
+  const qPhoto = fq.filter(isPhoto).length;
+  const shownQ = photoOnly ? fq.filter(isPhoto) : fq;
   const qMid = fq.length ? [...fq].sort((a, b) => a.ms - b.ms)[Math.floor(fq.length / 2)].ms / 1000 : 0;
   const myAlerts = (alerts ?? []).filter((a) => who === "전체" || a.name === who).flatMap((a) => a.items.map((x) => ({ ...x, owner: a.name })));
 
@@ -169,7 +219,7 @@ export default function AdminDashboard() {
 
       {/* 한눈에 */}
       <div className="mt-4 grid grid-cols-3 gap-2">
-        {card("데이터 비서", `${fq.length}개`, fq.length ? `실패 ${qFail} · 중간 ${Math.round(qMid)}초` : undefined, "assistant")}
+        {card("데이터 비서", `${fq.length}개`, fq.length ? `실패 ${qFail} · 중간 ${Math.round(qMid)}초${qPhoto ? ` · 사진 ${qPhoto}` : ""}` : undefined, "assistant")}
         {card("리포트", `${fr.length}번`, undefined, "report")}
         {card("실험실", `${fl.length}번`, undefined, "lab")}
         {card("모의 계좌", `${fp.length}건`, undefined, "paper")}
@@ -194,8 +244,18 @@ export default function AdminDashboard() {
           ) : fq.length === 0 ? (
             <Empty />
           ) : (
+            <>
+            <div className="mb-1 flex gap-1.5">
+              <button onClick={() => setPhotoOnly(false)} className={chip(!photoOnly)}>
+                전체 {fq.length}
+              </button>
+              <button onClick={() => setPhotoOnly(true)} className={chip(photoOnly)}>
+                사진 {qPhoto}
+              </button>
+            </div>
+            {shownQ.length === 0 && <Empty />}
             <ul className="divide-y divide-[var(--border-subtle)]">
-              {fq.map((e) => (
+              {shownQ.map((e) => (
                 <li key={e.id} className="py-2.5">
                   <button onClick={() => setOpen(open === e.id ? null : e.id)} className="block w-full text-left">
                     <div className="flex gap-1.5 text-[11.5px] text-tertiary">
@@ -215,6 +275,7 @@ export default function AdminDashboard() {
                       </div>
                     )}
                   </button>
+                  {isPhoto(e) && <PhotoInfo e={e} open={open === e.id} />}
                   {open === e.id && (
                     <div className="mt-2 rounded-lg bg-surface p-2.5 text-[12px] text-secondary">
                       {e.calls.map((c, i) => (
@@ -230,6 +291,7 @@ export default function AdminDashboard() {
                 </li>
               ))}
             </ul>
+            </>
           ))}
 
         {tab === "report" &&

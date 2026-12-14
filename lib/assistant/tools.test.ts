@@ -243,6 +243,41 @@ describe("차트 모양 찾기 도구 (2026-12-14)", () => {
   // 에이의 마지막 3봉을 사진처럼 (최저 85 ~ 최고 101 → 0~100)
   const pattern = "음:94,100,31,44 음:44,50,0,6 양:6,88,0,81";
 
+  it("명시한 색 차이 0개는 그대로, 자료 부족·누락은 0건과 구분", async () => {
+    const strict = await TOOL_IMPL.match_candles(mctx, { pattern: "음:100,100,60,70 음:70,75,30,40 음:40,45,0,10", allowMiss: 0 });
+    expect(strict.data).toMatchObject({ count: 0 });
+    for (const days of [mdays.slice(-2), [mdays[0], mdays[1], mdays[3]]]) {
+      const r = await TOOL_IMPL.match_candles({ ...mctx, days }, { pattern });
+      expect(r.data).toHaveProperty("error");
+      expect(r.data).not.toHaveProperty("count");
+    }
+    expect((await TOOL_IMPL.match_candles(mctx, { pattern, last: 5 })).data).toHaveProperty("error");
+  });
+
+  it("카드 전체를 검색 가능하게 하고 명시적인 상위 개수만 제한", async () => {
+    const days = mdays.map(d => ({ ...d, rows: Array.from({ length: 83 }, (_, i) => ({ ...d.rows.find(r => r.code === "005930")!, code: String(100000 + i) })) }));
+    const all = await TOOL_IMPL.match_candles({ ...mctx, days }, { pattern });
+    expect(all.cards?.items).toHaveLength(83);
+    expect((await TOOL_IMPL.match_candles({ ...mctx, days }, { pattern, limit: 2 })).cards?.items).toHaveLength(2);
+  });
+
+  it("판독 경로와 이전 구간의 변동 폭이 같은 모양의 점수를 바꾸지 않는다", async () => {
+    for (const last of [2, 3]) {
+      const normal = await TOOL_IMPL.match_candles(mctx, { pattern, last });
+      const priced = await TOOL_IMPL.match_candles(mctx, { pattern, last, rangePct: 200 });
+      expect(priced.cards?.items).toEqual(normal.cards?.items);
+    }
+  });
+
+  it("사진 조건과 당일 등락·거래대금·수급을 겹치고, 날짜가 다른 수급은 거절한다", async () => {
+    const args = { pattern, buyer: "foreign", todayChange: "up", minTradeValueEok: 10, minSimilarity: 90 };
+    const withFlows = { ...mctx, flows: flows.map((d, i) => ({ ...d, basDd: mdays[i + 1].basDd })) };
+    expect((await TOOL_IMPL.match_candles(withFlows, args)).cards?.items.map(r => r.code)).toEqual(["005930"]);
+    expect((await TOOL_IMPL.match_candles(withFlows, { ...args, minTradeValueEok: 40 })).data).toMatchObject({ count: 0 });
+    expect((await TOOL_IMPL.match_candles({ ...mctx, flows }, args)).data).toHaveProperty("error");
+    expect((await TOOL_IMPL.match_candles(mctx, { pattern, aboveMa: 20 })).data).toHaveProperty("error");
+  });
+
   it("같은 색 순서 중 닮은 순, 카드에 맞춘 구간 봉과 읽은 모양", async () => {
     const r = await TOOL_IMPL.match_candles(mctx, { pattern });
     const d = r.data as { count: number; conditions: string[]; pattern: string; top: { rows: (string | number)[][] } };

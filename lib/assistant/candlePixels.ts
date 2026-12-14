@@ -50,8 +50,10 @@ export interface PixelRead {
   candles: PatternBar[]; // 오래된 → 최근, 0~100 (그 봉들의 최저 0 ~ 최고 100)
   total: number; // 찾은 봉 전체 수
   confident: boolean; // 간격이 고르고 충분히 찾았나 (아니면 AI로 다시)
+  confidence: "high" | "review" | "low"; // 자동 검색 / 사용자 확인 / 재판독
   reason?: string;
   debug?: { bodyW: number; k: number; step: number; boxes: number; volume: number; thin: number; xs?: string };
+  area?: { x0: number; y0: number; x1: number; y1: number }; // 차트 부분 (사진 픽셀 좌표) — 관리자 기록에 이 부분만 작게 잘라 남김 (계좌·잔고 칸은 빠짐)
 }
 
 /** 가로 줄에서 같은 색이 이어진 길이들 중 가장 흔한 것 (3px 이상) = 몸통 폭 */
@@ -167,7 +169,7 @@ export function readCandlePixels(img: Rgba, n: number, tuneIn: Partial<Tune> = {
     cls[i] = classify(data[p], data[p + 1], data[p + 2]);
     wk[i] = cls[i] || (tune.wickTint ? tint(data[p], data[p + 1], data[p + 2]) : NONE);
   }
-  const fail = (reason: string): PixelRead => ({ ok: false, candles: [], total: 0, confident: false, reason });
+  const fail = (reason: string): PixelRead => ({ ok: false, candles: [], total: 0, confident: false, confidence: "low", reason });
   const bodyW = bodyWidth(cls, w, h);
   if (bodyW < 3) return fail("빨강·파랑 봉을 찾지 못했어요");
   // 열기 크기: 몸통 폭의 0.4배(3 이상) — 가는 이평선·꼬리·글자 획이 사라지는 크기. 이보다 낮은 몸통은 아래 '얇은 몸통 찾기'가 채움
@@ -190,9 +192,12 @@ export function readCandlePixels(img: Rgba, n: number, tuneIn: Partial<Tune> = {
     if (near > baseN) [baseN, baseY] = [near, y];
   }
   let volume = 0;
+  let volumeXs: number[] = [];
   let floor = h; // 가격 칸 아래 끝 (거래량 칸 위)
   if (baseN >= Math.max(4, boxes.length * 0.2)) {
-    floor = Math.min(...boxes.filter((b) => Math.abs(b.y1 - baseY) <= 1).map((b) => b.y0));
+    const bars = boxes.filter((b) => Math.abs(b.y1 - baseY) <= 1);
+    volumeXs = bars.map((b) => (b.x0 + b.x1) / 2).sort((a, b) => a - b);
+    floor = Math.min(...bars.map((b) => b.y0));
     const before = boxes.length;
     boxes = boxes.filter((b) => Math.abs(b.y1 - baseY) > 1 && b.y1 < floor);
     volume = before - boxes.length;
@@ -216,7 +221,17 @@ export function readCandlePixels(img: Rgba, n: number, tuneIn: Partial<Tune> = {
   }
   // 봉 간격: 서로 다른 자리끼리 가운데 x 간격의 중앙값
   const xsAll = [...new Set(merged.map((b) => Math.round(cx(b))))].sort((a, b) => a - b);
-  const step = median(xsAll.slice(1).map((x, i) => x - xsAll[i]).filter((g) => g >= bodyW * 0.8));
+  const gaps = (xs: number[]) => xs.slice(1).map((x, i) => x - xs[i]).filter((g) => g >= bodyW * 0.8);
+  const priceStep = median(gaps(xsAll));
+  // 도지 등 얇은 봉이 번갈아 빠지면 가격 칸에서 두 칸을 한 칸으로 오인한다.
+  // 거래량 막대 간격이 고르고 가격 칸과 실제로 정렬될 때만 보조 눈금으로 쓴다.
+  const volumeGaps = gaps(volumeXs);
+  const volumeStep = median(volumeGaps);
+  const onGrid = (x: number) => volumeXs.some((v) => Math.abs(x - v) <= Math.max(1, volumeStep * 0.2));
+  const aligned = volumeGaps.length >= 3 &&
+    volumeGaps.filter((d) => Math.abs(d - volumeStep) <= Math.max(1, volumeStep * 0.15)).length >= volumeGaps.length * 0.7 &&
+    xsAll.filter(onGrid).length >= Math.max(2, xsAll.length * 0.6);
+  const step = aligned && Math.abs(priceStep - 2 * volumeStep) <= volumeStep * 0.3 ? volumeStep : priceStep;
   if (!(step > 0)) return fail("봉 간격을 찾지 못했어요");
   // 꼬리 따라가기 도구: 몸통 가운데 열(±1)에서 같은 색이 이어지는 끝. 다른 색 선이 덮어 끊긴 곳(바탕색이 아닌 곳, 몸통 폭 2배·최소 8px까지)은 건너뜀
   const bg = background(img);
@@ -375,7 +390,9 @@ export function readCandlePixels(img: Rgba, n: number, tuneIn: Partial<Tune> = {
   const lastFound = filled[filled.length - 1];
   const priceTop = Math.min(...filled.map((b) => b.y0)) - margin, priceBot = Math.min(floor, Math.max(...filled.map((b) => b.y1)) + margin);
   const boxRight = blockers.filter((q) => q.x0 > cx(lastFound) && q.y1 >= priceTop && q.y0 <= priceBot).sort((a, b) => a.x0 - b.x0)[0];
-  const missedToday = !!boxRight && boxRight.x0 - cx(lastFound) > step * 1.6;
+  const rightGap = (volumeXs.at(-1) ?? 0) - cx(lastFound);
+  const volumeMismatch = aligned && Math.abs(rightGap) > step * 0.45;
+  const missedToday = (aligned && rightGap > step * 0.45) || (!!boxRight && boxRight.x0 - cx(lastFound) > step * 1.6);
   const total = filled.length;
   // 마지막 n자리 (빈 자리 포함) — 빈 자리가 끼면 봉이 빠진 것이라 '확실하지 않음'
   const lastSlots = chain.slice(-n);
@@ -402,13 +419,30 @@ export function readCandlePixels(img: Rgba, n: number, tuneIn: Partial<Tune> = {
     const r = (x: number) => Math.round(x);
     return { color, o: r(v(up ? b.y1 : b.y0)), c: r(v(up ? b.y0 : b.y1)), h: r(v(hi)), l: r(v(lo)) };
   });
-  const confident = take.length >= 2 && take.length === Math.min(n, total) && even && total >= 3 && !missedToday;
+  const complete = take.length === n && n >= 2 && even;
+  const regular = take.every((b, i) => !i || Math.abs(cx(b) - cx(take[i - 1]) - step) <= Math.max(1.5, step * 0.2));
+  const unanchored = !aligned && !boxRight && w - cx(lastFound) >= step;
+  // 간격·오른쪽 끝은 필수 검증. 보조 눈금이 없거나 복원한 봉이 많으면 사용자가 먼저 확인한다.
+  const reason = missedToday ? "마지막(오늘) 봉을 찾지 못했어요"
+    : volumeMismatch ? "가격과 거래량의 마지막 봉 위치가 달라요"
+    : !even ? "봉 간격이 고르지 않아요 (빠진 봉이 있을 수 있어요)"
+    : !complete ? `요청한 ${n}개 중 ${take.length}개만 읽었어요`
+    : unanchored ? "오른쪽 끝이 잘려 마지막 봉 위치를 확인하기 어려워요"
+    : !regular || total < 3 || take.filter((b) => b.thin).length > n / 2 ? "봉 간격이나 얇은 몸통을 확인해 주세요"
+    : undefined;
+  const confidence = !reason ? "high" : complete && !missedToday && !volumeMismatch ? "review" : "low";
+  // 기록용 차트 부분: 찾은 봉 위·아래(꼬리 포함) + 거래량 칸, 가로는 전체 (오른쪽 가격 눈금까지)
+  const pad = Math.round(h * 0.03);
+  const ys = filled.flatMap((b) => [b.y0, b.y1]);
+  const area = { x0: 0, x1: w, y0: Math.max(0, Math.min(top, ...ys) - pad), y1: Math.min(h, Math.max(bot, ...ys, volume ? baseY : 0) + pad) };
   return {
     ok: candles.length >= 2,
     candles,
     total,
-    confident,
-    ...(confident ? {} : { reason: missedToday ? "마지막(오늘) 봉을 찾지 못했어요" : even ? "봉을 충분히 찾지 못했어요" : "봉 간격이 고르지 않아요 (빠진 봉이 있을 수 있어요)" }),
+    confident: confidence === "high",
+    confidence,
+    reason,
+    area,
     debug: { bodyW, k, step: Math.round(step * 10) / 10, boxes: merged.length, volume, thin, xs: chain.map((b) => (b ? `${Math.round(cx(b))}${b.thin ? "t" : ""}${b.cls === RED ? "r" : "b"}${b.y0}-${b.y1}` : "_")).join(" ") },
   };
 }

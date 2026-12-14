@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { ask, assistantConfigured, currentModelChain, listAvailableModels, RateLimited, type ChatTurn } from "@/lib/assistant/gemini";
 import { hitCounter, storeEnabled } from "@/lib/server/objectStore";
 import { currentAccount } from "@/lib/auth/current";
-import { kstDay, newLogId, uaSummary, writeQLog, type QLogEntry } from "@/lib/assistant/qlog";
+import { kstDay, newLogId, savePhotoThumb, uaSummary, writeQLog, type PhotoLog, type QLogEntry } from "@/lib/assistant/qlog";
 import type { AskContext, AssistantReply, Step } from "@/lib/assistant/gemini";
 import type { CandleImage } from "@/lib/assistant/candleReader";
 
@@ -39,6 +39,23 @@ function sanitizeImage(raw: unknown): CandleImage | undefined {
   return { mime: r.mime, data: r.data };
 }
 
+/** 관리자 기록용 사진 정보 (폰이 만듦): 차트 부분만 작게 줄인 JPEG + 폰 판독 결과. 사진은 80KB(base64) 넘으면 버림 */
+function sanitizePhotoLog(raw: unknown): { thumb?: string; count?: number; total?: number; confidence?: PhotoLog["confidence"]; reason?: string; pattern?: string } | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const r = raw as Record<string, unknown>;
+  const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= 500 ? Math.round(v) : undefined);
+  const thumb = typeof r.thumb === "string" && r.thumb.length >= 100 && r.thumb.length <= 80_000 && /^[A-Za-z0-9+/=]+$/.test(r.thumb) ? r.thumb : undefined;
+  const confidence = r.confidence === "high" || r.confidence === "review" || r.confidence === "low" ? r.confidence : undefined;
+  return {
+    ...(thumb ? { thumb } : {}),
+    count: num(r.count),
+    total: num(r.total),
+    ...(confidence ? { confidence } : {}),
+    ...(typeof r.reason === "string" && r.reason ? { reason: r.reason.slice(0, 80) } : {}),
+    ...(typeof r.pattern === "string" && r.pattern.length <= 800 ? { pattern: r.pattern } : {}),
+  };
+}
+
 function sanitize(raw: unknown): ChatTurn[] | null {
   if (!Array.isArray(raw)) return null;
   const turns = raw
@@ -54,12 +71,13 @@ function sanitize(raw: unknown): ChatTurn[] | null {
 
 export async function POST(req: NextRequest) {
   if (!assistantConfigured()) return NextResponse.json({ error: { code: "NOT_CONFIGURED" } }, { status: 503 });
-  const body = (await req.json().catch(() => ({}))) as { history?: unknown; stream?: unknown; device?: unknown; context?: unknown; image?: unknown; phonePattern?: unknown };
+  const body = (await req.json().catch(() => ({}))) as { history?: unknown; stream?: unknown; device?: unknown; context?: unknown; image?: unknown; phonePattern?: unknown; photoLog?: unknown };
   const context = sanitizeContext(body.context);
   const image = sanitizeImage(body.image);
   // 폰에서 픽셀로 읽은 봉 (사진은 안 옴): { pattern: "음:…", total }
   const pr = body.phonePattern as { pattern?: unknown; total?: unknown } | undefined;
   const phone = pr && typeof pr.pattern === "string" && pr.pattern.length <= 800 ? { pattern: pr.pattern, total: Number(pr.total) || 0 } : undefined;
+  const photoLog = image || phone ? sanitizePhotoLog(body.photoLog) : undefined;
   const history = sanitize(body.history);
   if (!history) return NextResponse.json({ error: { code: "BAD_REQUEST" } }, { status: 400 });
 
@@ -105,9 +123,24 @@ export async function POST(req: NextRequest) {
       cards: reply?.cards?.items.length,
       basDd: reply?.basDd,
       error,
+      ...(image || phone
+        ? {
+            photo: {
+              via: phone ? "phone" : "ai",
+              count: photoLog?.count,
+              total: phone ? phone.total || photoLog?.total : photoLog?.total,
+              confidence: photoLog?.confidence,
+              reason: photoLog?.reason,
+              // 폰이 읽은 모양, AI로 읽었으면 AI가 읽어 찾은 모양
+              pattern: phone?.pattern ?? (reply?.calls?.find((c) => c.name === "match_candles")?.args as { pattern?: string } | undefined)?.pattern ?? photoLog?.pattern,
+              img: !!photoLog?.thumb,
+            } satisfies PhotoLog,
+          }
+        : {}),
     };
     // 관리자 시험(모델 지정·채점용 x-eval)은 질문 기록에 남기지 않음
-    return testModel || (admin && req.headers.get("x-eval") === "1") ? Promise.resolve() : writeQLog(entry);
+    if (testModel || (admin && req.headers.get("x-eval") === "1")) return Promise.resolve();
+    return Promise.all([writeQLog(entry), photoLog?.thumb ? savePhotoThumb(logId, startedAt, photoLog.thumb) : null]).then(() => undefined);
   };
 
   const failure = (e: unknown) => {

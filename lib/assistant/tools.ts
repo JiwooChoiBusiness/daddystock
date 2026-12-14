@@ -1103,56 +1103,118 @@ const withMlCheck = (impl: Impl): Impl => async (ctx, a) => {
  *  색이 딱 맞는 종목이 없으면 1개(8봉 이상은 2개)까지 다른 것으로 넓힘 */
 async function matchCandles(ctx: Ctx, a: Record<string, unknown>): Promise<ToolResult> {
   const num = (v: unknown) => (v === undefined || v === null || v === "" || !Number.isFinite(Number(v)) ? null : Number(v));
+  const basDd = latest(ctx);
+  const fail = (error: string) => ({ data: { basDd, error } });
   let pattern = parsePattern(a.pattern);
   if (!pattern) return { data: { basDd: latest(ctx), error: "봉 모양이 없어요 — 차트 사진을 올리거나 '음봉 음봉 양봉'처럼 말해 주세요" } };
   const last = num(a.last);
-  if (last != null && last >= 2 && last < pattern.length) pattern = pattern.slice(-Math.round(last));
+  if (last != null) {
+    if (last < 2 || !Number.isInteger(last)) return fail("비교할 봉 수를 2개 이상의 정수로 알려 주세요.");
+    if (last > pattern.length) return fail(`지금 읽은 봉은 ${pattern.length}개예요. 더 길게 보려면 사진을 다시 올려 주세요.`);
+    pattern = pattern.slice(-last);
+  }
   pattern = applyColors(pattern, a.colors);
   const n = pattern.length;
-  const hist = ctx.longDays ? await ctx.longDays(n + 1) : ctx.days;
+  const need = a.minVolRatio != null ? Math.max(n, 21) : n;
+  const hist = (ctx.longDays ? await ctx.longDays(need) : ctx.days).slice(-need);
+  if (hist.length < need) return fail(`비교에 필요한 ${need}거래일 중 ${hist.length}일치 시세만 있어요.`);
+  if (!basDd || hist.at(-1)?.basDd !== basDd || hist.some((d, i) => i && d.basDd <= hist[i - 1].basDd) ||
+      countKrxTradingDays(iso(hist[0].basDd), iso(basDd)) !== need) {
+    return fail("시세 날짜가 이어지지 않아 마지막 봉을 정확하게 비교할 수 없어요.");
+  }
   const lastRows = (ctx.days.at(-1)?.rows ?? []).filter(isIndividualStock);
   const byCode = new Map(lastRows.map((r) => [r.code, r]));
-  const codes = new Set(lastRows.filter((r) => inMarket(r.market, a.market) && mlOk(ctx, r.code, a.ml)).map((r) => r.code));
-  const series = buildSeries(hist, codes);
-  const rangePct = num(a.rangePct);
-  let allow = Math.max(0, Math.min(3, Math.round(num(a.allowMiss) ?? 0)));
-  let rows = matchAll(series, pattern, { allowMiss: allow, rangePct });
-  let widened = 0;
-  while (rows.length === 0 && allow < (n >= 8 ? 2 : 1) && n >= 3) {
-    allow++;
-    widened = allow;
-    rows = matchAll(series, pattern, { allowMiss: allow, rangePct });
-  }
+  if (!lastRows.length) return fail("기준일에 비교할 종목 시세가 없어요.");
   const minTv = num(a.minTradeValueEok);
-  if (minTv != null) rows = rows.filter((r) => (byCode.get(r.code)?.tradeValue ?? 0) >= minTv * 1e8);
   const minSim = num(a.minSimilarity);
-  if (minSim != null) rows = rows.filter((r) => r.sim >= minSim);
+  const explicit = num(a.allowMiss);
+  if (explicit != null && (!Number.isInteger(explicit) || explicit < 0 || explicit > 3)) return fail("색 차이는 0~3개까지 허용할 수 있어요.");
+  if (minSim != null && (minSim < 0 || minSim > 100)) return fail("닮음은 0~100%로 지정해 주세요.");
+
+  // 첫 사진 질문의 추가 조건도 기존 종목 검색과 같은 방식으로 적용한다.
+  const extraKeys = ["todayChange", "minTodayChangePct", "maxTodayChangePct", "aboveMa", "belowMa", "minVolRatio", "volumeBasis",
+    "investor", "investorSide", "investorDays"];
+  const extra = Object.fromEntries(extraKeys.filter(k => a[k] != null).map(k => [k, a[k]]));
+  const notes: string[] = [];
+  let extraConds: string[] = [];
+  let eligible: Set<string> | undefined;
+  if (Object.keys(extra).length) {
+    if ((a.aboveMa != null || a.belowMa != null) && (await ctx.derived?.())?.basDd !== basDd) return fail("기준일의 이동평균선 자료가 없어요.");
+    if (a.investorDays != null) {
+      const k = Number(a.investorDays);
+      if (ctx.flows.length < k || ctx.flows.slice(-k).some((f, i) => f.basDd !== ctx.days.at(i - k)?.basDd)) {
+        return fail(`시세와 같은 날짜의 수급 ${k}일치가 필요해요.`);
+      }
+    }
+    if (a.minVolRatio != null && hist.some(d => !d.rows.some(r => (r.volume ?? 0) > 0))) return fail("거래량을 비교할 21거래일치 자료가 부족해요.");
+    const result = await screen(ctx, extra);
+    const data = result.data as { error?: string; conditions?: string[]; dataNotes?: string[] };
+    if (data.error || !result.cards) return fail(data.error ?? "추가 조건에 필요한 자료가 부족해요.");
+    extraConds = data.conditions ?? [];
+    notes.push(...(data.dataNotes ?? []));
+    eligible = new Set(result.cards.items.map(r => r.code));
+  }
+  const buyer = a.buyer;
+  if (buyer === "foreign" || buyer === "institution") {
+    const flow = ctx.flows.at(-1);
+    if (flow?.basDd !== basDd || !flow.rows.length) return fail("기준일의 수급 자료가 없어 순매수를 확인할 수 없어요.");
+    const buyers = flow.rows.filter(r => (r[buyer]?.[0] ?? 0) > 0);
+    eligible = new Set(buyers.filter(r => !eligible || eligible.has(r.code)).map(r => r.code));
+    extraConds.push(buyer === "foreign" ? "오늘 외국인 순매수" : "오늘 기관 순매수");
+  }
+  const codes = new Set(lastRows.filter(r => inMarket(r.market, a.market) && mlOk(ctx, r.code, a.ml) &&
+    (minTv == null || (r.tradeValue ?? 0) >= minTv * 1e8) && (!eligible || eligible.has(r.code))).map(r => r.code));
+  const win = hist.slice(-n);
+  const series = buildSeries(win, codes);
+  // 보정 시 누락된 시가·고가·저가를 종가로 채우기 전에 원본을 확인한다.
+  for (const d of win) for (const r of d.rows) {
+    if (!r.open || !r.high || !r.low || (!r.tradeValue && r.high === r.low)) series.delete(r.code);
+  }
+  for (const [code, s] of series) if (s.A.length < n || Math.max(...s.h) <= Math.min(...s.l)) series.delete(code);
+  if (codes.size && !series.size) return fail(`조건에 맞는 종목 중 최근 ${n}거래일의 봉을 모두 비교할 수 있는 종목이 없어요.`);
+  if (codes.size > series.size) notes.push(`시세 부족·거래 정지 등으로 ${codes.size - series.size}종목은 비교에서 제외했어요`);
+
+  // 두 판독 경로에 같은 모양 점수를 쓴다. 사진에만 있는 가격 눈금은 설명용이다.
+  let allow = explicit ?? 0;
+  const matches = () => matchAll(series, pattern, { allowMiss: allow }).filter(r => minSim == null || r.sim >= minSim);
+  let rows = matches();
+  while (explicit == null && !rows.length && series.size && allow < (n >= 8 ? 2 : 1) && n >= 3) {
+    allow++;
+    rows = matches();
+  }
+  const widened = explicit == null && allow > 0 && rows.length > 0;
+  if (widened) notes.push(`색이 딱 맞는 종목이 없어 봉 색이 ${allow}개까지 다른 것도 넣었어요`);
+  if (!rows.length && explicit == null) allow = 0;
+  const requested = num(a.limit);
+  const shown = requested == null ? rows : rows.slice(0, Math.max(1, Math.round(requested)));
   const conds = [
     `봉 ${n}개 모양 (${describePattern(pattern)}, 마지막이 오늘)`,
-    ...(allow ? [`봉 색 ${allow}개까지 달라도${widened ? " (딱 맞는 종목이 없어 넓힘)" : ""}`] : []),
+    ...(allow ? [`봉 색 ${allow}개까지 달라도${widened ? " (딱 맞는 종목이 없어 넓힘)" : ""}`] : explicit === 0 ? ["봉 색 모두 일치"] : []),
     ...(a.market && a.market !== "ALL" ? [a.market === "KOSPI" ? "코스피" : "코스닥"] : []),
+    ...(a.ml === "top" || a.ml === "caution" ? [a.ml === "top" ? "ML 상위" : "ML 주의"] : []),
     ...(minTv != null ? [`오늘 거래대금 ${minTv}억 이상`] : []),
     ...(minSim != null ? [`닮음 ${minSim}% 이상`] : []),
+    ...extraConds,
+    ...(requested != null ? [`상위 ${requested}종목`] : []),
   ];
-  const limit = Math.min(20, Math.max(3, Math.round(num(a.limit) ?? 10)));
-  const shown = rows.slice(0, 60);
   return {
     data: {
       basDd: latest(ctx),
       conditions: conds,
       pattern: encodePattern(pattern),
       count: rows.length,
-      ...(widened ? { note: `색이 딱 맞는 종목이 없어 봉 색이 ${widened}개까지 다른 것도 넣었어요` } : {}),
+      compared: series.size,
+      ...(notes.length ? { note: notes.join(". ") } : {}),
       top: table(
         ["종목", "닮음%", "색다름", "오늘%", "거래대금억", "구간변동%"],
-        rows.slice(0, limit).map((r) => {
+        shown.slice(0, 20).map((r) => {
           const row = byCode.get(r.code)!;
           return [row.name, r.sim, r.miss, Math.round(row.changePct * 100) / 100, eokNum(row.tradeValue ?? 0), r.rangePct];
         }),
       ),
     },
     cards: {
-      title: `닮은 모양 (봉 ${n}개, 오늘까지) ${rows.length.toLocaleString("ko-KR")}종목`,
+      title: `닮은 모양 (봉 ${n}개, 오늘까지) ${rows.length.toLocaleString("ko-KR")}종목${shown.length < rows.length ? ` 중 상위 ${shown.length}개` : ""}`,
       pattern,
       items: shown.map((r) => {
         const row = byCode.get(r.code)!;

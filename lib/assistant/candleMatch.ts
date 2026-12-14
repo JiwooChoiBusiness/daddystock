@@ -1,7 +1,7 @@
 // 차트 사진 속 봉 모양과 '오늘 기준' 같은 모양인 종목 찾기 (2026-12-14 아버지 요청: 음음양 사진 → 오늘 음음양, 긴 모양도 그대로)
 // 순수 함수: 봉 모양 문자열 ↔ 봉, 정규화, 색 맞춤, 모양 거리, 전체 종목 순위.
 // 모양 비교: 봉 N개를 그 구간의 최저가 0 ~ 최고가 100으로 맞춰 시가·종가(가중 1)·고가·저가(가중 0.5) 차이의 평균 → 닮음 % = 100 − 차이.
-// 사진에서 가격 눈금을 읽었으면 구간 변동 폭(%)이 크게 다를 때 조금 깎음 (모양은 같아도 2%짜리와 30%짜리는 다른 차트라서)
+// 사진의 가격 눈금은 참고 정보. 폰·AI 판독 모두 같은 0~100 모양 좌표로 비교한다.
 
 export type Color = "양" | "음" | "도";
 export interface Bar {
@@ -140,11 +140,19 @@ export function applyColors(p: PatternBar[], colors: unknown): PatternBar[] {
 export const DEFAULT_COUNT = 10;
 export const MAX_COUNT = 20;
 
-/** 질문에서 봉 개수: "마지막 7개", "최근 5일", "오른쪽 6개", "7개 봉", "봉 7개", "7봉" ('20일선'·'5일 동안'은 아님) */
+/** 명시한 개수는 범위를 벗어나도 보존한다. 수급 기간, 색 허용 개수, 결과 개수와 구별. */
+export function requestedCount(text: string): number | null {
+  const m = text.match(/(?:마지막|오른쪽(?:에서)?|끝에서)\s*(\d+)\s*(?:개|봉|거래일|일)(?!\s*선)/)
+    ?? text.match(/(?:봉|캔들)\s*(\d+)\s*개/)
+    ?? text.match(/(\d+)\s*(?:개\s*(?:봉|캔들)|봉)/)
+    ?? text.match(/최근\s*(\d+)\s*(?:개|거래일|일)(?!\s*(?:선|동안|간|중|연속))/)
+    ?? text.match(/^\s*(\d+)\s*개(?:만|로|$)/);
+  return m ? Number(m[1]) : null;
+}
+
 export function wantedCount(text: string): number | null {
-  const m = text.match(/(?:마지막|최근|오른쪽)\s*(\d{1,2})\s*(?:개|봉|거래일|일)(?!\s*선)/) ?? text.match(/(?:봉|캔들)\s*(\d{1,2})\s*개/) ?? text.match(/(\d{1,2})\s*(?:개\s*봉|개\s*캔들|봉)/);
-  const n = m ? Number(m[1]) : NaN;
-  return Number.isFinite(n) && n >= 2 && n <= MAX_COUNT ? n : null;
+  const n = requestedCount(text);
+  return n != null && n >= 2 && n <= MAX_COUNT ? n : null;
 }
 
 /** '음 → 음 → 양' 같은 쉬운 말 */

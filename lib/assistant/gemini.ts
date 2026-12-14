@@ -5,7 +5,8 @@
 import { describeToolStep, loadCtx, TOOL_DECLS, TOOL_IMPL, TOOL_TITLE, type ToolResult, type ToolStep } from "./tools";
 import { krxTradingDay } from "@/lib/market/krxCalendar";
 import { describePattern, encodePattern, parsePattern } from "./candleMatch";
-import { DEFAULT_COUNT, readCandles, wantedCount, type CandleImage, type CandleRead } from "./candleReader";
+import { readCandles, type CandleImage, type CandleRead } from "./candleReader";
+import { parseCandleQuery, refineCandleQuery } from "./candleQuery";
 
 const BASE = "https://generativelanguage.googleapis.com/v1beta/models";
 
@@ -427,17 +428,20 @@ export function composeImageAnswer(read: Pick<CandleRead, "total" | "candles" | 
   const where = read.total > n ? `사진 속 봉 약 ${read.total}개 중 오른쪽 ${n}개` : `사진 속 봉 ${n}개`;
   const extra = [where, read.stockName, read.rangePct ? `그 구간 변동 폭 약 ${read.rangePct}%` : null].filter(Boolean).join(" · ");
   const lines = [head, "", `이렇게 읽었어요: ${describePattern(read.candles)} (${extra})`, ""];
-  if (data.error) lines.push(`찾지 못했어요 — ${data.error}`);
-  else if (!data.count) lines.push(`오늘까지 마지막 ${n}봉이 이 모양인 종목을 찾지 못했어요. '마지막 5개로'처럼 봉 수를 줄이거나 '색 1개는 달라도 돼'라고 말해 주세요.`);
+  if (data.error) return [...lines, data.error].join("\n").trim();
+  if (!data.count) lines.push(`오늘까지 마지막 ${n}봉이 이 모양인 종목을 찾지 못했어요. 검색 조건을 바꿔 보세요.`);
   else {
     const rows = data.top?.rows ?? [];
     const best = rows.slice(0, 3).map((r) => `${r[0]}(${r[1]}%)`).join(", ");
     lines.push(`오늘까지 마지막 ${n}봉이 이 모양과 닮은 종목은 ${data.count.toLocaleString("ko-KR")}개예요. 가장 닮은 건 ${best}예요.`);
-    if (data.note) lines.push(data.note + ".");
     const self = read.stockName ? rows.findIndex((r) => r[0] === read.stockName) : -1;
-    if (self >= 0) lines.push(`사진 속 ${read.stockName}은 ${self + 1}위(닮음 ${rows[self][1]}%)예요.`);
+    if (self >= 0) lines.push(`사진 속 종목 순위는 ${self + 1}위(${read.stockName}, 닮음 ${rows[self][1]}%)예요.`);
   }
-  lines.push("", "봉을 잘못 읽었으면 '세 번째는 음봉이야'처럼, 봉 수를 바꾸려면 '마지막 5개로'처럼 말해 주세요.");
+  if (data.note) lines.push(data.note.replace(/\.?$/, "."));
+  lines.push("", "닮음은 봉 모양만 비교한 점수예요. 가격 변동 폭은 반영하지 않아요.");
+  const correction = n >= 3 ? "세 번째는 음봉이야" : "두 번째는 음봉이야";
+  const shorter = n > 2 ? ` 봉 수를 줄이려면 '마지막 ${Math.min(5, n - 1)}개로'처럼 말해 주세요.` : "";
+  lines.push(`봉을 잘못 읽었으면 '${correction}'처럼 고쳐 주세요.${shorter}`);
   return lines.join("\n").replace(/^\n+/, "");
 }
 
@@ -457,7 +461,8 @@ async function askImage(history: ChatTurn[], src: { image?: CandleImage; phone?:
     opts.onStep?.(s);
   };
   const q = history.at(-1)?.text ?? "";
-  const count = wantedCount(q) ?? DEFAULT_COUNT;
+  const { count, filters, error } = parseCandleQuery(q);
+  if (error) return { text: error, model: "사진 읽기", tokens: 0, steps, elapsedMs: Date.now() - started };
   let read: CandleRead;
   const phone = src.phone ? parsePattern(src.phone.pattern) : null;
   if (phone) {
@@ -478,17 +483,16 @@ async function askImage(history: ChatTurn[], src: { image?: CandleImage; phone?:
   if (!read.ok) {
     return { text: `사진에서 봉 차트를 찾지 못했어요.${read.note ? ` (${read.note})` : ""}\n나무 앱의 차트 화면(일봉)을 캡처해서 다시 올려 주세요.`, model: "사진 읽기", tokens: 0, steps, elapsedMs: Date.now() - started, calls: [readCall] };
   }
-  if (phone && read.candles.length < 2) {
-    return { text: "차트 사진을 읽지 못했어요. 다시 올려 주세요.", model: "사진 읽기", tokens: 0, steps, elapsedMs: Date.now() - started, calls: [readCall] };
+  if (read.candles.length !== count) {
+    return { text: `요청한 ${count}개와 읽은 봉 수(${read.candles.length}개)가 달라 검색하지 않았어요. 차트가 선명하게 보이도록 다시 올리거나 봉 수를 바꿔 주세요.`, model: "사진 읽기", tokens: 0, steps, elapsedMs: Date.now() - started, calls: [readCall] };
   }
   emit({ type: "thought", text: `${describePattern(read.candles)} (${read.candles.length}개)로 읽었어요. 오늘까지 같은 모양인 종목을 찾을게요.` });
   const ctx = await loadCtx();
-  const market = /코스닥/.test(q) ? "KOSDAQ" : /코스피/.test(q) ? "KOSPI" : undefined;
-  const args: Record<string, unknown> = { pattern: encodePattern(read.candles), ...(read.rangePct ? { rangePct: read.rangePct } : {}), ...(market ? { market } : {}) };
+  const args = { pattern: encodePattern(read.candles), ...filters };
   const res = await TOOL_IMPL.match_candles(ctx, args);
   const data = res.data as { basDd?: string; count?: number; note?: string; error?: string; conditions?: string[]; top?: { rows: (string | number | null)[][] } };
   emit({ type: "tool", ...describeToolStep("match_candles", args, res.data) });
-  if (res.cards?.items.length) emit({ type: "result", cards: res.cards, conditions: data.conditions ?? [], basDd: data.basDd });
+  // 사진 답은 바로 완성되므로 전체 카드는 마지막 응답에만 한 번 실어 보낸다.
   const latestDd = ctx.days.at(-1)?.basDd ?? "";
   const text = addDataNote(composeImageAnswer(read, data), dataDateInfo(latestDd, new Date(), krxTradingDay().open));
   return {
@@ -621,7 +625,9 @@ export async function ask(history: ChatTurn[], opts: { model?: string; onStep?: 
         const responses: Part[] = [];
         for (const p of calls) {
           const { name, args: rawArgs = {} } = p.functionCall!;
-          const args = stripUnaskedTradeValue(name, rawArgs, tradeQ);
+          const chart = name === "match_candles" ? refineCandleQuery(lastQ, history.at(-2)?.lastQuery, rawArgs) : null;
+          if (chart?.error) return { text: chart.error, lastQuery: history.at(-2)?.lastQuery, model, tokens, steps, elapsedMs: Date.now() - started, calls: callLog };
+          const args = chart?.args ?? stripUnaskedTradeValue(name, rawArgs, tradeQ);
           const impl = TOOL_IMPL[name];
           const sig = `${name} ${JSON.stringify(args, Object.keys(args).sort())}`;
           const again = results.get(sig);
@@ -636,7 +642,14 @@ export async function ask(history: ChatTurn[], opts: { model?: string; onStep?: 
           const isList = name !== "get_stock";
           if (isList || !listSeen) {
             if (result.cards) cards = bestCards = result.cards;
-            lastQuery = bestQuery = `${name} ${JSON.stringify(args)}`;
+            const saved = { ...args };
+            if (chart && result.cards?.pattern) {
+              saved.pattern = encodePattern(result.cards.pattern);
+              delete saved.last;
+              delete saved.colors;
+              delete saved.rangePct;
+            }
+            lastQuery = bestQuery = `${name} ${JSON.stringify(saved)}`;
             const cs = (result.data as { conditions?: unknown } | null)?.conditions;
             if (isList) lastConds = Array.isArray(cs) ? cs.filter((c): c is string => typeof c === "string") : null;
             const dd = (result.data as { basDd?: unknown } | null)?.basDd;

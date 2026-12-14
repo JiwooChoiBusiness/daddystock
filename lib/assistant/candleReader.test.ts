@@ -1,5 +1,6 @@
-import { describe, expect, it } from "vitest";
-import { cleanCandles, rangeFromAxis, wantedCount } from "./candleReader";
+import { describe, expect, it, vi } from "vitest";
+import * as llm from "@/lib/report/llm";
+import { cleanCandles, rangeFromAxis, readCandles, wantedCount } from "./candleReader";
 import { applyColors, parsePattern } from "./candleMatch";
 import { composeImageAnswer } from "./gemini";
 
@@ -31,6 +32,21 @@ describe("차트 사진 읽기 정리", () => {
       { color: "도", o: 50, c: 50, h: 50, l: 50 },
     ]);
     expect(cleanCandles("x")).toEqual([]);
+  });
+
+  it("AI 응답에 빠진 좌표가 있어도 이전 봉으로 개수를 채우지 않음", async () => {
+    const bar = { color: "양", open: 15, high: 90, low: 10, close: 80 };
+    const candles = [bar, bar, bar, { ...bar, close: null }];
+    const generate = vi.spyOn(llm, "generateCalls").mockResolvedValue({
+      text: "", calls: [{ name: "save_candles", args: { ok: true, candles } }],
+    });
+    try {
+      const read = await readCandles({ mime: "image/jpeg", data: "mock" }, 3);
+      expect(read.candles).toHaveLength(2);
+      expect(cleanCandles([null, { ...bar, open: "" }, { ...bar, low: false }])).toEqual([]);
+    } finally {
+      generate.mockRestore();
+    }
   });
 
   it("가격 눈금으로 구간 변동 폭: 칸 맨 위·아래 가격으로 그 봉들의 최저 → 최고 %", () => {
@@ -68,9 +84,10 @@ describe("차트 사진 읽기 정리", () => {
         "이렇게 읽었어요: 음봉 → 음봉 → 양봉 (사진 속 봉 약 40개 중 오른쪽 3개 · 삼성전자 · 그 구간 변동 폭 약 12.5%)",
         "",
         "오늘까지 마지막 3봉이 이 모양과 닮은 종목은 57개예요. 가장 닮은 건 에이(93.1%), 삼성전자(90.2%), 씨(88%)예요.",
-        "사진 속 삼성전자은 2위(닮음 90.2%)예요.",
+        "사진 속 종목 순위는 2위(삼성전자, 닮음 90.2%)예요.",
         "",
-        "봉을 잘못 읽었으면 '세 번째는 음봉이야'처럼, 봉 수를 바꾸려면 '마지막 5개로'처럼 말해 주세요.",
+        "닮음은 봉 모양만 비교한 점수예요. 가격 변동 폭은 반영하지 않아요.",
+        "봉을 잘못 읽었으면 '세 번째는 음봉이야'처럼 고쳐 주세요. 봉 수를 줄이려면 '마지막 2개로'처럼 말해 주세요.",
       ].join("\n"),
     );
     const none = composeImageAnswer({ ...read, total: 3, stockName: undefined, rangePct: null }, { basDd: "20261214", count: 0 });

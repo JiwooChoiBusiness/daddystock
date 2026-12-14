@@ -43,6 +43,11 @@ export async function putText(key: string, text: string): Promise<void> {
   ]);
 }
 
+/** 값 하나를 ttl초 동안만 (질문 기록에 붙은 사진 미리보기처럼 저절로 지울 것). 폴더 인덱스엔 안 넣음 — 만료 뒤 남는 이름이 없게 */
+export async function putTextTTL(key: string, text: string, ttlSec: number): Promise<void> {
+  await pipeline([["SET", key, encode(text), "EX", ttlSec]]);
+}
+
 /** 없으면 null */
 export async function getText(key: string): Promise<string | null> {
   const [v] = await pipeline([["GET", key]]);

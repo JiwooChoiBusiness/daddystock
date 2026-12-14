@@ -1,8 +1,9 @@
 // 데이터 비서 질문 기록 (서버 전용) — 답변 품질 분석용. 날짜별 목록, 90일 뒤 자동 삭제.
 // 남기는 것: 질문, 부른 도구·조건, 모델, 걸린 시간, 모델 전환·생각 요약 일부, 오류, 답 앞부분, 누가(계정 또는 기기 번호)
 // 남기지 않는 것: 진입가·목표가 등 개인 포지션 (원래 AI에도 보내지 않음)
+// 차트 사진 (2026-12-15): 원본은 안 남김. 폰에서 차트 부분만 잘라 320px로 줄인 JPEG(10KB 안팎)를 따로 30일, 기록엔 읽은 결과(봉 모양·확실한지·이유)만
 import { randomBytes } from "node:crypto";
-import { appendToList, readList, storeEnabled } from "@/lib/server/objectStore";
+import { appendToList, getText, putTextTTL, readList, storeEnabled } from "@/lib/server/objectStore";
 
 export const QLOG_DAYS = 90;
 const TTL = QLOG_DAYS * 86400;
@@ -22,7 +23,32 @@ export interface QLogEntry {
   cards?: number; // 카드 종목 수
   basDd?: string;
   error?: string; // 실패 코드·메시지
+  photo?: PhotoLog;
 }
+
+/** 차트 사진 질문: 누가 읽었나(폰 픽셀/AI)·몇 봉·확실한지·못 읽은 이유·읽은 모양, 미리보기 사진이 있는지 */
+export interface PhotoLog {
+  via: "phone" | "ai";
+  count?: number; // 요청한 봉 수
+  total?: number; // 사진 속 봉 전체 수 (폰 판독)
+  confidence?: "high" | "review" | "low";
+  reason?: string;
+  pattern?: string; // 읽은 모양 ("양:o,h,l,c …")
+  img?: boolean; // 미리보기 사진을 따로 남겼나
+}
+
+export const PHOTO_DAYS = 30;
+const photoKey = (day: string, id: string) => `qlog-img:${day}:${id}`;
+/** 미리보기 사진 (base64 JPEG, 머리말 없이) — 30일 뒤 저절로 지워짐 */
+export async function savePhotoThumb(id: string, at: number, b64: string): Promise<void> {
+  if (!storeEnabled()) return;
+  try {
+    await putTextTTL(photoKey(kstDay(at), id), b64, PHOTO_DAYS * 86400);
+  } catch (err) {
+    console.error("[qlog] photo", err);
+  }
+}
+export const readPhotoThumb = (id: string, day: string) => (storeEnabled() ? getText(photoKey(day, id)) : Promise.resolve(null));
 
 /** 한국 날짜 YYYYMMDD */
 export const kstDay = (t = Date.now()) => new Date(t + 9 * 3600_000).toISOString().slice(0, 10).replace(/-/g, "");

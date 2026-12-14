@@ -128,6 +128,20 @@ describe("차트 사진 픽셀에서 봉 읽기", () => {
     expect(r.candles.map((x) => x.color).join("")).toBe(expected(truth, 7).map((x) => x.color).join(""));
   });
 
+  it("기록용 차트 부분: 봉(꼬리 포함)과 거래량 칸을 덮고, 위쪽 머리말은 잘라 냄", () => {
+    const { img } = chart(3);
+    const r = readCandlePixels(img, 10);
+    const ys = (r.debug?.xs ?? "").split(" ").flatMap((t) => t.match(/[rb](\d+)-(\d+)$/)?.slice(1).map(Number) ?? []);
+    expect(r.area).toBeDefined();
+    const a = r.area!;
+    expect(a.x0).toBe(0);
+    expect(a.x1).toBe(img.width);
+    expect(a.y0).toBeLessThanOrEqual(Math.min(...ys));
+    expect(a.y0).toBeGreaterThan(20); // 맨 위(종목 이름·계좌 칸 자리)는 빠짐
+    expect(a.y1).toBeGreaterThanOrEqual(600); // 거래량 바닥까지
+    expect(a.y1).toBeLessThanOrEqual(img.height);
+  });
+
   it("몸통이 거의 없는 봉은 도지로", () => {
     const { img } = chart(8, { dojiAt: 28 });
     const r = readCandlePixels(img, 5);
@@ -146,6 +160,28 @@ describe("차트 사진 픽셀에서 봉 읽기", () => {
     b.rect(10, 10, 60, 60, [200, 200, 200]);
     b.line(0, 100, 200, 120, GREEN);
     expect(readCandlePixels(b.img, 5)).toMatchObject({ ok: false, confident: false });
+  });
+
+  it("현재가 상자를 잘라도 마지막 회색 도지를 빼고 어제를 오늘로 확정하지 않는다", () => {
+    for (const seed of [1, 2, 9, 17]) {
+      const { img } = chart(seed, { grayAt: 29, dojiAt: 29 });
+      for (let y = 0; y < img.height; y++) img.data.fill(255, (y * img.width + 372) * 4, (y + 1) * img.width * 4);
+      expect(readCandlePixels(img, 10).confident).toBe(false);
+    }
+  });
+
+  it("얇은 봉을 건너뛰어 간격이 두 배로 보이면 거래량 위치를 사용한다", () => {
+    const b = board(240, 400);
+    [90, 60, 1, 29, 3, 59].forEach((height, i) => {
+      const x = 24 + 32 * i, y = 180 - i * 20;
+      b.rect(x - 9, y, x + 9, y + height - 1, RED);
+      b.rect(x, y - 8, x, y + height + 8, RED);
+      b.rect(x - 9, 330 + i * 3, x + 9, 382, RED);
+    });
+    const result = readCandlePixels(b.img, 5);
+    expect(result.debug?.step).toBe(32);
+    expect(result.candles).toHaveLength(5);
+    expect(readCandlePixels(b.img, 10).confident).toBe(false);
   });
 
   it("실제 나무 화면처럼: 옅은 꼬리·회색 바탕·마지막 봉 옆 '←' 화살표가 있어도 마지막 10봉을 정확히, 화살표는 오늘 봉이 아님", () => {

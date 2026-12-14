@@ -3,13 +3,14 @@
 import { usePathname, useRouter } from "next/navigation";
 import { useMe } from "@/lib/hooks/useIsAdmin";
 import MiniCandles, { useMiniCandles } from "./MiniCandles";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { getKrxName } from "@/lib/krx/search";
 import { deleteChat, getCurrentChatId, listChats, newChatId, saveChat, setCurrentChat, type StoredChat } from "@/lib/storage/chats";
 import { storageGet, storageSet } from "@/lib/storage/store";
-import { shrinkImage, type ShrunkImage } from "@/lib/assistant/shrinkImage";
-import { readCandlePixels, type PixelRead } from "@/lib/assistant/candlePixels";
-import { DEFAULT_COUNT, describePattern, encodePattern, wantedCount } from "@/lib/assistant/candleMatch";
+import { logThumb, photoAttachment, shrinkImage, type ShrunkImage } from "@/lib/assistant/shrinkImage";
+import { readCandlePixels } from "@/lib/assistant/candlePixels";
+import { DEFAULT_COUNT, describePattern, encodePattern } from "@/lib/assistant/candleMatch";
+import { parseCandleQuery } from "@/lib/assistant/candleQuery";
 
 // 데이터 비서: 우리 데이터(연속·수급·반등 패턴·ML 등급·종목 시세)를 조회해 짧게 답한다. 이어지는 질문 가능.
 // 폰은 전체 화면 + 왼쪽 서랍(지난 대화), 태블릿·PC는 큰 창 + 접히는 사이드바. 대화는 이 기기 IndexedDB에만 저장(lib/storage/chats).
@@ -365,7 +366,11 @@ export default function Assistant() {
   const [busy, setBusy] = useState(false);
   const [photo, setPhoto] = useState<ShrunkImage | null>(null); // 이번 질문에 붙일 차트 사진
   const [photoErr, setPhotoErr] = useState<string | null>(null);
-  const [phoneRead, setPhoneRead] = useState<PixelRead | null>(null); // 폰에서 픽셀로 읽은 봉 (기본 10개)
+  const photoVersion = useRef(0);
+  const [loadingPhoto, setLoadingPhoto] = useState(false);
+  const photoQuery = photo ? parseCandleQuery(input) : null;
+  const photoCount = photoQuery && !photoQuery.error ? photoQuery.count : null;
+  const phoneRead = useMemo(() => photo && photoCount ? readCandlePixels(photo.pixels, photoCount) : null, [photo, photoCount]);
   const fileRef = useRef<HTMLInputElement>(null);
   const [clock, setClock] = useState<{ startedAt: number; now: number } | null>(null);
   const listRef = useRef<HTMLDivElement>(null); // 스크롤되는 곳은 대화 목록 하나뿐
@@ -531,6 +536,7 @@ export default function Assistant() {
 
   function newChat() {
     if (busy) return;
+    clearPhoto();
     touched.current = true;
     setMsgs([]);
     setChatId(null);
@@ -539,6 +545,7 @@ export default function Assistant() {
   }
   function pickChat(c: StoredChat<Msg>) {
     if (busy) return;
+    clearPhoto();
     setMsgs(c.msgs.filter((m) => !m.pending).map((m) => ({ ...m, open: false })));
     touched.current = true;
     setChatId(c.id);
@@ -569,23 +576,48 @@ export default function Assistant() {
     else setDrawer((v) => !v);
   }
 
+  function clearPhoto() {
+    photoVersion.current++;
+    setPhoto(null);
+    setPhotoErr(null);
+    setLoadingPhoto(false);
+  }
+
   async function pickPhoto(file: File | undefined) {
     if (!file) return;
-    setPhotoErr(null);
-    setPhoneRead(null);
+    clearPhoto();
+    const version = photoVersion.current;
+    setLoadingPhoto(true);
     try {
       const s = await shrinkImage(file);
-      setPhoto(s);
-      setPhoneRead(readCandlePixels(s.pixels, DEFAULT_COUNT)); // AI 없이 바로 — 잘 읽혔으면 사진은 안 보내고 봉 숫자만
+      if (version === photoVersion.current) setPhoto(s);
     } catch (e) {
-      setPhotoErr((e as Error).message);
+      if (version === photoVersion.current) setPhotoErr((e as Error).message);
+    } finally {
+      if (version === photoVersion.current) setLoadingPhoto(false);
     }
   }
 
   async function send(text: string) {
     const img = photo;
     const q = text.trim() || (img ? "이 차트랑 오늘 같은 모양인 종목 찾아줘" : "");
-    if (!q || busy) return;
+    if (!q || busy || loadingPhoto) return;
+    if (img && text !== input) {
+      setInput(text); // 예시 질문·조건 버튼도 미리보기부터 갱신
+      return;
+    }
+    const attachment = !img ? {} : phoneRead && photoCount
+      ? photoAttachment(img, phoneRead, photoCount, (message) => window.confirm(message))
+      : null;
+    if (!attachment) return;
+    // 관리자 기록용: 차트 부분만 작게 + 폰 판독 결과 (원본은 안 보냄)
+    const photoLog = img
+      ? {
+          thumb: logThumb(img, phoneRead) ?? undefined,
+          count: photoCount ?? undefined,
+          ...(phoneRead ? { total: phoneRead.total, confidence: phoneRead.confidence, reason: phoneRead.reason, ...(phoneRead.candles.length >= 2 ? { pattern: encodePattern(phoneRead.candles) } : {}) } : {}),
+        }
+      : undefined;
     touched.current = true;
     if (!chatId) setChatId(newChatId()); // 첫 질문에 대화를 만든다
     // 답을 못 받은 질문(바로 뒤가 오류·빈 답)은 빼고 보낸다 — 남겨 두면 AI가 앞 질문의 숫자를 섞어 씀 (2026-12-10 아버지 기록: '10% 하락' → 8%로 찾음)
@@ -597,14 +629,9 @@ export default function Assistant() {
     });
     const history = [...answered, { role: "user" as const, text: q }].map(({ role, text, lastQuery }) => ({ role, text, lastQuery }));
     // 질문 + 생각 중인 답 자리 (생각 과정이 여기서 펼쳐졌다가 답이 오면 접힘)
-    // 사진: 폰에서 픽셀로 확실히 읽혔으면 봉 숫자만, 아니면 사진을 보내 AI가 읽음
-    const wantN = wantedCount(q) ?? DEFAULT_COUNT;
-    const pr = img ? (wantN === DEFAULT_COUNT && phoneRead ? phoneRead : readCandlePixels(img.pixels, wantN)) : null;
-    const phonePattern = pr?.confident ? { pattern: encodePattern(pr.candles), total: pr.total } : undefined;
     setMsgs((m) => [...m, { role: "user", text: q, ...(img ? { thumb: img.thumb } : {}) }, { role: "assistant", text: "", pending: true, open: true, steps: [] }]);
     setInput("");
-    setPhoto(null);
-    setPhoneRead(null);
+    clearPhoto();
     setBusy(true);
     const startedAt = Date.now();
     const steps: Step[] = [];
@@ -619,7 +646,8 @@ export default function Assistant() {
           stream: true,
           device: deviceId(),
           context: { page, ...(stockCode ? { stock: { code: stockCode, name: stockName ?? undefined } } : {}) },
-          ...(phonePattern ? { phonePattern } : img ? { image: { mime: img.mime, data: img.data } } : {}),
+          ...attachment,
+          ...(photoLog ? { photoLog } : {}),
         }),
       });
       if (!res.ok || !res.body) {
@@ -847,21 +875,23 @@ export default function Assistant() {
                   <div className="mb-2 flex items-center gap-2.5 rounded-xl bg-surface p-2">
                     {/* eslint-disable-next-line @next/next/no-img-element -- 방금 고른 사진 미리보기 (data URL) */}
                     <img src={photo.thumb} alt="고른 차트 사진" className="h-14 w-14 shrink-0 rounded-lg object-cover" />
-                    {phoneRead?.confident ? (
+                    {photoQuery?.error ? (
+                      <span role="alert" className="min-w-0 flex-1 text-[12px] text-down">{photoQuery.error}</span>
+                    ) : phoneRead && phoneRead.confidence !== "low" ? (
                       <span className="min-w-0 flex-1 text-[12px] leading-snug text-secondary">
                         <b className="text-primary">이렇게 읽었어요</b> — {describePattern(phoneRead.candles)}
                         <span className="block text-tertiary">
-                          사진 속 봉 {phoneRead.total}개 중 오른쪽 {phoneRead.candles.length}개 · 개수를 바꾸려면 &ldquo;마지막 5개&rdquo;처럼 적어 주세요. 사진은 폰에서만 읽고 보내지 않아요.
+                          {phoneRead.reason} 오른쪽 {phoneRead.candles.length}개 · 개수를 바꾸려면 &ldquo;마지막 5개&rdquo;처럼 적어 주세요. 사진은 폰에서 읽고, 차트 부분만 작게 줄여 기록에 남겨요.
                         </span>
                       </span>
                     ) : (
                       <span className="min-w-0 flex-1 text-[12px] leading-snug text-secondary">
-                        <b className="text-primary">차트 사진</b> — {phoneRead ? "폰에서 봉을 정확히 못 읽어서 AI로 읽을게요." : "오른쪽 끝 봉 10개를 읽어 오늘 같은 모양인 종목을 찾아요."}
-                        <span className="block text-tertiary">사진은 Google AI로 보내져요. 잔고·계좌가 안 보이게 차트만 찍어 주세요.</span>
+                        <b className="text-primary">오른쪽 {photoCount}봉</b> — {phoneRead?.reason}
+                        <span className="block text-tertiary">보내기에서 동의할 때만 사진을 Google AI로 보내요. 봉 수를 줄이거나 사진을 다시 선택할 수도 있어요.</span>
                       </span>
                     )}
-                    {phoneRead?.confident && <MiniCandles data={phoneRead.candles.map((b) => [b.o, b.h, b.l, b.c])} count={phoneRead.candles.length} width={Math.min(120, phoneRead.candles.length * 10)} height={40} />}
-                    <button type="button" onClick={() => setPhoto(null)} aria-label="사진 빼기" className="shrink-0 px-1.5 text-[18px] text-tertiary">
+                    {phoneRead && phoneRead.confidence !== "low" && <MiniCandles data={phoneRead.candles.map((b) => [b.o, b.h, b.l, b.c])} count={phoneRead.candles.length} width={Math.min(120, phoneRead.candles.length * 10)} height={40} />}
+                    <button type="button" onClick={clearPhoto} aria-label="사진 빼기" className="shrink-0 px-1.5 text-[18px] text-tertiary">
                       ×
                     </button>
                   </div>
@@ -893,11 +923,11 @@ export default function Assistant() {
                   <input
                     value={input}
                     onChange={(e) => setInput(e.target.value)}
-                    placeholder={photo ? "그대로 보내도 돼요 (예: 마지막 5개)" : "예: 기관이 연속으로 판 종목은?"}
+                    placeholder={photo ? `기본 ${DEFAULT_COUNT}봉 · 예) 마지막 5개` : "예: 기관이 연속으로 판 종목은?"}
                     maxLength={300}
                     className="h-11 min-w-0 flex-1 rounded-xl bg-surface px-3.5 text-[14px] outline-none placeholder:text-tertiary"
                   />
-                  <button type="submit" disabled={busy || (!input.trim() && !photo)} className="h-11 shrink-0 rounded-xl bg-accent px-4 text-[14px] font-bold text-white disabled:opacity-40">
+                  <button type="submit" disabled={busy || loadingPhoto || !!photoQuery?.error || (!input.trim() && !photo)} className="h-11 shrink-0 rounded-xl bg-accent px-4 text-[14px] font-bold text-white disabled:opacity-40">
                     보내기
                   </button>
                 </form>

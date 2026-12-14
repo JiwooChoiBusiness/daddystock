@@ -78,9 +78,11 @@ export function cleanCandles(raw: unknown): PatternBar[] {
   if (!Array.isArray(raw)) return [];
   const out: PatternBar[] = [];
   for (const x of raw) {
+    if (!x || typeof x !== "object") continue;
     const r = x as { color?: unknown; open?: unknown; high?: unknown; low?: unknown; close?: unknown };
     const color: Color | null = r.color === "양" || r.color === "음" || r.color === "도" ? r.color : null;
-    const nums = [r.open, r.high, r.low, r.close].map(Number);
+    const nums = [r.open, r.high, r.low, r.close].map(v =>
+      typeof v === "number" || (typeof v === "string" && v.trim()) ? Number(v) : NaN);
     if (!color || !nums.every(Number.isFinite)) continue;
     const [o0, h, l, c0] = nums;
     const flip = (color === "양" && c0 < o0) || (color === "음" && c0 > o0);
@@ -105,7 +107,8 @@ export async function readCandles(image: CandleImage, count = DEFAULT_COUNT): Pr
   const n = Math.min(MAX_COUNT, Math.max(2, Math.round(count)));
   const res = await generateCalls(SYSTEM, `오른쪽 끝에서 ${n}개 봉을 읽어줘 (사진 속 봉이 그보다 적으면 있는 만큼).`, [DECL], undefined, undefined, { image, idleMs: 25_000, hardMs: 40_000 });
   const a = (res.calls.find((c) => c.name === "save_candles")?.args ?? {}) as Record<string, unknown>;
-  const candles = cleanCandles(a.candles).slice(-n);
+  // 오른쪽 N자리부터 고른다. 잘못 읽은 자리를 과거 봉으로 채우면 검색 구간이 바뀐다.
+  const candles = cleanCandles(Array.isArray(a.candles) ? a.candles.slice(-n) : []);
   const ok = a.ok !== false && candles.length >= 2;
   return {
     ok,
