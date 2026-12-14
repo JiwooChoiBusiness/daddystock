@@ -20,12 +20,13 @@ export function photoAttachment(img: ShrunkImage, read: PixelRead, count: number
   return { image: { mime: img.mime, data: img.data } };
 }
 
-/** 관리자 기록용 미리보기: 차트 부분만 잘라 가로 320px JPEG (base64, 10KB 안팎). 차트를 못 찾았으면 사진 전체를 240px로 (글자는 못 읽을 크기).
+/** 관리자 기록용 미리보기: 차트 부분만 잘라 가로 320px JPEG (base64, 10KB 안팎). 폰이 못 읽었으면 사진 전체를 240px로 (글자는 못 읽을 크기).
  *  원본·1600px 사진은 남기지 않음 — 계좌·잔고 칸이 같이 찍혀도 기록엔 안 들어가게 (2026-12-15) */
 export function logThumb(img: ShrunkImage, read: PixelRead | null): string | null {
   try {
     const { width: W, height: H, data } = img.pixels;
-    const a = read?.area && read.area.y1 - read.area.y0 > 20 ? read.area : null;
+    // 폰 판독이 실패(low)면 찾은 봉이 일부뿐이라 자른 곳이 틀림 (2026-12-15 어두운 확대 차트: 위쪽 봉이 잘려 기록됨) → 그땐 사진 전체를 작게
+    const a = read?.area && read.confidence !== "low" && read.area.y1 - read.area.y0 > 20 ? read.area : null;
     const box = a ?? { x0: 0, y0: 0, x1: W, y1: H };
     const full = document.createElement("canvas");
     full.width = W;
