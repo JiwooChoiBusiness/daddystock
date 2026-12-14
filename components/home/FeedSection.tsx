@@ -186,7 +186,7 @@ function EditSheet({ data, onSaved }: { data: FeedData; onSaved: (follow: string
   const STATUS = { pending: "기다리는 중", added: "추가됐어요", held: "보류" } as const;
 
   return (
-    <div className="pb-4">
+    <div className="px-5 pb-4 pt-1">
       <p className="text-[13px] text-secondary">홈에 볼 사람을 골라 주세요. 고른 순서대로 보여요.</p>
       <ul className="mt-2 divide-y divide-[var(--border-subtle)]">
         {data.all.map((s) => {
@@ -286,9 +286,10 @@ export default function FeedSection() {
       {empty && data.admin && (
         <p className="mt-3 rounded-xl bg-surface px-4 py-3 text-[13px] text-secondary">
           관리자만 보여요 · 아직 모은 게 없어요.{" "}
-          {!data.configured.youtube && "유튜브 키, "}
-          {!data.configured.news && "네이버 키, "}
-          {(!data.configured.youtube || !data.configured.news) ? "키를 넣으면 다음 수집 때부터 채워져요." : "다음 수집을 기다리는 중이에요."}
+          {(() => {
+            const miss = [!data.configured.youtube && "유튜브", !data.configured.news && "네이버"].filter(Boolean).join("·");
+            return miss ? `${miss} 키를 넣으면 다음 수집 때부터 채워져요.` : "다음 수집을 기다리는 중이에요.";
+          })()}
         </p>
       )}
 
