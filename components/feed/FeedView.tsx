@@ -208,7 +208,7 @@ function VideoRow({ v, now }: { v: Video; now: number }) {
         <Chevron open={open} />
       </button>
       {open && (
-        <div className="mb-2.5 rounded-xl bg-base px-3 py-2.5">
+        <div className="mb-3 rounded-xl bg-base px-3 py-2.5">
           {v.status === "pending" ? <p className="text-[13px] text-tertiary">요약 중이에요…</p> : v.summary && <p className="text-[13.5px] leading-relaxed text-secondary">{v.summary}</p>}
           {v.mentions.some((m) => m.code) && (
             <ul className="mt-2 space-y-1">
@@ -235,7 +235,8 @@ function VideoRow({ v, now }: { v: Video; now: number }) {
 }
 
 const card = "rounded-2xl bg-surface px-4";
-const list = `mt-2 divide-y divide-[var(--border-subtle)] ${card}`;
+// py-1: 마지막 줄을 펼쳤을 때 안쪽 상자(mb-3)가 카드 둥근 모서리에 붙어 깨져 보이던 것 — 아래 여백 4+12 = 옆 여백 16
+const list = `mt-2 divide-y divide-[var(--border-subtle)] ${card} py-1`;
 
 function EditSheet({ data, onSaved }: { data: FeedData; onSaved: (follow: string[]) => void }) {
   const [follow, setFollow] = useState<string[]>(data.follow);
