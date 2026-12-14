@@ -32,6 +32,7 @@ interface Attempt {
   hardMs: number;
   thinkingLow?: boolean;
   lightFirst?: boolean; // 가벼운 모델부터 (짧은 요약처럼 빨라야 하는 일 — 인플루언서 영상 요약)
+  image?: { mime: string; data: string }; // 사진 한 장 (base64) — 차트 캡처 읽기
   onText?: (delta: string) => void;
   signal?: AbortSignal;
   meta?: CallMeta;
@@ -63,7 +64,7 @@ async function attempt(model: string, key: string, o: Attempt): Promise<Part[]> 
         headers: { "x-goog-api-key": key, "Content-Type": "application/json" },
         body: JSON.stringify({
           systemInstruction: { parts: [{ text: o.system }] },
-          contents: [{ role: "user", parts: [{ text: o.prompt }] }],
+          contents: [{ role: "user", parts: [...(o.image ? [{ inline_data: { mime_type: o.image.mime, data: o.image.data } }] : []), { text: o.prompt }] }],
           ...(o.tools ? { tools: [{ functionDeclarations: o.tools }] } : {}),
           generationConfig: { temperature: o.tools ? 0.2 : 0.4, ...(thinking ? { thinkingConfig: { thinkingLevel: "low" } } : {}) },
         }),
@@ -168,8 +169,15 @@ async function rotate(o: Attempt, onReset?: () => void): Promise<Part[]> {
 }
 
 /** 계획: 함수 호출 (글 답 + 도구 호출 목록) */
-export async function generateCalls(system: string, prompt: string, tools: unknown[], signal?: AbortSignal, meta?: CallMeta, quick?: { lightFirst: true; idleMs: number; hardMs: number }) {
-  const parts = await rotate({ system, prompt, tools, idleMs: quick?.idleMs ?? 30_000, hardMs: quick?.hardMs ?? 60_000, thinkingLow: true, signal, meta, lightFirst: quick?.lightFirst });
+export async function generateCalls(
+  system: string,
+  prompt: string,
+  tools: unknown[],
+  signal?: AbortSignal,
+  meta?: CallMeta,
+  quick?: { lightFirst?: boolean; idleMs?: number; hardMs?: number; image?: { mime: string; data: string }; thinkingLow?: boolean },
+) {
+  const parts = await rotate({ system, prompt, tools, idleMs: quick?.idleMs ?? 30_000, hardMs: quick?.hardMs ?? 60_000, thinkingLow: quick?.thinkingLow ?? true, signal, meta, lightFirst: quick?.lightFirst, image: quick?.image });
   return {
     text: parts.filter((p) => p.text).map((p) => p.text).join("").trim(),
     calls: parts.filter((p) => p.functionCall).map((p) => ({ name: p.functionCall!.name, args: p.functionCall!.args ?? {} })),

@@ -28,16 +28,18 @@ export function useMiniCandles(codes: string[]): Map<string, OHLC[] | null> {
   return cache;
 }
 
-export default function MiniCandles({ data, width = 84, height = 34 }: { data: OHLC[] | null | undefined; width?: number; height?: number }) {
+/** count: 칸 수 (기본 8 — 차트 모양 찾기는 맞춘 봉 수만큼) */
+export default function MiniCandles({ data, width = 84, height = 34, count = N }: { data: OHLC[] | null | undefined; width?: number; height?: number; count?: number }) {
   if (data === undefined) return <span className="block animate-pulse rounded bg-surface" style={{ width, height }} aria-hidden />;
   if (!data || !data.length) return <span className="block" style={{ width, height }} aria-hidden />;
   const hi = Math.max(...data.map((d) => d[1]));
   const lo = Math.min(...data.map((d) => d[2]));
   const span = hi - lo || 1;
   const y = (v: number) => 2 + ((hi - v) / span) * (height - 4);
-  const step = width / N;
+  const slots = Math.max(count, data.length);
+  const step = width / slots;
   const bw = step * 0.56;
-  const off = (N - data.length) * step; // 상장이 짧으면 오른쪽 정렬
+  const off = (slots - data.length) * step; // 상장이 짧으면 오른쪽 정렬
   return (
     <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`} className="shrink-0 text-primary" aria-hidden>
       {data.map(([o, h, l, c], i) => {

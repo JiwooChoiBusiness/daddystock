@@ -4,8 +4,10 @@ import { hitCounter, storeEnabled } from "@/lib/server/objectStore";
 import { currentAccount } from "@/lib/auth/current";
 import { kstDay, newLogId, uaSummary, writeQLog, type QLogEntry } from "@/lib/assistant/qlog";
 import type { AskContext, AssistantReply, Step } from "@/lib/assistant/gemini";
+import type { CandleImage } from "@/lib/assistant/candleReader";
 
-// 데이터 비서 (Gemini 함수 호출). body: { history: ChatTurn[], stream?: boolean } — 마지막이 이번 질문.
+// 데이터 비서 (Gemini 함수 호출). body: { history: ChatTurn[], stream?: boolean, image?: {mime, data(base64)} } — 마지막이 이번 질문.
+// image: 이번 질문에 붙인 차트 캡처 한 장 (2026-12-14 차트 모양 찾기) — 사진은 저장하지 않음, 기록엔 '[사진]'과 읽은 결과만
 // stream: true면 생각 과정을 줄 단위 JSON(NDJSON)으로 실시간 전송: {type:"step",step} … {type:"done",reply} | {type:"error",code,message}
 // 무료 키 보호: 접속(IP)당 시간당 30회, 전체 하루 300회.
 // 관리자 시험: Authorization: Bearer CRON_SECRET + x-test-model 헤더면 그 모델만 써서 답한다 (모델 비교용, 오류 내용도 반환).
@@ -27,6 +29,16 @@ function sanitizeContext(raw: unknown): AskContext | undefined {
   return page ? { page, ...(code ? { stock: { code, name } } : {}) } : undefined;
 }
 
+const IMAGE_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
+/** 차트 사진: 화면에서 줄여 보낸 JPEG (base64 3MB 이하) */
+function sanitizeImage(raw: unknown): CandleImage | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const r = raw as { mime?: unknown; data?: unknown };
+  if (typeof r.mime !== "string" || !IMAGE_TYPES.has(r.mime) || typeof r.data !== "string") return undefined;
+  if (r.data.length < 100 || r.data.length > 3_000_000 || !/^[A-Za-z0-9+/=]+$/.test(r.data.slice(0, 200))) return undefined;
+  return { mime: r.mime, data: r.data };
+}
+
 function sanitize(raw: unknown): ChatTurn[] | null {
   if (!Array.isArray(raw)) return null;
   const turns = raw
@@ -34,7 +46,7 @@ function sanitize(raw: unknown): ChatTurn[] | null {
     .map((t) => ({
       role: t.role === "assistant" ? ("assistant" as const) : ("user" as const),
       text: typeof t.text === "string" ? t.text.slice(0, 600) : "",
-      lastQuery: typeof t.lastQuery === "string" ? t.lastQuery.slice(0, 300) : undefined,
+      lastQuery: typeof t.lastQuery === "string" ? t.lastQuery.slice(0, 800) : undefined, // 차트 모양(봉 20개) 문자열이 들어가게 300 → 800
     }))
     .filter((t) => t.text);
   return turns.length && turns[turns.length - 1].role === "user" ? turns.slice(-8) : null;
@@ -42,8 +54,9 @@ function sanitize(raw: unknown): ChatTurn[] | null {
 
 export async function POST(req: NextRequest) {
   if (!assistantConfigured()) return NextResponse.json({ error: { code: "NOT_CONFIGURED" } }, { status: 503 });
-  const body = (await req.json().catch(() => ({}))) as { history?: unknown; stream?: unknown; device?: unknown; context?: unknown };
+  const body = (await req.json().catch(() => ({}))) as { history?: unknown; stream?: unknown; device?: unknown; context?: unknown; image?: unknown };
   const context = sanitizeContext(body.context);
+  const image = sanitizeImage(body.image);
   const history = sanitize(body.history);
   if (!history) return NextResponse.json({ error: { code: "BAD_REQUEST" } }, { status: 400 });
 
@@ -78,7 +91,7 @@ export async function POST(req: NextRequest) {
       id: logId,
       at: startedAt,
       who: { account: account?.name, device, ua: uaSummary(req.headers.get("user-agent")), page: context?.page, stock: context?.stock?.code },
-      q: history[history.length - 1].text,
+      q: `${image ? "[사진] " : ""}${history[history.length - 1].text}`,
       turns: history.length - 1,
       model: reply?.model,
       ms: Date.now() - startedAt,
@@ -111,6 +124,7 @@ export async function POST(req: NextRequest) {
             const reply = await ask(history, {
               model: testModel,
               context,
+              image,
               onStep: (step) => {
                 if (step.type !== "result") steps.push(step); // 먼저 보여 줄 결과는 기록에 안 넣음
                 send({ type: "step", step });
@@ -134,7 +148,7 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    const reply = await ask(history, { model: testModel, context });
+    const reply = await ask(history, { model: testModel, context, image });
     await record(reply, reply.steps);
     return NextResponse.json({ ...reply, logId, logDay: kstDay(startedAt) });
   } catch (e) {

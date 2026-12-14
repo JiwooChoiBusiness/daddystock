@@ -9,7 +9,7 @@ export async function GET(req: NextRequest) {
     .map((c) => c.trim().toUpperCase())
     .filter((c) => /^[0-9A-Z]{6}$/.test(c))
     .slice(0, 30);
-  const n = Math.min(20, Math.max(3, Number(req.nextUrl.searchParams.get("n")) || 8));
+  const n = Math.min(60, Math.max(3, Number(req.nextUrl.searchParams.get("n")) || 8)); // 60: 차트 모양 찾기 정확도 점검(관리자)용
   if (!codes.length) return NextResponse.json({ candles: {} });
   const ctx = await loadCtx();
   const days = ctx.longDays ? await ctx.longDays(n) : ctx.days.slice(-n);

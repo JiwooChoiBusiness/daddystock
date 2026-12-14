@@ -6,6 +6,7 @@ import { HISTORY_DAYS, isIndividualStock, selectMovers, type StreakRow } from "@
 import { selectFlowStreaks, SUBJECT_LABEL, type FlowRow, type FlowSnapshot, type FlowStreakRow, type FlowSubject } from "@/lib/krx/flows";
 import { recentDisclosures } from "@/lib/naver/disclosures";
 import { applyFlows, applyHistory, buildSeries, historyDaysNeeded, needsFlows, needsHistory, type HistArgs, normSeq, adjustedCloses, flowSortValue } from "./historyConds";
+import { applyColors, describePattern, encodePattern, matchAll, parsePattern, type PatternBar } from "./candleMatch";
 import { selectReversals } from "@/lib/krx/patterns";
 import {
   loadDerived,
@@ -32,12 +33,14 @@ export interface Card {
   chg?: number;
   tv?: number;
   per?: number;
+  /** 미니 봉 차트를 이 봉들로 (0~100 시가·고가·저가·종가) — 차트 모양 찾기에서 맞춘 구간 */
+  bars?: [number, number, number, number][];
 }
 
 export interface ToolResult {
   data: unknown; // AI에게 넘길 요약 JSON
   /** 화면에 보여줄 종목 목록 — 전체 결과(AI가 읽는 표는 상위 몇 개뿐). Gemini로는 보내지 않아 토큰과 무관 */
-  cards?: { title: string; items: Card[] };
+  cards?: { title: string; items: Card[]; pattern?: PatternBar[] };
 }
 
 export interface Ctx {
@@ -1096,7 +1099,79 @@ const withMlCheck = (impl: Impl): Impl => async (ctx, a) => {
   return err ? { data: { basDd: latest(ctx), error: err } } : impl(ctx, a);
 };
 
+/** 차트 모양 찾기 (2026-12-14): 사진에서 읽은 봉 모양(또는 대화로 고친 모양)과 오늘까지 마지막 N봉이 닮은 종목 — 같은 색 순서 중 모양이 닮은 순.
+ *  색이 딱 맞는 종목이 없으면 1개(8봉 이상은 2개)까지 다른 것으로 넓힘 */
+async function matchCandles(ctx: Ctx, a: Record<string, unknown>): Promise<ToolResult> {
+  const num = (v: unknown) => (v === undefined || v === null || v === "" || !Number.isFinite(Number(v)) ? null : Number(v));
+  let pattern = parsePattern(a.pattern);
+  if (!pattern) return { data: { basDd: latest(ctx), error: "봉 모양이 없어요 — 차트 사진을 올리거나 '음봉 음봉 양봉'처럼 말해 주세요" } };
+  const last = num(a.last);
+  if (last != null && last >= 2 && last < pattern.length) pattern = pattern.slice(-Math.round(last));
+  pattern = applyColors(pattern, a.colors);
+  const n = pattern.length;
+  const hist = ctx.longDays ? await ctx.longDays(n + 1) : ctx.days;
+  const lastRows = (ctx.days.at(-1)?.rows ?? []).filter(isIndividualStock);
+  const byCode = new Map(lastRows.map((r) => [r.code, r]));
+  const codes = new Set(lastRows.filter((r) => inMarket(r.market, a.market) && mlOk(ctx, r.code, a.ml)).map((r) => r.code));
+  const series = buildSeries(hist, codes);
+  const rangePct = num(a.rangePct);
+  let allow = Math.max(0, Math.min(3, Math.round(num(a.allowMiss) ?? 0)));
+  let rows = matchAll(series, pattern, { allowMiss: allow, rangePct });
+  let widened = 0;
+  while (rows.length === 0 && allow < (n >= 8 ? 2 : 1) && n >= 3) {
+    allow++;
+    widened = allow;
+    rows = matchAll(series, pattern, { allowMiss: allow, rangePct });
+  }
+  const minTv = num(a.minTradeValueEok);
+  if (minTv != null) rows = rows.filter((r) => (byCode.get(r.code)?.tradeValue ?? 0) >= minTv * 1e8);
+  const minSim = num(a.minSimilarity);
+  if (minSim != null) rows = rows.filter((r) => r.sim >= minSim);
+  const conds = [
+    `봉 ${n}개 모양 (${describePattern(pattern)}, 마지막이 오늘)`,
+    ...(allow ? [`봉 색 ${allow}개까지 달라도${widened ? " (딱 맞는 종목이 없어 넓힘)" : ""}`] : []),
+    ...(a.market && a.market !== "ALL" ? [a.market === "KOSPI" ? "코스피" : "코스닥"] : []),
+    ...(minTv != null ? [`오늘 거래대금 ${minTv}억 이상`] : []),
+    ...(minSim != null ? [`닮음 ${minSim}% 이상`] : []),
+  ];
+  const limit = Math.min(20, Math.max(3, Math.round(num(a.limit) ?? 10)));
+  const shown = rows.slice(0, 60);
+  return {
+    data: {
+      basDd: latest(ctx),
+      conditions: conds,
+      pattern: encodePattern(pattern),
+      count: rows.length,
+      ...(widened ? { note: `색이 딱 맞는 종목이 없어 봉 색이 ${widened}개까지 다른 것도 넣었어요` } : {}),
+      top: table(
+        ["종목", "닮음%", "색다름", "오늘%", "거래대금억", "구간변동%"],
+        rows.slice(0, limit).map((r) => {
+          const row = byCode.get(r.code)!;
+          return [row.name, r.sim, r.miss, Math.round(row.changePct * 100) / 100, eokNum(row.tradeValue ?? 0), r.rangePct];
+        }),
+      ),
+    },
+    cards: {
+      title: `닮은 모양 (봉 ${n}개, 오늘까지) ${rows.length.toLocaleString("ko-KR")}종목`,
+      pattern,
+      items: shown.map((r) => {
+        const row = byCode.get(r.code)!;
+        return {
+          code: r.code,
+          name: row.name,
+          market: row.market,
+          sub: `닮음 ${r.sim}% · 오늘 ${pct(row.changePct, 2)}${r.miss ? ` · 색 ${r.miss}개 다름` : ""}`,
+          chg: row.changePct,
+          tv: eokNum(row.tradeValue ?? 0),
+          bars: r.bars.map((b) => [b.o, b.h, b.l, b.c] as [number, number, number, number]),
+        };
+      }),
+    },
+  };
+}
+
 export const TOOL_IMPL: Record<string, Impl> = {
+  match_candles: withMlCheck(matchCandles),
   find_streak_movers: withMlCheck(movers),
   find_investor_streaks: withMlCheck(flows),
   find_reversal_patterns: withMlCheck(patterns),
@@ -1263,6 +1338,27 @@ export const TOOL_DECLS = [
     },
   },
   {
+    name: "match_candles",
+    description:
+      "차트 모양 찾기: 봉 모양(오래된→최근, 마지막이 오늘)과 오늘까지 마지막 N봉이 닮은 종목을 닮은 순으로. 차트 사진에서 읽은 모양이나 [직전 조회]의 pattern을 그대로 쓰고, 고치라는 말만 바꿔",
+    parameters: {
+      type: "OBJECT",
+      properties: {
+        pattern: S("STRING", "봉 모양 문자열 그대로 (예 '음:62,95,40,45 양:45,70,44,68' — 색:시가,고가,저가,종가 0~100). [직전 조회]에서 복사"),
+        last: S("INTEGER", "마지막 N개만 쓰기 ('마지막 5개로')"),
+        colors: S("STRING", "봉 색만 고치기: 봉 수만큼 양·음·도 ('세 번째는 음봉' → 그 자리만 바꾼 전체, 예 '음음음양')"),
+        allowMiss: S("INTEGER", "봉 색이 몇 개까지 달라도 되나 (기본 0)"),
+        minSimilarity: S("NUMBER", "닮음 % 최소 ('90% 이상만')"),
+        rangePct: S("NUMBER", "사진의 구간 변동 폭 % ([직전 조회]에 있으면 그대로)"),
+        minTradeValueEok: I,
+        market: MARKET,
+        ml: ML,
+        limit: LIMIT,
+      },
+      required: ["pattern"],
+    },
+  },
+  {
     name: "get_stock",
     description: "한 종목 자세히: 업종·밸류, 시세·거래대금, 기간 수익률·이평선·RSI·52주, 최근 5·20거래일 최고가·최저가와 그날, 최근 6일 시가·고가·저가, 투자자별 수급, ML 등급",
     parameters: { type: "OBJECT", properties: { query: STOCK }, required: ["query"] },
@@ -1363,6 +1459,7 @@ export const TOOL_TITLE: Record<string, string> = {
   get_stock: "종목 자세히 보기",
   market_summary: "오늘 장 전체 보기",
   rank_period_returns: "기간 수익률 순위 보기",
+  match_candles: "닮은 봉 모양 찾기",
 };
 
 export interface ToolStep {

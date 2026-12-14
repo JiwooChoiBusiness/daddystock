@@ -4,6 +4,8 @@
 // GEMINI_MODELS가 없으면 모델 목록 API로 쓸 수 있는 Flash 계열을 찾아 최신순 체인을 만든다 (모델 이름이 자주 바뀌어서).
 import { describeToolStep, loadCtx, TOOL_DECLS, TOOL_IMPL, TOOL_TITLE, type ToolResult, type ToolStep } from "./tools";
 import { krxTradingDay } from "@/lib/market/krxCalendar";
+import { describePattern, encodePattern } from "./candleMatch";
+import { DEFAULT_COUNT, readCandles, wantedCount, type CandleImage, type CandleRead } from "./candleReader";
 
 const BASE = "https://generativelanguage.googleapis.com/v1beta/models";
 
@@ -125,7 +127,11 @@ const SYSTEM = `너는 'daddystock' 국장 대시보드의 데이터 비서야. 
   · "망치형 다음 양봉"·"어제 망치형" → prevMinLowerWickToBody 2 (+ 오늘 양봉이면 candle bullish)
   · "FVG"·"공정가치갭" → fvg bullish ('하락 FVG'면 bearish), fvgDays 3 — 답에 '최근 3거래일 안에 생기고 아직 안 메운 상승 FVG 기준'이라고 밝혀
   · "5개월 동안 저점이 10~50% 상승"·"저점이 높아진" (저점 자체가 올라감) → lowRiseDays 105, lowRiseRecent 20, minLowRisePct 10, maxLowRisePct 50 (1개월 ≈ 21거래일, 최대 125). '오늘 종가가 저점보다 X% 위'(minFromLowPct)와 다른 것
-  · "6개월 동안 우상향"·"꾸준히 오른" → trend up, trendDays 125 (수익률만 보는 rank_period_returns 말고 이것) · "100일 이전부터 우상향이고 30~50% 상승" → trend up, trendDays 100 + periodDays 100, minPeriodReturnPct 30, maxPeriodReturnPct 50 · "큰 하락 없이" → maxDrawdownPct 15 · "정배열" → maAligned bull · "우하향" → trend down
+  · "6개월 동안 우상향"·"꾸준히 오른" → trend up, trendDays 125
+- 차트 모양 찾기: [직전 조회: match_candles …]가 있고 사용자가 그 모양을 고치거나 좁히면 match_candles 를 다시 불러. pattern·rangePct 는 [직전 조회] 것을 글자 그대로 복사하고, 말한 것만 바꿔:
+  · "세 번째는 음봉이야" → colors (봉 수만큼, 그 자리만 바꾼 전체 — 예 '음양양' → '음양음') · "마지막 5개로" → last 5 · "색 1개는 달라도" → allowMiss 1 · "90% 이상만" → minSimilarity 90 · "코스닥만" → market KOSDAQ · "거래대금 10억 이상" → minTradeValueEok 10
+  · 봉을 더 길게 보려면 사진이 다시 필요해 ("사진을 다시 올리면서 '마지막 15개'라고 말해 주세요"). 사진 없이 "음봉 음봉 양봉"처럼 말로만 물으면 screen_stocks candleSeq.
+  · 답에는 '이렇게 찾았어요: 봉 N개 모양(음봉 → …)'과 가장 닮은 종목 2~3개를 닮음 %와 함께. (수익률만 보는 rank_period_returns 말고 이것) · "100일 이전부터 우상향이고 30~50% 상승" → trend up, trendDays 100 + periodDays 100, minPeriodReturnPct 30, maxPeriodReturnPct 50 · "큰 하락 없이" → maxDrawdownPct 15 · "정배열" → maAligned bull · "우하향" → trend down
 - 조건 검색으로 답할 때는 기준일 바로 다음에 '이렇게 찾았어요: …' 한 줄로 쓴 조건을 쉬운 말로 밝혀 (사용자가 맞게 이해됐는지 확인할 수 있게). 결과가 0개면 어느 조건이 까다로운지와 조금 느슨하게 한 조건을 제안해.
 - '이렇게 찾았어요'와 본문에는 **이번에 도구에 실제로 넣은 조건만** 써 (도구 결과의 conditions). 앞 대화에서 쓴 조건(예: 거래대금 50억)이나 넣지 않은 조건을 적지 마.
 - 답은 바로 기준일로 시작해. "분석 중…" 같은 머리말, '---' 줄, "### [검색 결과]" 같은 제목은 붙이지 마.
@@ -413,7 +419,76 @@ async function translateOnce(t: string, model: string, key: string): Promise<str
 }
 
 /** history: 최근 대화 (오래된 → 최근), 마지막이 이번 질문 */
-export async function ask(history: ChatTurn[], opts: { model?: string; onStep?: (s: Step) => void; context?: AskContext } = {}): Promise<AssistantReply> {
+/** 차트 사진 답 글 (AI 없이 정해진 틀로 — 사진 읽기에 시간을 쓰니 답은 바로). 2026-12-14 */
+export function composeImageAnswer(read: Pick<CandleRead, "total" | "candles" | "stockName" | "rangePct">, data: { basDd?: string; count?: number; note?: string; error?: string; top?: { rows: (string | number | null)[][] } }): string {
+  const n = read.candles.length;
+  const dd = data.basDd ?? "";
+  const head = /^\d{8}$/.test(dd) ? `${Number(dd.slice(4, 6))}월 ${Number(dd.slice(6, 8))}일 마감 기준` : "";
+  const where = read.total > n ? `사진 속 봉 약 ${read.total}개 중 오른쪽 ${n}개` : `사진 속 봉 ${n}개`;
+  const extra = [where, read.stockName, read.rangePct ? `그 구간 변동 폭 약 ${read.rangePct}%` : null].filter(Boolean).join(" · ");
+  const lines = [head, "", `이렇게 읽었어요: ${describePattern(read.candles)} (${extra})`, ""];
+  if (data.error) lines.push(`찾지 못했어요 — ${data.error}`);
+  else if (!data.count) lines.push(`오늘까지 마지막 ${n}봉이 이 모양인 종목을 찾지 못했어요. '마지막 5개로'처럼 봉 수를 줄이거나 '색 1개는 달라도 돼'라고 말해 주세요.`);
+  else {
+    const rows = data.top?.rows ?? [];
+    const best = rows.slice(0, 3).map((r) => `${r[0]}(${r[1]}%)`).join(", ");
+    lines.push(`오늘까지 마지막 ${n}봉이 이 모양과 닮은 종목은 ${data.count.toLocaleString("ko-KR")}개예요. 가장 닮은 건 ${best}예요.`);
+    if (data.note) lines.push(data.note + ".");
+    const self = read.stockName ? rows.findIndex((r) => r[0] === read.stockName) : -1;
+    if (self >= 0) lines.push(`사진 속 ${read.stockName}은 ${self + 1}위(닮음 ${rows[self][1]}%)예요.`);
+  }
+  lines.push("", "봉을 잘못 읽었으면 '세 번째는 음봉이야'처럼, 봉 수를 바꾸려면 '마지막 5개로'처럼 말해 주세요.");
+  return lines.join("\n").replace(/^\n+/, "");
+}
+
+/** 차트 사진이 온 질문: 사진에서 봉 읽기 → 닮은 종목 찾기 → 정해진 틀로 답 (대화 AI는 안 부름). 고치기·이어 묻기는 다음 질문에서 [직전 조회]로 */
+async function askImage(history: ChatTurn[], image: CandleImage, opts: { onStep?: (s: Step) => void }): Promise<AssistantReply> {
+  const started = Date.now();
+  const steps: Step[] = [];
+  const emit = (s: Step) => {
+    steps.push(s);
+    opts.onStep?.(s);
+  };
+  const q = history.at(-1)?.text ?? "";
+  const count = wantedCount(q) ?? DEFAULT_COUNT;
+  emit({ type: "thought", text: `차트 사진에서 오른쪽 끝 봉 ${count}개를 읽고 있어요.` });
+  let read: CandleRead;
+  try {
+    read = await readCandles(image, count);
+  } catch (e) {
+    console.info(`[assistant] image read failed ${(e as Error).message}`);
+    return { text: "사진을 읽는 AI가 지금 바빠요. 잠시 뒤에 다시 올려 주세요.", model: "사진 읽기", tokens: 0, steps, elapsedMs: Date.now() - started, calls: [{ name: "read_candles", args: { count, error: (e as Error).message.slice(0, 120) } }] };
+  }
+  const readCall = { name: "read_candles", args: { count, total: read.total, got: read.candles.length, ms: read.ms, rangePct: read.rangePct, stockName: read.stockName, lastDate: read.lastDate, note: read.note } };
+  if (!read.ok) {
+    return { text: `사진에서 봉 차트를 찾지 못했어요.${read.note ? ` (${read.note})` : ""}\n나무 앱의 차트 화면(일봉)을 캡처해서 다시 올려 주세요.`, model: "사진 읽기", tokens: 0, steps, elapsedMs: Date.now() - started, calls: [readCall] };
+  }
+  emit({ type: "thought", text: `${describePattern(read.candles)} (${read.candles.length}개)로 읽었어요. 오늘까지 같은 모양인 종목을 찾을게요.` });
+  const ctx = await loadCtx();
+  const market = /코스닥/.test(q) ? "KOSDAQ" : /코스피/.test(q) ? "KOSPI" : undefined;
+  const args: Record<string, unknown> = { pattern: encodePattern(read.candles), ...(read.rangePct ? { rangePct: read.rangePct } : {}), ...(market ? { market } : {}) };
+  const res = await TOOL_IMPL.match_candles(ctx, args);
+  const data = res.data as { basDd?: string; count?: number; note?: string; error?: string; conditions?: string[]; top?: { rows: (string | number | null)[][] } };
+  emit({ type: "tool", ...describeToolStep("match_candles", args, res.data) });
+  if (res.cards?.items.length) emit({ type: "result", cards: res.cards, conditions: data.conditions ?? [], basDd: data.basDd });
+  const latestDd = ctx.days.at(-1)?.basDd ?? "";
+  const text = addDataNote(composeImageAnswer(read, data), dataDateInfo(latestDd, new Date(), krxTradingDay().open));
+  return {
+    text,
+    cards: res.cards,
+    lastQuery: `match_candles ${JSON.stringify(args)}`,
+    model: "사진 읽기",
+    tokens: 0,
+    steps,
+    elapsedMs: Date.now() - started,
+    basDd: data.basDd,
+    conditions: data.conditions,
+    calls: [readCall, { name: "match_candles", args }],
+  };
+}
+
+export async function ask(history: ChatTurn[], opts: { model?: string; onStep?: (s: Step) => void; context?: AskContext; image?: CandleImage } = {}): Promise<AssistantReply> {
+  if (opts.image) return askImage(history, opts.image, opts);
   const started = Date.now();
   const deadline = started + 55_000; // 서버 함수 제한(60초) 안에 끝내기
   const lastQ = history[history.length - 1]?.text ?? "";

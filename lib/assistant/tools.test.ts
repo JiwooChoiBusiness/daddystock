@@ -222,3 +222,57 @@ describe("2026-12-14 아버지 기록", () => {
     expect(withPriorEnd(given)).toBe(given);
   });
 });
+
+describe("차트 모양 찾기 도구 (2026-12-14)", () => {
+  const bar = (code: string, name: string, o: number, h: number, l: number, c: number, prev: number): KrxDailyRow => ({
+    market: code.startsWith("1") ? "KOSDAQ" : "KOSPI", code, name, close: c, change: c - prev, changePct: ((c / prev) - 1) * 100, sector: "", open: o, high: h, low: l, tradeValue: 3e9,
+  });
+  // 오래된 → 오늘. A: 음 음 양 (크게), B: 음 음 양 (작게, 모양 다름), C: 양 양 양
+  const series: Record<string, [number, number, number, number][]> = {
+    "005930": [[100, 101, 99, 100], [100, 101, 90, 92], [92, 93, 85, 86], [86, 99, 85, 98]],
+    "000660": [[100, 101, 99, 100], [100, 100.5, 99, 99.2], [99.2, 99.5, 98.5, 98.8], [98.8, 104, 98.6, 103.5]],
+    "100100": [[100, 101, 99, 100], [100, 103, 99.5, 102], [102, 105, 101.5, 104], [104, 107, 103.5, 106]],
+  };
+  const names: Record<string, string> = { "005930": "에이", "000660": "비", "100100": "씨" };
+  const mdays = ["20261209", "20261210", "20261211", "20261214"].map((basDd, i) => ({
+    basDd,
+    savedAt: 0,
+    rows: Object.entries(series).map(([code, b]) => bar(code, names[code], ...b[i], i ? b[i - 1][3] : b[i][0])),
+  }));
+  const mctx: Ctx = { days: mdays, flows: [], ml: null };
+  // 에이의 마지막 3봉을 사진처럼 (최저 85 ~ 최고 101 → 0~100)
+  const pattern = "음:94,100,31,44 음:44,50,0,6 양:6,88,0,81";
+
+  it("같은 색 순서 중 닮은 순, 카드에 맞춘 구간 봉과 읽은 모양", async () => {
+    const r = await TOOL_IMPL.match_candles(mctx, { pattern });
+    const d = r.data as { count: number; conditions: string[]; pattern: string; top: { rows: (string | number)[][] } };
+    expect(d.count).toBe(2);
+    expect(d.top.rows.map((x) => x[0])).toEqual(["에이", "비"]);
+    expect(Number(d.top.rows[0][1])).toBeGreaterThan(95);
+    expect(d.conditions[0]).toBe("봉 3개 모양 (음봉 → 음봉 → 양봉, 마지막이 오늘)");
+    expect(r.cards?.pattern).toHaveLength(3);
+    expect(r.cards?.items[0].bars).toHaveLength(3);
+    expect(r.cards?.items[0].sub).toMatch(/^닮음 \d+(\.\d)?% · 오늘 \+/);
+  });
+
+  it("마지막 N개·색 고치기·시장·닮음 % 최소", async () => {
+    const two = (await TOOL_IMPL.match_candles(mctx, { pattern, last: 2 })).data as { conditions: string[] };
+    expect(two.conditions[0]).toContain("봉 2개 모양 (음봉 → 양봉");
+    const allUp = (await TOOL_IMPL.match_candles(mctx, { pattern, colors: "양양양" })).data as { top: { rows: string[][] } };
+    expect(allUp.top.rows.map((x) => x[0])).toEqual(["씨"]);
+    const kq = (await TOOL_IMPL.match_candles(mctx, { pattern, colors: "양양양", market: "KOSPI" })).data as { count: number };
+    expect(kq.count).toBe(0);
+    const strict = (await TOOL_IMPL.match_candles(mctx, { pattern, minSimilarity: 95 })).data as { count: number };
+    expect(strict.count).toBe(1);
+  });
+
+  it("색이 딱 맞는 종목이 없으면 1개 다른 것까지 넓히고 알림, 모양이 없으면 안내", async () => {
+    const r = (await TOOL_IMPL.match_candles(mctx, { pattern: "음:100,100,60,70 음:70,75,30,40 음:40,45,0,10" })).data as { count: number; note?: string; conditions: string[] }; // 에이·비는 마지막 하나만 다름
+    expect(r.count).toBeGreaterThan(0);
+    expect(r.note).toContain("1개까지");
+    expect(r.conditions).toContain("봉 색 1개까지 달라도 (딱 맞는 종목이 없어 넓힘)");
+    const bad = (await TOOL_IMPL.match_candles(mctx, { pattern: "음음양" })).data as { error: string };
+    expect(bad.error).toContain("봉 모양이 없어요");
+  });
+});
+

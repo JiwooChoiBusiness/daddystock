@@ -1,0 +1,80 @@
+import { describe, expect, it } from "vitest";
+import { cleanCandles, rangeFromAxis, wantedCount } from "./candleReader";
+import { applyColors, parsePattern } from "./candleMatch";
+import { composeImageAnswer } from "./gemini";
+
+describe("차트 사진 읽기 정리", () => {
+  it("봉 개수 말: '마지막 7개'·'최근 5일'·'6봉' (이평선·기간은 아님)", () => {
+    expect(wantedCount("마지막 7개로 찾아줘")).toBe(7);
+    expect(wantedCount("최근 5일 모양")).toBe(5);
+    expect(wantedCount("오른쪽 6개")).toBe(6);
+    expect(wantedCount("이 차트 12봉")).toBe(12);
+    expect(wantedCount("봉 4개만")).toBe(4);
+    expect(wantedCount("이 차트랑 같은 모양")).toBeNull();
+    expect(wantedCount("20일선 위에 있는 것")).toBeNull();
+    expect(wantedCount("최근 20일선")).toBeNull();
+    expect(wantedCount("마지막 1개")).toBeNull(); // 봉 1개는 모양이 아님
+    expect(wantedCount("마지막 30개")).toBeNull(); // 20개까지
+  });
+
+  it("AI가 준 봉 정리: 색을 믿고 몸통 방향을 맞추고, 고가·저가는 몸통 바깥, 이상한 건 버림", () => {
+    const c = cleanCandles([
+      { color: "양", open: 60, high: 70, low: 40, close: 45 }, // 양봉인데 종가 < 시가 → 바꿈
+      { color: "음", open: 30, high: 80, low: 20, close: 50 }, // 음봉인데 종가 > 시가 → 바꿈
+      { color: "빨강", open: 1, high: 2, low: 0, close: 1 }, // 모르는 색 → 버림
+      { color: "도", open: "x", high: 2, low: 0, close: 1 }, // 숫자 아님 → 버림
+      { color: "도", open: 50, high: 48, low: 52, close: 50 }, // 고가·저가가 거꾸로 → 몸통 끝으로
+    ]);
+    expect(c).toEqual([
+      { color: "양", o: 45, c: 60, h: 70, l: 40 },
+      { color: "음", o: 50, c: 30, h: 80, l: 20 },
+      { color: "도", o: 50, c: 50, h: 50, l: 50 },
+    ]);
+    expect(cleanCandles("x")).toEqual([]);
+  });
+
+  it("가격 눈금으로 구간 변동 폭: 칸 맨 위·아래 가격으로 그 봉들의 최저 → 최고 %", () => {
+    const c = cleanCandles([
+      { color: "음", open: 80, high: 100, low: 50, close: 60 },
+      { color: "양", open: 0, high: 40, low: 0, close: 30 },
+    ]);
+    expect(rangeFromAxis(c, 300_000, 200_000)).toBe(50); // 200,000 → 300,000
+    expect(rangeFromAxis(c, 200_000, 300_000)).toBeNull(); // 위·아래 거꾸로
+    expect(rangeFromAxis(c, undefined, 1)).toBeNull();
+    expect(rangeFromAxis(c, 100.1, 100)).toBeNull(); // 0.1% — 말이 안 됨
+  });
+
+  it("말로 색 고치기: 봉 수만큼일 때만, 몸통 방향도 맞춤", () => {
+    const p = parsePattern("음:60,70,40,45 양:45,70,44,68 양:60,80,55,75")!;
+    const q = applyColors(p, "음 양 음");
+    expect(q.map((b) => b.color).join("")).toBe("음양음");
+    expect(q[2]).toMatchObject({ o: 75, c: 60 });
+    expect(applyColors(p, "음양")).toBe(p);
+    expect(applyColors(p, "음양빨")).toBe(p);
+    expect(applyColors(p, undefined)).toBe(p);
+  });
+
+  it("사진 답 글: 읽은 모양 · 찾은 수 · 가장 닮은 셋 · 사진 속 종목 순위 · 고치는 법", () => {
+    const read = { total: 40, candles: parsePattern("음:60,70,40,45 음:45,50,30,32 양:30,80,28,78")!, stockName: "삼성전자", rangePct: 12.5 };
+    const text = composeImageAnswer(read, {
+      basDd: "20261214",
+      count: 57,
+      top: { rows: [["에이", 93.1], ["삼성전자", 90.2], ["씨", 88]] },
+    });
+    expect(text).toBe(
+      [
+        "12월 14일 마감 기준",
+        "",
+        "이렇게 읽었어요: 음봉 → 음봉 → 양봉 (사진 속 봉 약 40개 중 오른쪽 3개 · 삼성전자 · 그 구간 변동 폭 약 12.5%)",
+        "",
+        "오늘까지 마지막 3봉이 이 모양과 닮은 종목은 57개예요. 가장 닮은 건 에이(93.1%), 삼성전자(90.2%), 씨(88%)예요.",
+        "사진 속 삼성전자은 2위(닮음 90.2%)예요.",
+        "",
+        "봉을 잘못 읽었으면 '세 번째는 음봉이야'처럼, 봉 수를 바꾸려면 '마지막 5개로'처럼 말해 주세요.",
+      ].join("\n"),
+    );
+    const none = composeImageAnswer({ ...read, total: 3, stockName: undefined, rangePct: null }, { basDd: "20261214", count: 0 });
+    expect(none).toContain("사진 속 봉 3개)");
+    expect(none).toContain("찾지 못했어요");
+  });
+});

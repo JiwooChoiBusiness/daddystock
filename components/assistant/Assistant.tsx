@@ -7,21 +7,27 @@ import { useEffect, useRef, useState } from "react";
 import { getKrxName } from "@/lib/krx/search";
 import { deleteChat, getCurrentChatId, listChats, newChatId, saveChat, setCurrentChat, type StoredChat } from "@/lib/storage/chats";
 import { storageGet, storageSet } from "@/lib/storage/store";
+import { shrinkImage, type ShrunkImage } from "@/lib/assistant/shrinkImage";
 
 // 데이터 비서: 우리 데이터(연속·수급·반등 패턴·ML 등급·종목 시세)를 조회해 짧게 답한다. 이어지는 질문 가능.
 // 폰은 전체 화면 + 왼쪽 서랍(지난 대화), 태블릿·PC는 큰 창 + 접히는 사이드바. 대화는 이 기기 IndexedDB에만 저장(lib/storage/chats).
 
-type Card = { code: string; name: string; market: "KOSPI" | "KOSDAQ"; sub: string; chg?: number; tv?: number; per?: number };
+type Card = { code: string; name: string; market: "KOSPI" | "KOSDAQ"; sub: string; chg?: number; tv?: number; per?: number; bars?: [number, number, number, number][] };
+/** 차트 사진에서 읽은 봉 (0~100) — 목록 위에 '읽은 모양'으로 */
+type PatternBar = { color: string; o: number; h: number; l: number; c: number };
+type Cards = { title: string; items: Card[]; pattern?: PatternBar[] };
 type Step =
   | { type: "model"; model: string; note?: string }
   | { type: "thought"; text: string }
   | { type: "tool"; title: string; detail: string; result: string }
-  | { type: "result"; cards: { title: string; items: Card[] }; conditions: string[]; basDd?: string };
+  | { type: "result"; cards: Cards; conditions: string[]; basDd?: string };
 type Msg = {
   role: "user" | "assistant";
   text: string;
+  /** 질문에 붙인 차트 사진 미리보기 (작은 JPEG data URL — 원본은 보내기만 하고 저장 안 함) */
+  thumb?: string;
   lastQuery?: string;
-  cards?: { title: string; items: Card[] };
+  cards?: Cards;
   /** 실제로 찾은 조건 (조건 칩 — ×로 빼고 다시 찾기) */
   conditions?: string[];
   error?: boolean;
@@ -189,7 +195,7 @@ function ConditionChips({ conditions, busy, onSend }: { conditions: string[]; bu
   );
 }
 
-function CardList({ cards, onPick }: { cards: { title: string; items: Card[] }; onPick: (c: Card) => void }) {
+function CardList({ cards, onPick }: { cards: Cards; onPick: (c: Card) => void }) {
   const [page, setPage] = useState(0);
   const [sort, setSort] = useState<SortKey>("base");
   const [q, setQ] = useState("");
@@ -205,7 +211,10 @@ function CardList({ cards, onPick }: { cards: { title: string; items: Card[] }; 
   const start = Math.max(0, Math.min(cur - 2, pages - 5));
   const nums = Array.from({ length: Math.min(5, pages) }, (_, i) => start + i);
   const go = (p: number) => setPage(Math.max(0, Math.min(pages - 1, p)));
-  const mini = useMiniCandles(shown.map((c) => c.code)); // 보이는 10개만 미니 봉
+  const mini = useMiniCandles(shown.filter((c) => !c.bars).map((c) => c.code)); // 보이는 10개만 미니 봉 (차트 모양 찾기는 맞춘 구간을 이미 받음)
+  const pat = cards.pattern;
+  const barsN = pat?.length ?? 8;
+  const miniW = Math.min(132, Math.max(84, barsN * 10));
 
   return (
     <div className="mt-1.5 max-w-[92%] rounded-2xl border border-subtle px-3.5 py-2">
@@ -242,6 +251,15 @@ function CardList({ cards, onPick }: { cards: { title: string; items: Card[] }; 
           />
         </div>
       )}
+      {pat && pat.length > 0 && (
+        <div className="mt-1.5 flex items-center gap-2.5 rounded-xl bg-surface px-3 py-2">
+          <span className="min-w-0 flex-1 text-[12px] text-secondary">
+            <b className="text-primary">사진에서 읽은 모양</b>
+            <span className="block text-tertiary">봉 {pat.length}개 · 오른쪽이 오늘</span>
+          </span>
+          <MiniCandles data={pat.map((b) => [b.o, b.h, b.l, b.c])} count={barsN} width={miniW} height={40} />
+        </div>
+      )}
       <ul className="divide-y divide-subtle">
         {shown.map((c, i) => (
           <li key={c.code}>
@@ -253,7 +271,7 @@ function CardList({ cards, onPick }: { cards: { title: string; items: Card[] }; 
                 </span>
                 <span className="tabular block truncate text-[12px] text-tertiary">{c.sub}</span>
               </span>
-              <MiniCandles data={mini.get(c.code)} />
+              {c.bars ? <MiniCandles data={c.bars} count={barsN} width={miniW} /> : <MiniCandles data={mini.get(c.code)} />}
             </button>
           </li>
         ))}
@@ -343,6 +361,9 @@ export default function Assistant() {
   const [sideHidden, setSideHidden] = useState(false); // 태블릿·PC: 사이드바 접기
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
+  const [photo, setPhoto] = useState<ShrunkImage | null>(null); // 이번 질문에 붙일 차트 사진
+  const [photoErr, setPhotoErr] = useState<string | null>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
   const [clock, setClock] = useState<{ startedAt: number; now: number } | null>(null);
   const listRef = useRef<HTMLDivElement>(null); // 스크롤되는 곳은 대화 목록 하나뿐
   const lastRef = useRef<HTMLDivElement>(null); // 마지막 답 메시지
@@ -541,8 +562,19 @@ export default function Assistant() {
     else setDrawer((v) => !v);
   }
 
+  async function pickPhoto(file: File | undefined) {
+    if (!file) return;
+    setPhotoErr(null);
+    try {
+      setPhoto(await shrinkImage(file));
+    } catch (e) {
+      setPhotoErr((e as Error).message);
+    }
+  }
+
   async function send(text: string) {
-    const q = text.trim();
+    const img = photo;
+    const q = text.trim() || (img ? "이 차트랑 오늘 같은 모양인 종목 찾아줘" : "");
     if (!q || busy) return;
     touched.current = true;
     if (!chatId) setChatId(newChatId()); // 첫 질문에 대화를 만든다
@@ -555,8 +587,9 @@ export default function Assistant() {
     });
     const history = [...answered, { role: "user" as const, text: q }].map(({ role, text, lastQuery }) => ({ role, text, lastQuery }));
     // 질문 + 생각 중인 답 자리 (생각 과정이 여기서 펼쳐졌다가 답이 오면 접힘)
-    setMsgs((m) => [...m, { role: "user", text: q }, { role: "assistant", text: "", pending: true, open: true, steps: [] }]);
+    setMsgs((m) => [...m, { role: "user", text: q, ...(img ? { thumb: img.thumb } : {}) }, { role: "assistant", text: "", pending: true, open: true, steps: [] }]);
     setInput("");
+    setPhoto(null);
     setBusy(true);
     const startedAt = Date.now();
     const steps: Step[] = [];
@@ -571,6 +604,7 @@ export default function Assistant() {
           stream: true,
           device: deviceId(),
           context: { page, ...(stockCode ? { stock: { code: stockCode, name: stockName ?? undefined } } : {}) },
+          ...(img ? { image: { mime: img.mime, data: img.data } } : {}),
         }),
       });
       if (!res.ok || !res.body) {
@@ -728,7 +762,9 @@ export default function Assistant() {
                 )}
                 {msgs.map((m, i) =>
                   m.role === "user" ? (
-                    <div key={i} className="mt-3 flex justify-end">
+                    <div key={i} className="mt-3 flex flex-col items-end gap-1">
+                      {/* eslint-disable-next-line @next/next/no-img-element -- 이 기기에 저장한 작은 미리보기 (data URL) */}
+                      {m.thumb && <img src={m.thumb} alt="올린 차트 사진" className="max-h-40 max-w-[60%] rounded-xl border border-subtle object-contain" />}
                       <div className="max-w-[85%] rounded-2xl rounded-br-md bg-accent px-3.5 py-2 text-[14px] text-white">{m.text}</div>
                     </div>
                   ) : (
@@ -792,6 +828,20 @@ export default function Assistant() {
               </div>
 
               <div className="shrink-0 border-t border-subtle px-4 pb-2 pt-2 md:px-6">
+                {photo && (
+                  <div className="mb-2 flex items-center gap-2.5 rounded-xl bg-surface p-2">
+                    {/* eslint-disable-next-line @next/next/no-img-element -- 방금 고른 사진 미리보기 (data URL) */}
+                    <img src={photo.thumb} alt="고른 차트 사진" className="h-14 w-14 shrink-0 rounded-lg object-cover" />
+                    <span className="min-w-0 flex-1 text-[12px] leading-snug text-secondary">
+                      <b className="text-primary">차트 사진</b> — 오른쪽 끝 봉 10개를 읽어 오늘 같은 모양인 종목을 찾아요. 개수를 바꾸려면 &ldquo;마지막 5개&rdquo;처럼 적어 주세요.
+                      <span className="block text-tertiary">사진은 Google AI로 보내져요. 잔고·계좌가 안 보이게 차트만 찍어 주세요.</span>
+                    </span>
+                    <button type="button" onClick={() => setPhoto(null)} aria-label="사진 빼기" className="shrink-0 px-1.5 text-[18px] text-tertiary">
+                      ×
+                    </button>
+                  </div>
+                )}
+                {photoErr && <p className="mb-1.5 text-[12px] text-down">{photoErr}</p>}
                 <form
                   onSubmit={(e) => {
                     e.preventDefault();
@@ -800,13 +850,29 @@ export default function Assistant() {
                   className="flex gap-2"
                 >
                   <input
+                    ref={fileRef}
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={(e) => {
+                      void pickPhoto(e.target.files?.[0]);
+                      e.target.value = ""; // 같은 사진을 다시 골라도 되게
+                    }}
+                  />
+                  <button type="button" onClick={() => fileRef.current?.click()} disabled={busy} aria-label="차트 사진 올리기" className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-surface text-secondary disabled:opacity-40">
+                    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                      <path d="M4 8h3l1.5-2h7L17 8h3v11H4z" />
+                      <circle cx="12" cy="13" r="3.5" />
+                    </svg>
+                  </button>
+                  <input
                     value={input}
                     onChange={(e) => setInput(e.target.value)}
-                    placeholder="예: 기관이 연속으로 판 종목은?"
+                    placeholder={photo ? "그대로 보내도 돼요 (예: 마지막 5개)" : "예: 기관이 연속으로 판 종목은?"}
                     maxLength={300}
                     className="h-11 min-w-0 flex-1 rounded-xl bg-surface px-3.5 text-[14px] outline-none placeholder:text-tertiary"
                   />
-                  <button type="submit" disabled={busy || !input.trim()} className="h-11 shrink-0 rounded-xl bg-accent px-4 text-[14px] font-bold text-white disabled:opacity-40">
+                  <button type="submit" disabled={busy || (!input.trim() && !photo)} className="h-11 shrink-0 rounded-xl bg-accent px-4 text-[14px] font-bold text-white disabled:opacity-40">
                     보내기
                   </button>
                 </form>
