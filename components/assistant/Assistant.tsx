@@ -879,14 +879,14 @@ export default function Assistant() {
                       <span role="alert" className="min-w-0 flex-1 text-[12px] text-down">{photoQuery.error}</span>
                     ) : phoneRead && phoneRead.confidence !== "low" ? (
                       <span className="min-w-0 flex-1 text-[12px] leading-snug text-secondary">
-                        <b className="text-primary">이렇게 읽었어요</b> — {describePattern(phoneRead.candles)}
+                        <b className="text-primary">이렇게 읽었어요</b> - {describePattern(phoneRead.candles)}
                         <span className="block text-tertiary">
                           {phoneRead.reason} 오른쪽 {phoneRead.candles.length}개 · 개수를 바꾸려면 &ldquo;마지막 5개&rdquo;처럼 적어 주세요. 사진은 폰에서 읽고, 차트 부분만 작게 줄여 기록에 남겨요.
                         </span>
                       </span>
                     ) : (
                       <span className="min-w-0 flex-1 text-[12px] leading-snug text-secondary">
-                        <b className="text-primary">오른쪽 {photoCount}봉</b> — {phoneRead?.reason}
+                        <b className="text-primary">오른쪽 {photoCount}봉</b> - {phoneRead?.reason}
                         <span className="block text-tertiary">보내기에서 동의할 때만 사진을 Google AI로 보내요. 봉 수를 줄이거나 사진을 다시 선택할 수도 있어요.</span>
                       </span>
                     )}
