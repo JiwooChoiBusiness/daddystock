@@ -38,6 +38,10 @@ const DECL = {
   },
 };
 
+/** 가벼운 모델이 가끔 쓰는 합쇼체를 해요체로 ('짚어봅니다' → '짚어봐요') */
+export const toHaeyo = (s: string) =>
+  s.replace(/봅니다/g, "봐요").replace(/합니다/g, "해요").replace(/됩니다/g, "돼요").replace(/있습니다/g, "있어요").replace(/없습니다/g, "없어요").replace(/줍니다/g, "줘요");
+
 /** 영상 하나 요약 → 종목 이름은 우리 종목 코드로 (못 찾으면 코드 없이 남김 — 화면엔 이름만) */
 export async function summarizeItem(item: FeedItem, sourceName: string, rows: KrxDailyRow[]): Promise<{ summary: string; mentions: Mention[] }> {
   const prompt = `[채널] ${sourceName}\n[제목] ${item.title}\n[설명]\n${item.desc.slice(0, 1500) || "(없음)"}`;
@@ -45,7 +49,7 @@ export async function summarizeItem(item: FeedItem, sourceName: string, rows: Kr
   const res = await generateCalls(SYSTEM, prompt, [DECL], undefined, undefined, { lightFirst: true, idleMs: 10_000, hardMs: 18_000 });
   const call = res.calls.find((c) => c.name === "save_summary");
   const a = (call?.args ?? {}) as { summary?: unknown; mentions?: unknown };
-  const summary = typeof a.summary === "string" && a.summary.trim() ? a.summary.trim().slice(0, 300) : res.text.slice(0, 300);
+  const summary = toHaeyo(typeof a.summary === "string" && a.summary.trim() ? a.summary.trim().slice(0, 300) : res.text.slice(0, 300));
   const seen = new Set<string>();
   const mentions: Mention[] = [];
   for (const m of Array.isArray(a.mentions) ? a.mentions : []) {

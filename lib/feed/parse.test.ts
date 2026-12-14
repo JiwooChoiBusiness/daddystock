@@ -73,4 +73,9 @@ describe("인플루언서·소식 정리", () => {
     expect([...plannedSteps(at(12), false)].sort()).toEqual(["news", "summarize", "youtube"]);
     expect([...plannedSteps(at(19), false)]).toEqual(["summarize"]);
   });
+
+  it("요약 말투: 합쇼체를 해요체로", async () => {
+    const { toHaeyo } = await import("./summarize");
+    expect(toHaeyo("시황을 짚어봅니다. 전망을 이야기합니다. 기대가 됩니다.")).toBe("시황을 짚어봐요. 전망을 이야기해요. 기대가 돼요.");
+  });
 });
