@@ -1,7 +1,7 @@
 // 인플루언서·소식 저장 (서버 전용). 키: feed/sources.json · feed/items/<사람>.json(최근 300개 — 맞았는지 기록이 쌓이게, 요약 뒤 설명은 비움) · feed/news.json(200개)
-// · feed/stats.json · feed/requests.json · feed/prefs/<계정>.json — 로컬은 .lab-store 파일
+// · feed/stats.json · feed/digest.json(오늘 한 줄·뉴스 묶음) · feed/requests.json · feed/prefs/<계정>.json — 로컬은 .lab-store 파일
 import { getText, putText, storeEnabled } from "@/lib/server/objectStore";
-import { DEFAULT_SOURCES, type FeedItem, type FeedRequest, type FeedSource, type NewsItem, type SourceStats } from "./types";
+import { DEFAULT_SOURCES, type FeedDigest, type FeedItem, type FeedRequest, type FeedSource, type NewsItem, type SourceStats } from "./types";
 
 const DEV_DIR = ".lab-store";
 export const KEEP_ITEMS = 300;
@@ -47,12 +47,16 @@ export const saveItems = (sourceId: string, items: FeedItem[]) => writeJson(`fee
 export const loadNews = async () => (await readJson<NewsItem[]>("feed/news.json")) ?? [];
 export const saveNews = (n: NewsItem[]) => writeJson("feed/news.json", n.sort((a, b) => b.publishedAt - a.publishedAt).slice(0, KEEP_NEWS));
 
-export const loadStats = async () => (await readJson<Record<string, SourceStats>>("feed/stats.json")) ?? {};
+/** 채널별 성적 — 예전 모양(좋게/안 좋게 나눔, 2026-12-15 전)은 버림 (다음 계산 때 새로 채워짐) */
+export const loadStats = async () => Object.fromEntries(Object.entries((await readJson<Record<string, SourceStats>>("feed/stats.json")) ?? {}).filter(([, v]) => typeof v?.n5 === "number"));
 export const saveStats = (s: Record<string, SourceStats>) => writeJson("feed/stats.json", s);
+
+export const loadDigest = () => readJson<FeedDigest>("feed/digest.json");
+export const saveDigest = (d: FeedDigest) => writeJson("feed/digest.json", d);
 
 export const loadRequests = async () => (await readJson<FeedRequest[]>("feed/requests.json")) ?? [];
 export const saveRequests = (r: FeedRequest[]) => writeJson("feed/requests.json", r.slice(0, 300));
 
-/** 홈에 보일 사람 (순서대로). null = 아직 안 정함 → 기본 목록 앞 몇 명 */
-export const loadPrefs = (account: string) => readJson<{ follow: string[] }>(`feed/prefs/${account}.json`);
-export const savePrefs = (account: string, follow: string[]) => writeJson(`feed/prefs/${account}.json`, { follow: follow.slice(0, 30) });
+/** 볼 채널 (순서대로). null = 아직 안 정함 → 기본 목록 전부. seen = 저장할 때 있던 채널 — 그 뒤 새로 들어온 기본 채널은 저절로 보임 */
+export const loadPrefs = (account: string) => readJson<{ follow: string[]; seen?: string[] }>(`feed/prefs/${account}.json`);
+export const savePrefs = (account: string, follow: string[], seen: string[]) => writeJson(`feed/prefs/${account}.json`, { follow: follow.slice(0, 30), seen });

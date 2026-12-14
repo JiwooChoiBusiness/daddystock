@@ -1,37 +1,51 @@
 import { describe, expect, it } from "vitest";
-import { homeRows, verdict, type FeedItemView } from "./view";
+import { bigCaps, recentVideos, stockBoard, teaserStocks, type Channel, type FeedItemView } from "./view";
 import type { Mention } from "./types";
 
-const m = (code: string, stance: Mention["stance"], perf?: Mention["perf"]): Mention => ({ name: code, code, market: "KOSPI", stance, perf });
-const item = (id: string, at: number, mentions: Mention[], status: FeedItemView["status"] = "done"): FeedItemView => ({ id, sourceId: "s", url: `u/${id}`, title: `영상 ${id}`, publishedAt: at, status, mentions });
+const H = 3600_000;
+const NOW = 1_000 * H;
+const m = (code: string, reason?: string): Mention => ({ name: `종목${code}`, code, market: "KOSPI", ...(reason ? { reason } : {}) });
+const item = (id: string, hoursAgo: number, mentions: Mention[], status: FeedItemView["status"] = "done"): FeedItemView => ({ id, sourceId: "s", url: `u/${id}`, title: `원래 제목 ${id}`, short: `짧은 ${id}`, publishedAt: NOW - hoursAgo * H, status, mentions });
+const ch = (id: string, items: FeedItemView[]): Channel => ({ id, name: `채널${id}`, items });
+const BIG = new Set(["005930"]);
 
-describe("인플루언서 화면", () => {
-  it("맞았는지: 5일 뒤 방향이 말한 쪽과 같으면 맞음", () => {
-    expect(verdict(m("a", "pos", { base: "d", at: "d", r5: 3 }))).toEqual({ text: "맞았어요", ok: true });
-    expect(verdict(m("a", "pos", { base: "d", at: "d", r5: -1 }))).toEqual({ text: "빗나갔어요", ok: false });
-    expect(verdict(m("a", "neg", { base: "d", at: "d", r5: -2 }))).toEqual({ text: "맞았어요", ok: true });
-    expect(verdict(m("a", "pos", { base: "d", at: "d", rNow: 1 }))?.ok).toBeNull();
-    expect(verdict(m("a", "neu", { base: "d", at: "d", r5: 3 }))).toBeNull();
-    expect(verdict(m("a", "pos"))).toBeNull();
-  });
-
-  it("홈 최근 언급: 사람마다 하나씩 먼저, 같은 종목은 한 번, 언급만은 뺌", () => {
-    const people = [
-      { name: "A", items: [item("a1", 50, [m("005930", "pos"), m("000660", "pos")]), item("a2", 40, [m("247540", "neg")])] },
-      { name: "B", items: [item("b1", 45, [m("005930", "pos"), m("035420", "neu")])] },
-      { name: "C", items: [item("c1", 30, [m("035720", "neg")]), item("c2", 60, [], "pending")] },
+describe("인플루언서 화면 (종목 중심)", () => {
+  it("많이 나온 종목: 채널 수 → 언급 수 → 최근 순, 같은 영상은 한 번, 코드 없는 이름은 뺌", () => {
+    const chs = [
+      ch("A", [item("a1", 2, [m("005930", "외국인 매도"), m("111111")]), item("a2", 5, [m("111111", "수주 기대"), { name: "엔비디아" }])]),
+      ch("B", [item("b1", 3, [m("005930"), m("222222")]), item("b2", 4, [m("333333")])]),
+      ch("C", [item("c1", 1, [m("005930"), m("222222"), m("222222")]), item("c2", 30, [m("444444")]), item("c3", 1, [m("555555")], "pending")]),
     ];
-    const rows = homeRows(people);
-    expect(rows.map((r) => (r.kind === "mention" ? `${r.person}:${r.mention.code}` : r.key))).toEqual(["A:005930", "A:000660", "C:035720"]); // 2차: 남은 자리는 같은 영상의 다른 종목으로
+    const b = stockBoard(chs, NOW, BIG);
+    expect(b.hours).toBe(24);
+    expect(b.stocks.map((s) => `${s.code}:${s.channels}:${s.mentions.length}`)).toEqual(["005930:3:3", "222222:2:2", "111111:1:2", "333333:1:1"]);
+    const s1 = b.stocks.find((s) => s.code === "111111")!;
+    expect(s1.mentions.map((x) => x.title)).toEqual(["짧은 a1", "짧은 a2"]); // 새 것부터, 짧은 제목
+    expect(s1.mentions[1].reason).toBe("수주 기대");
+    expect(b.stocks[0].big).toBe(true);
   });
 
-  it("종목 언급이 모자라면 최근 영상 제목으로 채움", () => {
-    const rows = homeRows([{ name: "A", items: [item("a1", 50, []), item("a2", 40, [m("005930", "pos")])] }]);
-    expect(rows.map((r) => r.kind)).toEqual(["video", "mention"]);
-    expect(homeRows([{ name: "A", items: [] }])).toEqual([]);
-    // '언급만' 종목이 영상 제목보다 먼저
-    const r2 = homeRows([{ name: "A", items: [item("a1", 60, []), item("a2", 50, [m("005930", "neu")]), item("a3", 40, [m("000660", "pos")])] }]);
-    expect(r2.map((r) => (r.kind === "mention" ? `${r.mention.code}:${r.mention.stance}` : r.kind))).toEqual(["video", "005930:neu", "000660:pos"]);
-    expect(homeRows([{ name: "A", items: [item("a1", 60, []), item("a2", 50, [m("005930", "neu")])] }], 1).map((r) => r.kind)).toEqual(["mention"]);
+  it("대형주 말고 3개가 안 되면 사흘로 넓힘", () => {
+    const chs = [ch("A", [item("a1", 2, [m("005930"), m("111111")]), item("a2", 50, [m("222222")]), item("a3", 60, [m("333333")]), item("a4", 100, [m("444444")])])];
+    const b = stockBoard(chs, NOW, BIG);
+    expect(b.hours).toBe(72);
+    expect(b.stocks.map((s) => s.code).sort()).toEqual(["005930", "111111", "222222", "333333"]);
+    expect(stockBoard([ch("A", [])], NOW, BIG)).toEqual({ hours: 72, stocks: [] });
+  });
+
+  it("홈 줄: 대형주 아닌 것 먼저", () => {
+    const chs = [ch("A", [item("a1", 1, [m("005930"), m("111111")])]), ch("B", [item("b1", 1, [m("005930")])])];
+    expect(teaserStocks(stockBoard(chs, NOW, BIG).stocks).map((s) => s.code)).toEqual(["111111", "005930"]);
+  });
+
+  it("최근 영상: 이틀 안 것, 모자라면 최근 몇 개 (실패한 요약은 뺌)", () => {
+    const chs = [ch("A", [item("a1", 1, []), item("a2", 60, []), item("a3", 2, [], "failed")]), ch("B", [item("b1", 10, [], "pending")])];
+    expect(recentVideos(chs, NOW, 48, 2).map((v) => `${v.id}:${v.source}`)).toEqual(["a1:채널A", "b1:채널B"]);
+    expect(recentVideos(chs, NOW, 48, 3).map((v) => v.id)).toEqual(["a1", "b1", "a2"]);
+  });
+
+  it("대형주: 시가총액 상위, 시총 없으면 삼성전자·SK하이닉스", () => {
+    expect([...bigCaps([{ code: "a", mktcap: 5 }, { code: "b", mktcap: 9 }, { code: "c", mktcap: 7 }])].sort()).toEqual(["b", "c"]);
+    expect([...bigCaps([{ code: "a" }])]).toEqual(["005930", "000660"]);
   });
 });

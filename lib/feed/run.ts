@@ -1,6 +1,6 @@
 // 인플루언서·소식 예약 작업 (서버 전용) — GitHub Actions가 매시 10분에 /api/cron/feed 를 부르면 한국 시간에 맞춰 할 일을 고름.
 // 유튜브 새 영상: 평일 08·12·19시, 휴장일 12시 / 시장 소식: 평일 09~16시 매시 + 19시, 휴장일 12시
-// 요약: 매번 (밀린 것 몇 개씩) / 맞았는지 계산: 개장일 19시·22시 (저녁 수집·점검 뒤)
+// 오늘 한 줄·뉴스 묶음: 매번 (새 뉴스·새 요약이 있을 때만, AI 한 번) / 요약: 매번 (밀린 것 몇 개씩) / 언급 뒤 성과: 개장일 19시·22시 (저녁 수집·점검 뒤)
 import { loadCtx } from "@/lib/assistant/tools";
 import { adjustedCloses } from "@/lib/assistant/historyConds";
 import { loadRecentIndexSnapshots } from "@/lib/krx/snapshot";
@@ -9,9 +9,10 @@ import { reportConfigured } from "@/lib/report/llm";
 import { latestRows } from "@/lib/lab/data";
 import { latestVideos, resolveChannel, searchNews, youtubeConfigured } from "./fetchers";
 import { summarizeItem } from "./summarize";
+import { digestInput, makeDigest } from "./digest";
 import { baseDay, mentionPerf, sourceStats, type FeedStep } from "./parse";
 export { plannedSteps, type FeedStep } from "./parse";
-import { loadItems, loadNews, loadSources, loadStats, saveItems, saveNews, saveSources, saveStats } from "./store";
+import { loadDigest, loadItems, loadNews, loadSources, loadStats, saveDigest, saveItems, saveNews, saveSources, saveStats } from "./store";
 import { MARKET_NEWS_QUERIES, type FeedItem } from "./types";
 
 const MAX_SUMMARIZE = 18;
@@ -74,6 +75,29 @@ export async function runFeed(opts: { steps: Set<FeedStep>; backfill?: boolean; 
     }
     await saveNews(news);
     out.news = n;
+  }
+
+  // 요약보다 먼저 (함수 시간 제한 60초 — 요약이 남은 시간을 다 쓰므로). 이번에 새로 요약한 영상은 다음 시간에 들어감
+  if (opts.steps.has("digest")) {
+    if (!reportConfigured()) out.digest = "건너뜀 — AI 키 없음";
+    else if (Date.now() > opts.deadline - 35_000) out.digest = "건너뜀 — 시간 모자람";
+    else {
+      try {
+        const videos = (await Promise.all(sources.map(async (s) => (await loadItems(s.id)).slice(0, 15).map((i) => ({ ...i, source: s.name }))))).flat();
+        const input = digestInput(await loadNews(), videos, Date.now());
+        const old = await loadDigest();
+        if (!input.news.length) out.digest = "뉴스 없음";
+        else if (old && old.basis >= input.basis) out.digest = "새 것 없음";
+        else {
+          const d = await makeDigest(input);
+          if (d) await saveDigest(d);
+          out.digest = d ? { topics: d.topics.length, news: input.news.length, videos: input.videos.length } : "AI 답 없음";
+        }
+      } catch (e) {
+        console.error("[feed] digest", e);
+        out.digest = "실패";
+      }
+    }
   }
 
   if (opts.steps.has("summarize")) {

@@ -1,6 +1,6 @@
 // 인플루언서·소식 순수 함수 — 구글 뉴스 RSS 정리, 유튜브 응답 읽기, 종목 이름 → 코드, 기준일, 언급 뒤 성과·사람별 집계
 import type { KrxDailyRow } from "@/lib/krx/openapi";
-import type { FeedItem, Mention, MentionPerf, NewsItem, SourceStats, StanceStats } from "./types";
+import type { FeedItem, Mention, MentionPerf, NewsItem, SourceStats } from "./types";
 
 const ENTITIES: Record<string, string> = { "&quot;": '"', "&amp;": "&", "&lt;": "<", "&gt;": ">", "&#39;": "'", "&apos;": "'", "&nbsp;": " " };
 export const cleanText = (s: string) => s.replace(/<[^>]+>/g, "").replace(/&(quot|amp|lt|gt|#39|apos|nbsp);/g, (m) => ENTITIES[m] ?? m).replace(/\s+/g, " ").trim();
@@ -94,45 +94,33 @@ export function mentionPerf(base: string, days: string[], stock: Map<string, num
   return p;
 }
 
-const emptyStats = (): StanceStats => ({ n: 0, n5: 0, up5: 0, avg5: 0, idx5: 0 });
-
-/** 사람별 집계: 긍정·부정 언급 수, 5거래일 뒤 오른 비율·평균, 같은 기간 지수 평균 */
+/** 채널별 집계: 말한 종목(우리 종목으로 찾은 것) 수, 5거래일 뒤 오른 수·평균, 같은 기간 지수 평균 */
 export function sourceStats(mentions: Mention[], at: string): SourceStats {
-  const pos = emptyStats();
-  const neg = emptyStats();
-  let neu = 0;
-  const sum = { pos: { r: 0, i: 0 }, neg: { r: 0, i: 0 } };
+  const s: SourceStats = { n: 0, n5: 0, up5: 0, avg5: 0, idx5: 0, at };
+  let r = 0;
+  let i = 0;
   for (const m of mentions) {
     if (!m.code) continue;
-    if (m.stance === "neu") {
-      neu++;
-      continue;
-    }
-    const s = m.stance === "pos" ? pos : neg;
     s.n++;
-    if (m.perf?.r5 != null) {
-      s.n5++;
-      if (m.perf.r5 > 0) s.up5++;
-      sum[m.stance].r += m.perf.r5;
-      sum[m.stance].i += m.perf.i5 ?? 0;
-    }
+    if (m.perf?.r5 == null) continue;
+    s.n5++;
+    if (m.perf.r5 > 0) s.up5++;
+    r += m.perf.r5;
+    i += m.perf.i5 ?? 0;
   }
-  for (const k of ["pos", "neg"] as const) {
-    const s = k === "pos" ? pos : neg;
-    if (s.n5) {
-      s.avg5 = r2(sum[k].r / s.n5);
-      s.idx5 = r2(sum[k].i / s.n5);
-    }
+  if (s.n5) {
+    s.avg5 = r2(r / s.n5);
+    s.idx5 = r2(i / s.n5);
   }
-  return { pos, neg, neu, at };
+  return s;
 }
 
-// 예약 작업: 지금 (한국 시간) 할 일 — 유튜브 평일 08·12·19시(휴장일 12시), 소식 평일 09~16시 매시 + 19시(휴장일 12시), 요약 매번, 맞았는지 개장일 19·22시
-export type FeedStep = "youtube" | "news" | "summarize" | "perf";
+// 예약 작업: 지금 (한국 시간) 할 일 — 유튜브 평일 08·12·19시(휴장일 12시), 소식 평일 09~16시 매시 + 19시(휴장일 12시), 요약·오늘 한 줄 매번(새 것이 있을 때만), 언급 뒤 성과 개장일 19·22시
+export type FeedStep = "youtube" | "news" | "digest" | "summarize" | "perf";
 
 export function plannedSteps(now: Date, tradingDay: boolean): Set<FeedStep> {
   const h = new Date(now.getTime() + 9 * 3600_000).getUTCHours();
-  const s = new Set<FeedStep>(["summarize"]);
+  const s = new Set<FeedStep>(["digest", "summarize"]);
   if (tradingDay ? [8, 12, 19].includes(h) : h === 12) s.add("youtube");
   if (tradingDay ? (h >= 9 && h <= 16) || h === 19 : h === 12) s.add("news");
   if (tradingDay && (h === 19 || h === 22)) s.add("perf");

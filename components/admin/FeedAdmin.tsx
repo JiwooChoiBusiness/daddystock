@@ -127,7 +127,7 @@ export default function FeedAdmin({ data, reload }: { data: FeedAdminData; reloa
                 영상 {s.videos} · 요약 대기 {s.pending}
                 {s.failed ? ` · 실패 ${s.failed}` : ""} · 종목 언급 {s.mentions}
                 {s.lastVideo ? ` · 마지막 ${when(s.lastVideo)}` : ""}
-                {s.stats && s.stats.pos.n5 ? ` · 좋게 본 ${s.stats.pos.n5}번 중 ${s.stats.pos.up5}번 오름` : ""}
+                {s.stats && s.stats.n5 ? ` · 말한 종목 5일 뒤 ${s.stats.n5}개 중 ${s.stats.up5}개 오름` : ""}
               </div>
               {edit?.id === s.id && (
                 <div className="mt-1.5 flex gap-1.5">

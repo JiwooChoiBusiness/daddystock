@@ -1,125 +1,241 @@
 "use client";
-// '인플루언서·소식' 화면 (/feed, 2026-12-14 홈에서 옮김 — 홈엔 '최근 언급' 3줄만): 고른 사람의 새 영상 요약·언급 종목 + 그 말이 맞았는지(언급 뒤 5거래일 수익률, 지수 대비) / 시장 소식
-// [편집]: 볼 사람 고르기 + 다른 사람 요청하기 (관리자 화면 '요청' 탭에 모임). 말투는 가족끼리 — 공개 배포 때 바꾸기로 함
+// '인플루언서·소식' 화면 (/feed). 2026-12-15 종목 중심으로 바꿈 — 오늘 한 줄 → 많이 나온 종목(채널 수 순, 대형주는 한 줄로) → 같은 얘기끼리 묶은 뉴스 → 최근 영상 → 채널 성적
+// 예전(사람별 카드 + 좋게/안 좋게)은 한눈에 안 들어오고 판단이 거의 다 '언급만'이었음. [편집]: 볼 채널 고르기 + 다른 채널 요청 (관리자 '요청' 탭). 말투는 가족끼리 — 공개 배포 때 바꾸기로 함
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import BottomSheet from "@/components/ui/BottomSheet";
-import type { FeedRequest, Mention, SourceStats } from "@/lib/feed/types";
-import { ago, pct, STANCE, symbolOf, tone, verdict, type FeedItemView } from "@/lib/feed/view";
+import type { FeedRequest, MentionPerf } from "@/lib/feed/types";
+import { ago, pct, symbolOf, tone } from "@/lib/feed/view";
 
-interface Person {
-  id: string;
-  name: string;
-  desc: string;
-  stats: SourceStats | null;
-  items: FeedItemView[];
+interface BMention {
+  sourceId: string;
+  source: string;
+  itemId: string;
+  title: string;
+  url: string;
+  at: number;
+  reason?: string;
+  perf?: MentionPerf;
 }
-interface News {
+export interface FeedStock {
+  code: string;
+  name: string;
+  market: "KOSPI" | "KOSDAQ";
+  channels: number;
+  big: boolean;
+  chg: number | null;
+  mentions: BMention[];
+}
+interface NewsLite {
   id: string;
   title: string;
   url: string;
   press: string;
   publishedAt: number;
 }
+interface Video {
+  id: string;
+  source: string;
+  url: string;
+  title: string;
+  short?: string;
+  publishedAt: number;
+  status: "pending" | "done" | "failed";
+  summary?: string;
+  mentions: { name: string; code?: string; market?: "KOSPI" | "KOSDAQ"; reason?: string }[];
+}
 interface FeedData {
   configured: { youtube: boolean; news: boolean };
   admin: boolean;
   all: { id: string; name: string; desc: string }[];
   follow: string[];
-  people: Person[];
-  news: News[];
+  updatedAt: number | null;
+  basDd: string | null;
+  digest: { headline: string; at: number } | null;
+  board: { hours: number; stocks: FeedStock[] };
+  topics: { title: string; items: NewsLite[] }[];
+  news: NewsLite[];
+  newsCount: number;
+  videos: Video[];
+  scores: { id: string; name: string; n5: number; up5: number; avg5: number; idx5: number }[];
 }
 
-function MentionRow({ m }: { m: Mention }) {
-  const v = verdict(m);
-  const p = m.perf;
-  const main = p?.r5 ?? p?.rNow;
-  const idx = p?.r5 != null ? p.i5 : p?.iNow;
-  const body = (
-    <>
-      <span className="min-w-0 flex-1">
-        <span className="block truncate text-[14px] font-semibold">{m.name}</span>
-        <span className="block truncate text-[12px] text-tertiary">
-          <span className={m.stance === "pos" ? "text-up" : m.stance === "neg" ? "text-down" : ""}>{STANCE[m.stance]}</span>
-          {m.reason ? ` · ${m.reason}` : ""}
-        </span>
-      </span>
-      {main != null && (
-        <span className="tabular shrink-0 text-right">
-          <span className="block text-[13px]">
-            <span className="text-tertiary">{p?.r5 != null ? "5일 뒤 " : "지금까지 "}</span>
-            <span className={`font-bold ${tone(main)}`}>{pct(main)}</span>
-          </span>
-          <span className="block text-[11px] text-tertiary">
-            {idx != null ? `${m.market === "KOSDAQ" ? "코스닥" : "코스피"} ${pct(idx)}` : ""}
-            {v && <span className={`ml-1 font-semibold ${v.ok == null ? "" : v.ok ? "text-accent" : "text-secondary"}`}>{v.ok ? "✓ " : ""}{v.text}</span>}
-          </span>
-        </span>
-      )}
-    </>
-  );
-  return m.code ? (
-    <Link href={`/stock/${symbolOf(m)}`} className="flex items-center gap-3 py-1.5">
-      {body}
-    </Link>
-  ) : (
-    <div className="flex items-center gap-3 py-1.5 opacity-70">{body}</div>
-  );
+const H = 3600_000;
+export const ddLabel = (dd: string) => `${Number(dd.slice(4, 6))}/${Number(dd.slice(6, 8))}`;
+function clock(t: number) {
+  const d = new Date(t + 9 * H);
+  return `${d.getUTCMonth() + 1}/${d.getUTCDate()} ${String(d.getUTCHours()).padStart(2, "0")}:${String(d.getUTCMinutes()).padStart(2, "0")}`;
 }
+const Chevron = ({ open }: { open: boolean }) => <span className={`shrink-0 text-[15px] text-tertiary transition-transform ${open ? "rotate-90" : ""}`}>›</span>;
 
-function StatsLine({ s }: { s: SourceStats | null }) {
-  if (!s || s.pos.n5 + s.neg.n5 === 0) return <p className="mt-0.5 text-[12px] text-tertiary">말한 종목이 그 뒤 어떻게 됐는지 기록하는 중이에요</p>;
-  const parts: string[] = [];
-  if (s.pos.n5) parts.push(`좋게 본 ${s.pos.n5}번 중 ${s.pos.up5}번 올랐어요 (평균 ${pct(s.pos.avg5)}, 지수 ${pct(s.pos.idx5)})`);
-  if (s.neg.n5) parts.push(`안 좋게 본 ${s.neg.n5}번 중 ${s.neg.n5 - s.neg.up5}번 내렸어요`);
-  return <p className="mt-0.5 text-[12px] text-secondary">5일 뒤 기준 · {parts.join(" · ")}</p>;
-}
-
-function PersonCard({ p, now }: { p: Person; now: number }) {
-  const [more, setMore] = useState(false);
-  const items = p.items.slice(0, more ? 4 : 2);
+function Section({ title, note, children }: { title: string; note?: string; children: ReactNode }) {
   return (
-    <section className="rounded-2xl bg-surface px-4 py-3.5">
-      <h3 className="text-[16px] font-bold">
-        {p.name} <span className="text-[12px] font-normal text-tertiary">{p.desc}</span>
-      </h3>
-      <StatsLine s={p.stats} />
-      {p.items.length === 0 ? (
-        <p className="mt-3 text-[13px] text-tertiary">아직 모은 영상이 없어요</p>
-      ) : (
-        <ul className="mt-2 divide-y divide-[var(--border-subtle)]">
-          {items.map((it) => (
-            <li key={it.id} className="py-2.5">
-              <a href={it.url} target="_blank" rel="noopener noreferrer" className="block">
-                <span className="line-clamp-2 text-[14px] font-semibold leading-snug">{it.title}</span>
-                <span className="mt-0.5 block text-[11.5px] text-tertiary">유튜브 · {ago(it.publishedAt, now)}</span>
-              </a>
-              {it.status === "pending" ? (
-                <p className="mt-1.5 text-[13px] text-tertiary">요약 중이에요…</p>
-              ) : (
-                <>
-                  {it.summary && <p className="mt-1.5 text-[13.5px] leading-relaxed text-secondary">{it.summary}</p>}
-                  {!!it.mentions?.length && (
-                    <div className="mt-1.5 rounded-xl bg-base px-3 py-1">
-                      {it.mentions.map((m) => (
-                        <MentionRow key={m.code ?? m.name} m={m} />
-                      ))}
-                    </div>
-                  )}
-                </>
-              )}
-            </li>
-          ))}
-        </ul>
-      )}
-      {p.items.length > 2 && (
-        <button onClick={() => setMore(!more)} className="mt-1 text-[13px] font-semibold text-accent">
-          {more ? "접기" : `영상 ${p.items.length - 2}개 더`}
-        </button>
-      )}
+    <section className="mt-6">
+      <div className="flex items-baseline justify-between gap-2">
+        <h2 className="text-[17px] font-bold">{title}</h2>
+        {note && <span className="truncate text-[12px] text-tertiary">{note}</span>}
+      </div>
+      {children}
     </section>
   );
 }
+
+function PerfText({ p }: { p?: MentionPerf }) {
+  const v = p?.r5 ?? p?.rNow;
+  if (v == null) return null;
+  return (
+    <span className="tabular shrink-0 text-[12px]">
+      <span className="text-tertiary">{p?.r5 != null ? "5일 뒤 " : "그 뒤 "}</span>
+      <span className={`font-semibold ${tone(v)}`}>{pct(v)}</span>
+    </span>
+  );
+}
+
+/** 종목 한 줄 — 누르면 어느 채널이 무슨 얘기를 했는지 (영상 링크) + 차트 보기 */
+export function StockRow({ s, now }: { s: FeedStock; now: number }) {
+  const [open, setOpen] = useState(false);
+  const lead = s.mentions.find((m) => m.reason);
+  return (
+    <li>
+      <button onClick={() => setOpen(!open)} className="flex w-full items-center gap-3 py-3 text-left">
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-[15px] font-semibold">{s.name}</span>
+          <span className="block truncate text-[12.5px] text-tertiary">
+            채널 {s.channels}곳{lead?.reason ? ` · ${lead.reason}` : ""}
+          </span>
+        </span>
+        {s.chg != null && <span className={`tabular shrink-0 text-[14px] font-semibold ${tone(s.chg)}`}>{pct(s.chg)}</span>}
+        <Chevron open={open} />
+      </button>
+      {open && (
+        <div className="mb-3 rounded-xl bg-base px-3">
+          <ul className="divide-y divide-[var(--border-subtle)]">
+            {s.mentions.map((m) => (
+              <li key={m.itemId} className="py-2.5">
+                <a href={m.url} target="_blank" rel="noopener noreferrer" className="block">
+                  <span className="block text-[12px] text-tertiary">
+                    {m.source} · {ago(m.at, now)}
+                  </span>
+                  <span className="block text-[14px] font-semibold leading-snug">{m.title}</span>
+                </a>
+                {(m.reason || m.perf) && (
+                  <span className="mt-0.5 flex items-center justify-between gap-2 text-[12.5px] text-secondary">
+                    <span className="min-w-0 truncate">{m.reason ?? ""}</span>
+                    <PerfText p={m.perf} />
+                  </span>
+                )}
+              </li>
+            ))}
+          </ul>
+          <Link href={`/stock/${symbolOf(s)}`} className="block border-t border-[var(--border-subtle)] py-2.5 text-[13px] font-semibold text-accent">
+            {s.name} 차트 보기 ›
+          </Link>
+        </div>
+      )}
+    </li>
+  );
+}
+
+/** 대형주(시총 상위)는 어느 시황에나 나와서 한 줄로 접어 둠 */
+function BigRow({ stocks, now }: { stocks: FeedStock[]; now: number }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <li>
+      <button onClick={() => setOpen(!open)} className="flex w-full items-center gap-3 py-3 text-left">
+        <span className="min-w-0 flex-1">
+          <span className="block text-[12.5px] text-tertiary">늘 나오는 대형주</span>
+          <span className="block truncate text-[14px] text-secondary">{stocks.map((s) => `${s.name} ${s.channels}곳`).join(" · ")}</span>
+        </span>
+        <Chevron open={open} />
+      </button>
+      {open && (
+        <ul className="divide-y divide-[var(--border-subtle)] border-t border-[var(--border-subtle)]">
+          {stocks.map((s) => (
+            <StockRow key={s.code} s={s} now={now} />
+          ))}
+        </ul>
+      )}
+    </li>
+  );
+}
+
+function TopicRow({ t, now }: { t: FeedData["topics"][number]; now: number }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <li>
+      <button onClick={() => setOpen(!open)} className="flex w-full items-center gap-3 py-3 text-left">
+        <span className="min-w-0 flex-1 text-[14.5px] font-semibold leading-snug">{t.title}</span>
+        <span className="shrink-0 text-[12px] text-tertiary">기사 {t.items.length}개</span>
+        <Chevron open={open} />
+      </button>
+      {open && (
+        <ul className="mb-3 divide-y divide-[var(--border-subtle)] rounded-xl bg-base px-3">
+          {t.items.map((n) => (
+            <NewsRow key={n.id} n={n} now={now} />
+          ))}
+        </ul>
+      )}
+    </li>
+  );
+}
+
+function NewsRow({ n, now }: { n: NewsLite; now: number }) {
+  return (
+    <li>
+      <a href={n.url} target="_blank" rel="noopener noreferrer" className="block py-2.5">
+        <span className="line-clamp-2 text-[14px] leading-snug">{n.title}</span>
+        <span className="mt-0.5 block text-[11.5px] text-tertiary">
+          {n.press} · {ago(n.publishedAt, now)}
+        </span>
+      </a>
+    </li>
+  );
+}
+
+function VideoRow({ v, now }: { v: Video; now: number }) {
+  const [open, setOpen] = useState(false);
+  const names = v.mentions.filter((m) => m.code).map((m) => m.name);
+  return (
+    <li>
+      <button onClick={() => setOpen(!open)} className="flex w-full items-center gap-3 py-2.5 text-left">
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-[14.5px] font-semibold">{v.short ?? v.title}</span>
+          <span className="mt-0.5 block truncate text-[12px] text-tertiary">
+            {v.source} · {ago(v.publishedAt, now)}
+            {names.length ? ` · ${names.join(", ")}` : ""}
+          </span>
+        </span>
+        <Chevron open={open} />
+      </button>
+      {open && (
+        <div className="mb-2.5 rounded-xl bg-base px-3 py-2.5">
+          {v.status === "pending" ? <p className="text-[13px] text-tertiary">요약 중이에요…</p> : v.summary && <p className="text-[13.5px] leading-relaxed text-secondary">{v.summary}</p>}
+          {v.mentions.some((m) => m.code) && (
+            <ul className="mt-2 space-y-1">
+              {v.mentions
+                .filter((m) => m.code)
+                .map((m) => (
+                  <li key={m.code}>
+                    <Link href={`/stock/${symbolOf(m)}`} className="flex gap-2 text-[13px]">
+                      <span className="shrink-0 font-semibold text-accent">{m.name}</span>
+                      <span className="min-w-0 truncate text-secondary">{m.reason ?? ""}</span>
+                    </Link>
+                  </li>
+                ))}
+            </ul>
+          )}
+          {v.short && <p className="mt-2 text-[12px] leading-snug text-tertiary">원래 제목: {v.title}</p>}
+          <a href={v.url} target="_blank" rel="noopener noreferrer" className="mt-2 inline-block text-[13px] font-semibold text-accent">
+            유튜브에서 보기 ↗
+          </a>
+        </div>
+      )}
+    </li>
+  );
+}
+
+const card = "rounded-2xl bg-surface px-4";
+const list = `mt-2 divide-y divide-[var(--border-subtle)] ${card}`;
 
 function EditSheet({ data, onSaved }: { data: FeedData; onSaved: (follow: string[]) => void }) {
   const [follow, setFollow] = useState<string[]>(data.follow);
@@ -164,7 +280,7 @@ function EditSheet({ data, onSaved }: { data: FeedData; onSaved: (follow: string
 
   return (
     <div className="px-5 pb-4 pt-1">
-      <p className="text-[13px] text-secondary">볼 사람을 골라 주세요. 고른 순서대로 보여요.</p>
+      <p className="text-[13px] text-secondary">볼 채널을 골라 주세요. 고른 채널 영상으로 종목을 모아요.</p>
       <ul className="mt-2 divide-y divide-[var(--border-subtle)]">
         {data.all.map((s) => {
           const i = follow.indexOf(s.id);
@@ -182,10 +298,10 @@ function EditSheet({ data, onSaved }: { data: FeedData; onSaved: (follow: string
         })}
       </ul>
       <button onClick={save} disabled={saving} className="mt-3 w-full rounded-xl bg-[var(--accent)] py-3 text-[15px] font-bold text-white disabled:opacity-50">
-        {saving ? "저장 중…" : `${follow.length}명 저장`}
+        {saving ? "저장 중…" : `${follow.length}개 저장`}
       </button>
 
-      <h3 className="mt-6 text-[15px] font-bold">원하는 사람이 없나요?</h3>
+      <h3 className="mt-6 text-[15px] font-bold">원하는 채널이 없나요?</h3>
       <p className="mt-0.5 text-[12.5px] text-secondary">요청하면 확인하고 목록에 넣어 드려요.</p>
       <div className="mt-2 space-y-2">
         <input value={req.name} onChange={(e) => setReq({ ...req, name: e.target.value })} placeholder="이름 (예: 채널 이름)" className="w-full rounded-xl bg-base px-3 py-2.5 text-[15px] outline-none" maxLength={40} />
@@ -213,8 +329,10 @@ function EditSheet({ data, onSaved }: { data: FeedData; onSaved: (follow: string
 
 export default function FeedView() {
   const [data, setData] = useState<FeedData | null>(null);
-  const [view, setView] = useState<"people" | "news">("people");
   const [editing, setEditing] = useState(false);
+  const [moreStocks, setMoreStocks] = useState(false);
+  const [moreVideos, setMoreVideos] = useState(false);
+  const [otherVideos, setOtherVideos] = useState(false);
   const [now] = useState(() => Date.now());
 
   useEffect(() => {
@@ -228,14 +346,18 @@ export default function FeedView() {
     };
   }, []);
 
-  const empty = !data || (data.people.every((p) => p.items.length === 0) && data.news.length === 0);
-
   async function reload(follow: string[]) {
     setEditing(false);
     const r = await fetch("/api/feed", { cache: "no-store" });
     if (r.ok) setData((await r.json()) as FeedData);
     else setData((d) => (d ? { ...d, follow } : d));
   }
+
+  const empty = !data || (data.videos.length === 0 && data.topics.length === 0 && data.news.length === 0);
+  const main = data?.board.stocks.filter((s) => !s.big) ?? [];
+  const big = data?.board.stocks.filter((s) => s.big) ?? [];
+  const withStock = data?.videos.filter((v) => v.mentions.some((m) => m.code)) ?? [];
+  const others = data?.videos.filter((v) => !v.mentions.some((m) => m.code)) ?? [];
 
   return (
     <main className="px-5 pb-28 pt-6">
@@ -247,59 +369,106 @@ export default function FeedView() {
           </button>
         )}
       </div>
-      <p className="mt-1 text-[13.5px] text-secondary">인플루언서가 말한 종목이 그 뒤 실제로 어땠는지 같이 보여요.</p>
+      <p className="mt-1 text-[13px] text-tertiary">
+        {data?.updatedAt ? `${clock(data.updatedAt)} 기준 · 최근 영상 ${data.videos.length}개 · 오늘 기사 ${data.newsCount}개` : "유튜브 채널과 뉴스에서 무슨 얘기가 나왔는지 모아 봐요"}
+      </p>
       {!data ? (
         <p className="py-10 text-center text-[14px] text-tertiary">불러오는 중…</p>
       ) : (
         <>
-          <div className="mt-3 flex gap-1 rounded-xl bg-surface p-1">
-            {(
-              [
-                ["people", "인플루언서"],
-                ["news", "시장 소식"],
-              ] as const
-            ).map(([k, label]) => (
-              <button key={k} onClick={() => setView(k)} className={`flex-1 rounded-lg py-1.5 text-[14px] font-semibold ${view === k ? "bg-fill text-primary" : "text-tertiary"}`}>
-                {label}
-              </button>
-            ))}
-          </div>
-
           {empty && !data.admin && <p className="mt-3 rounded-xl bg-surface px-4 py-3 text-[13px] text-secondary">아직 모은 영상이 없어요. 곧 채워져요.</p>}
           {empty && data.admin && (
             <p className="mt-3 rounded-xl bg-surface px-4 py-3 text-[13px] text-secondary">
-              관리자만 보여요 · 아직 모은 게 없어요.{" "}
-              {(() => {
-                const miss = [!data.configured.youtube && "유튜브"].filter(Boolean).join("·");
-                return miss ? `${miss} 키를 넣으면 다음 수집 때부터 채워져요.` : "다음 수집을 기다리는 중이에요.";
-              })()}
+              관리자만 보여요 · 아직 모은 게 없어요. {!data.configured.youtube ? "유튜브 키를 넣으면 다음 수집 때부터 채워져요." : "다음 수집을 기다리는 중이에요."}
             </p>
           )}
 
-          {view === "people" ? (
-            <div className="mt-3 space-y-3">
-              {data.people.length === 0 && <p className="text-[13px] text-tertiary">편집에서 볼 사람을 골라 주세요</p>}
-              {data.people.map((p) => (
-                <PersonCard key={p.id} p={p} now={now} />
-              ))}
-            </div>
-          ) : (
-            <ul className="mt-3 divide-y divide-[var(--border-subtle)] rounded-2xl bg-surface px-4">
-              {data.news.length === 0 && <li className="py-4 text-[13px] text-tertiary">아직 모은 소식이 없어요</li>}
-              {data.news.map((n) => (
-                <li key={n.id}>
-                  <a href={n.url} target="_blank" rel="noopener noreferrer" className="block py-3">
-                    <span className="line-clamp-2 text-[14.5px] font-semibold leading-snug">{n.title}</span>
-                    <span className="mt-0.5 block text-[11.5px] text-tertiary">
-                      {n.press} · {ago(n.publishedAt, now)}
-                    </span>
-                  </a>
-                </li>
-              ))}
-            </ul>
+          {data.digest && (
+            <section className="mt-4 rounded-2xl bg-surface px-4 py-3.5">
+              <h2 className="text-[12.5px] font-semibold text-tertiary">오늘 한 줄</h2>
+              <p className="mt-1 text-[15px] leading-relaxed">{data.digest.headline}</p>
+            </section>
           )}
 
-          <BottomSheet open={editing} onClose={() => setEditing(false)} title="인플루언서 편집">
+          <Section title="많이 나온 종목" note={`${data.board.hours <= 24 ? "최근 하루" : "최근 사흘"} · 채널 수 순${data.basDd ? ` · 등락 ${ddLabel(data.basDd)} 마감` : ""}`}>
+            {main.length + big.length === 0 ? (
+              <p className={`mt-2 ${card} py-3 text-[13px] text-tertiary`}>최근 사흘 동안 종목 얘기가 없었어요</p>
+            ) : (
+              <ul className={list}>
+                {main.slice(0, moreStocks ? 20 : 6).map((s) => (
+                  <StockRow key={s.code} s={s} now={now} />
+                ))}
+                {main.length > 6 && (
+                  <li>
+                    <button onClick={() => setMoreStocks(!moreStocks)} className="w-full py-2.5 text-left text-[13px] font-semibold text-accent">
+                      {moreStocks ? "접기" : `종목 ${main.length - 6}개 더`}
+                    </button>
+                  </li>
+                )}
+                {big.length > 0 && <BigRow stocks={big} now={now} />}
+              </ul>
+            )}
+          </Section>
+
+          <Section title="오늘 뉴스" note={data.topics.length ? "같은 얘기는 한 줄로" : undefined}>
+            <ul className={list}>
+              {data.topics.map((t) => (
+                <TopicRow key={t.title} t={t} now={now} />
+              ))}
+              {!data.topics.length && data.news.map((n) => <NewsRow key={n.id} n={n} now={now} />)}
+              {!data.topics.length && !data.news.length && <li className="py-3 text-[13px] text-tertiary">아직 모은 소식이 없어요</li>}
+            </ul>
+          </Section>
+
+          <Section title="최근 영상" note="눌러서 요약 보기">
+            <ul className={list}>
+              {withStock.slice(0, moreVideos ? 40 : 8).map((v) => (
+                <VideoRow key={v.id} v={v} now={now} />
+              ))}
+              {withStock.length > 8 && (
+                <li>
+                  <button onClick={() => setMoreVideos(!moreVideos)} className="w-full py-2.5 text-left text-[13px] font-semibold text-accent">
+                    {moreVideos ? "접기" : `영상 ${withStock.length - 8}개 더`}
+                  </button>
+                </li>
+              )}
+              {others.length > 0 && (
+                <li>
+                  <button onClick={() => setOtherVideos(!otherVideos)} className="flex w-full items-center gap-3 py-2.5 text-left text-[13px] text-tertiary">
+                    <span className="flex-1">종목 얘기 없거나 요약 중인 영상 {others.length}개</span>
+                    <Chevron open={otherVideos} />
+                  </button>
+                </li>
+              )}
+              {otherVideos && others.map((v) => <VideoRow key={v.id} v={v} now={now} />)}
+              {data.videos.length === 0 && <li className="py-3 text-[13px] text-tertiary">아직 모은 영상이 없어요</li>}
+            </ul>
+          </Section>
+
+          {data.scores.length > 0 ? (
+            <Section title="채널 성적" note="말한 종목, 5거래일 뒤">
+              <ul className={list}>
+                {data.scores.map((s) => (
+                  <li key={s.id} className="flex items-center gap-3 py-2.5">
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-[14.5px] font-semibold">{s.name}</span>
+                      <span className="block text-[12px] text-tertiary">
+                        {s.n5}개 중 {s.up5}개 올랐어요
+                      </span>
+                    </span>
+                    <span className="tabular shrink-0 text-right">
+                      <span className={`block text-[14px] font-semibold ${tone(s.avg5)}`}>평균 {pct(s.avg5)}</span>
+                      <span className="block text-[11.5px] text-tertiary">같은 때 지수 {pct(s.idx5)}</span>
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </Section>
+          ) : (
+            <p className="mt-6 text-[12.5px] leading-relaxed text-tertiary">채널마다 말한 종목이 그 뒤 어떻게 됐는지는 5거래일이 지나면 여기 모여요.</p>
+          )}
+
+          <BottomSheet open={editing} onClose={() => setEditing(false)} title="채널 편집">
             {editing && <EditSheet data={data} onSaved={reload} />}
           </BottomSheet>
         </>

@@ -1,5 +1,6 @@
-// 인플루언서·소식 화면용 순수 함수 — 숫자·시간 표시, 그 말이 맞았는지, 홈 '최근 언급' 줄 고르기
-import type { FeedItem, Mention } from "./types";
+// 인플루언서·소식 화면용 순수 함수 — 숫자·시간 표시, '많이 나온 종목' 모으기, 최근 영상 고르기, 대형주 따로 두기
+// 2026-12-15 종목 중심으로 바꿈 (예전: 사람별 카드 + 좋게/안 좋게 — 한눈에 안 들어오고 거의 다 '언급만'이었음)
+import type { FeedItem, MentionPerf } from "./types";
 
 export const pct = (v: number) => `${v > 0 ? "+" : v < 0 ? "−" : ""}${Math.abs(Math.round(v * 10) / 10)}%`;
 export const tone = (v: number) => (v > 0 ? "text-up" : v < 0 ? "text-down" : "text-secondary");
@@ -10,51 +11,80 @@ export function ago(t: number, now: number) {
   const d = new Date(t + 9 * 3600_000);
   return `${d.getUTCMonth() + 1}/${d.getUTCDate()}`;
 }
-export const symbolOf = (m: Pick<Mention, "code" | "market">) => `${m.code}.${m.market === "KOSDAQ" ? "KQ" : "KS"}`;
-export const STANCE = { pos: "좋게 봤어요", neg: "안 좋게 봤어요", neu: "언급만" } as const;
+export const symbolOf = (m: { code?: string; market?: "KOSPI" | "KOSDAQ" }) => `${m.code}.${m.market === "KOSDAQ" ? "KQ" : "KS"}`;
 
-/** 그 말이 맞았는지: 5거래일 뒤 방향이 말한 쪽과 같으면 맞음. 5일이 안 지났으면 '아직' */
-export function verdict(m: Mention): { text: string; ok: boolean | null } | null {
-  const p = m.perf;
-  if (!p) return null;
-  if (p.r5 != null && m.stance !== "neu") {
-    const ok = m.stance === "pos" ? p.r5 > 0 : p.r5 < 0;
-    return { text: ok ? "맞았어요" : "빗나갔어요", ok };
-  }
-  if (p.r5 == null && p.rNow != null) return { text: "아직 5일 안 됨", ok: null };
-  return null;
+export type FeedItemView = Pick<FeedItem, "id" | "sourceId" | "url" | "title" | "short" | "publishedAt" | "status" | "summary" | "mentions">;
+export interface Channel {
+  id: string;
+  name: string;
+  items: FeedItemView[];
 }
 
-export type FeedItemView = Pick<FeedItem, "id" | "sourceId" | "url" | "title" | "publishedAt" | "status" | "summary" | "mentions">;
-export type HomeRow =
-  | { key: string; person: string; at: number; kind: "mention"; mention: Mention }
-  | { key: string; person: string; at: number; kind: "video"; title: string; url: string };
+export interface BoardMention {
+  sourceId: string;
+  source: string;
+  itemId: string;
+  title: string; // 짧은 제목 (없으면 원래 제목)
+  url: string;
+  at: number;
+  reason?: string;
+  perf?: MentionPerf;
+}
+export interface BoardStock {
+  code: string;
+  name: string;
+  market: "KOSPI" | "KOSDAQ";
+  channels: number; // 말한 채널 수
+  big: boolean; // 대형주 (따로 한 줄로)
+  last: number;
+  mentions: BoardMention[]; // 새 것부터
+}
 
-/** 홈 '최근 언급' 줄: 최근 영상의 종목 언급(같은 종목은 한 번) — 좋게·안 좋게 본 것 먼저(처음엔 사람마다 하나씩), 모자라면 '언급만', 그래도 모자라면 최근 영상 제목 */
-export function homeRows(people: { name: string; items: FeedItemView[] }[], limit = 3): HomeRow[] {
-  const all = people.flatMap((p) => p.items.filter((i) => i.status === "done").map((i) => ({ p: p.name, i }))).sort((a, b) => b.i.publishedAt - a.i.publishedAt);
-  const rows: HomeRow[] = [];
-  const codes = new Set<string>();
-  const usedPerson = new Set<string>();
-  const usedItem = new Set<string>();
-  // 1) 좋게·안 좋게 본 종목, 사람마다 하나씩 2) 같은 사람 더 3) 그래도 모자라면 '언급만' 종목 (영상 제목보다 종목 이야기가 나아서 — 2026-12-14 첫 수집에서 부동산 영상이 홈에 뜸)
-  for (const [onePerPerson, neutral] of [[true, false], [false, false], [false, true]] as const) {
-    for (const { p, i } of all) {
-      if (rows.length >= limit) break;
-      if (onePerPerson && usedPerson.has(p)) continue;
-      const m = (i.mentions ?? []).find((x) => x.code && (neutral ? x.stance === "neu" : x.stance !== "neu") && !codes.has(x.code));
-      if (!m) continue;
-      codes.add(m.code!);
-      usedPerson.add(p);
-      usedItem.add(i.id);
-      rows.push({ key: `${i.id}:${m.code}`, person: p, at: i.publishedAt, kind: "mention", mention: m });
+const H = 3600_000;
+
+/** '많이 나온 종목': 최근 하루 영상에서 말한 종목을 채널 수 → 언급 수 → 최근 순으로. 대형주 말고 3개가 안 되면 사흘로 넓힘 (주말·월요일 아침) */
+export function stockBoard(chs: Channel[], now: number, big: Set<string>, windows = [24, 72]): { hours: number; stocks: BoardStock[] } {
+  let res: { hours: number; stocks: BoardStock[] } = { hours: windows[0], stocks: [] };
+  for (const hours of windows) {
+    const map = new Map<string, BoardStock>();
+    for (const c of chs)
+      for (const it of c.items) {
+        if (it.status !== "done" || it.publishedAt < now - hours * H) continue;
+        for (const m of it.mentions ?? []) {
+          if (!m.code) continue;
+          let s = map.get(m.code);
+          if (!s) map.set(m.code, (s = { code: m.code, name: m.name, market: m.market ?? "KOSPI", channels: 0, big: big.has(m.code), last: 0, mentions: [] }));
+          if (s.mentions.some((x) => x.itemId === it.id)) continue;
+          s.mentions.push({ sourceId: c.id, source: c.name, itemId: it.id, title: it.short ?? it.title, url: it.url, at: it.publishedAt, ...(m.reason ? { reason: m.reason } : {}), ...(m.perf ? { perf: m.perf } : {}) });
+          s.last = Math.max(s.last, it.publishedAt);
+        }
+      }
+    const stocks = [...map.values()];
+    for (const s of stocks) {
+      s.channels = new Set(s.mentions.map((m) => m.sourceId)).size;
+      s.mentions.sort((a, b) => b.at - a.at);
     }
+    stocks.sort((a, b) => b.channels - a.channels || b.mentions.length - a.mentions.length || b.last - a.last);
+    res = { hours, stocks };
+    if (stocks.filter((s) => !s.big).length >= 3) break;
   }
-  for (const { p, i } of all) {
-    if (rows.length >= limit) break;
-    if (usedItem.has(i.id)) continue;
-    usedItem.add(i.id);
-    rows.push({ key: i.id, person: p, at: i.publishedAt, kind: "video", title: i.title, url: i.url });
-  }
-  return rows.sort((a, b) => b.at - a.at);
+  return res;
+}
+
+/** 홈 '많이 얘기한 종목' n줄 — 대형주 아닌 것 먼저, 모자라면 대형주 */
+export const teaserStocks = (stocks: BoardStock[], n = 3) => [...stocks.filter((s) => !s.big), ...stocks.filter((s) => s.big)].slice(0, n);
+
+/** 최근 영상: 최근 이틀 (모자라면 최근 min개), 새 것부터 */
+export function recentVideos(chs: Channel[], now: number, hours = 48, min = 10) {
+  const all = chs.flatMap((c) => c.items.filter((i) => i.status !== "failed").map((i) => ({ ...i, source: c.name }))).sort((a, b) => b.publishedAt - a.publishedAt);
+  const fresh = all.filter((i) => i.publishedAt >= now - hours * H);
+  return fresh.length >= min ? fresh : all.slice(0, min);
+}
+
+/** 대형주: 시가총액 상위 n개 (넘겨주는 rows는 개별 종목만). 시총이 없는 옛 자료면 삼성전자·SK하이닉스
+ *  — 어느 시황 영상에나 나와서 '많이 나온 종목' 맨 위를 늘 차지하던 것 (2026-12-14 삼성전자 3채널 9번) */
+export function bigCaps(rows: { code: string; mktcap?: number }[], n = 2): Set<string> {
+  const withCap = rows.filter((r) => (r.mktcap ?? 0) > 0);
+  if (withCap.length < n) return new Set(["005930", "000660"]);
+  return new Set(withCap.sort((a, b) => b.mktcap! - a.mktcap!).slice(0, n).map((r) => r.code));
 }

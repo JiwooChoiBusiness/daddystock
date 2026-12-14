@@ -1,6 +1,8 @@
-// 인플루언서·소식 (2026-12-14, 1단계) — 유튜브 인플루언서 새 영상 요약·언급 종목·'맞았는지'(언급 뒤 수익률), 시장 소식(구글 뉴스 RSS), 사람 요청.
+// 인플루언서·소식 (2026-12-14) — 유튜브 채널 새 영상 요약·언급 종목·언급 뒤 수익률, 시장 소식(구글 뉴스 RSS)·오늘 한 줄, 채널 요청.
+// 2026-12-15 종목 중심으로 바꿈: '많이 나온 종목' → 뉴스 묶음 → 최근 영상. 좋게/안 좋게 판단은 뺌 (거의 다 '언급만'이라 뜻이 없었음)
 // 말투는 지금 '가족끼리'(공개 배포 때 바꾸기로 함 — 메모 feed-public-tone)
 
+/** 예전 데이터에만 있음 (2026-12-15 전 요약) — 화면엔 안 씀 */
 export type Stance = "pos" | "neg" | "neu";
 
 export interface FeedSource {
@@ -35,8 +37,8 @@ export interface Mention {
   name: string; // AI가 뽑은 이름
   code?: string; // 우리 종목 코드 (못 찾으면 없음)
   market?: "KOSPI" | "KOSDAQ";
-  stance: Stance;
-  reason?: string;
+  stance?: Stance; // 예전 데이터만
+  reason?: string; // 그 종목에 대해 무슨 얘기를 했는지 (짧게)
   perf?: MentionPerf;
 }
 
@@ -50,6 +52,7 @@ export interface FeedItem {
   status: "pending" | "done" | "failed";
   tries?: number;
   summary?: string;
+  short?: string; // AI가 다듬은 짧은 제목 (낚시 문구 뺌, 2026-12-15부터)
   mentions?: Mention[];
   summarizedAt?: number;
 }
@@ -75,18 +78,22 @@ export interface FeedRequest {
   doneAt?: number;
 }
 
-export interface StanceStats {
-  n: number; // 언급 수
+/** 채널별: 말한 종목이 그 뒤 어떻게 됐나 (5거래일 뒤, 같은 기간 지수와 비교) */
+export interface SourceStats {
+  n: number; // 언급 수 (우리 종목으로 찾은 것)
   n5: number; // 5거래일이 지난 언급 수
   up5: number; // 그중 5일 뒤 오른 수
   avg5: number; // 5일 뒤 평균 %
   idx5: number; // 같은 기간 지수 평균 %
-}
-export interface SourceStats {
-  pos: StanceStats;
-  neg: StanceStats;
-  neu: number;
   at: string;
+}
+
+/** 오늘 한 줄 + 같은 얘기끼리 묶은 뉴스 (AI, 새 뉴스·요약이 생기면 다시 만듦) */
+export interface FeedDigest {
+  at: number; // 만든 때
+  basis: number; // 넣은 뉴스·요약 중 가장 새 것 — 이보다 새 게 생기면 다시 만듦
+  headline: string;
+  topics: { title: string; ids: string[] }[]; // ids = 뉴스 id
 }
 
 /** 기본 인플루언서 10명 — 예시 (2026-12-14). 채널은 유튜브 키를 넣은 뒤 검색어로 찾아 저장, 관리자 화면에서 고칠 수 있음 */

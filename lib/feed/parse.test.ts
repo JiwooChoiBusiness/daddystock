@@ -56,22 +56,20 @@ describe("인플루언서·소식 정리", () => {
     expect(mentionPerf("dx", days, stock, index)).toBeNull();
   });
 
-  it("사람별 집계: 긍정·부정 따로, 5일 뒤 오른 비율·평균", () => {
-    const m = (stance: Mention["stance"], r5?: number, i5 = 1): Mention => ({ name: "x", code: "005930", stance, perf: r5 == null ? undefined : { base: "d", at: "d", r5, i5 } });
-    const s = sourceStats([m("pos", 4), m("pos", -2), m("pos"), m("neg", -6, -1), m("neu", 3), { name: "해외", stance: "pos" }], "d9");
-    expect(s.pos).toEqual({ n: 3, n5: 2, up5: 1, avg5: 1, idx5: 1 });
-    expect(s.neg).toEqual({ n: 1, n5: 1, up5: 0, avg5: -6, idx5: -1 });
-    expect(s.neu).toBe(1);
+  it("채널별 집계: 말한 종목 5일 뒤 오른 수·평균, 같은 기간 지수 평균 (우리 종목만)", () => {
+    const m = (r5?: number, i5 = 1): Mention => ({ name: "x", code: "005930", perf: r5 == null ? undefined : { base: "d", at: "d", r5, i5 } });
+    expect(sourceStats([m(4), m(-2), m(), m(-6, -2), { name: "해외" }], "d9")).toEqual({ n: 4, n5: 3, up5: 1, avg5: -1.33, idx5: 0, at: "d9" });
+    expect(sourceStats([], "d9")).toEqual({ n: 0, n5: 0, up5: 0, avg5: 0, idx5: 0, at: "d9" });
   });
 
   it("예약 작업: 한국 시간에 맞춰 할 일", () => {
     const at = (h: number) => new Date(Date.parse(`2026-12-14T${String(h).padStart(2, "0")}:10:00+09:00`));
-    expect([...plannedSteps(at(8), true)].sort()).toEqual(["summarize", "youtube"]);
-    expect([...plannedSteps(at(10), true)].sort()).toEqual(["news", "summarize"]);
-    expect([...plannedSteps(at(19), true)].sort()).toEqual(["news", "perf", "summarize", "youtube"]);
-    expect([...plannedSteps(at(22), true)].sort()).toEqual(["perf", "summarize"]);
-    expect([...plannedSteps(at(12), false)].sort()).toEqual(["news", "summarize", "youtube"]);
-    expect([...plannedSteps(at(19), false)]).toEqual(["summarize"]);
+    expect([...plannedSteps(at(8), true)].sort()).toEqual(["digest", "summarize", "youtube"]);
+    expect([...plannedSteps(at(10), true)].sort()).toEqual(["digest", "news", "summarize"]);
+    expect([...plannedSteps(at(19), true)].sort()).toEqual(["digest", "news", "perf", "summarize", "youtube"]);
+    expect([...plannedSteps(at(22), true)].sort()).toEqual(["digest", "perf", "summarize"]);
+    expect([...plannedSteps(at(12), false)].sort()).toEqual(["digest", "news", "summarize", "youtube"]);
+    expect([...plannedSteps(at(19), false)].sort()).toEqual(["digest", "summarize"]);
   });
 
   it("요약 말투: 합쇼체를 해요체로", async () => {
