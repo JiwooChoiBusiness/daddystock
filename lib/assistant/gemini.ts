@@ -4,7 +4,7 @@
 // GEMINI_MODELS가 없으면 모델 목록 API로 쓸 수 있는 Flash 계열을 찾아 최신순 체인을 만든다 (모델 이름이 자주 바뀌어서).
 import { describeToolStep, loadCtx, TOOL_DECLS, TOOL_IMPL, TOOL_TITLE, type ToolResult, type ToolStep } from "./tools";
 import { krxTradingDay } from "@/lib/market/krxCalendar";
-import { describePattern, encodePattern } from "./candleMatch";
+import { describePattern, encodePattern, parsePattern } from "./candleMatch";
 import { DEFAULT_COUNT, readCandles, wantedCount, type CandleImage, type CandleRead } from "./candleReader";
 
 const BASE = "https://generativelanguage.googleapis.com/v1beta/models";
@@ -441,8 +441,15 @@ export function composeImageAnswer(read: Pick<CandleRead, "total" | "candles" | 
   return lines.join("\n").replace(/^\n+/, "");
 }
 
-/** 차트 사진이 온 질문: 사진에서 봉 읽기 → 닮은 종목 찾기 → 정해진 틀로 답 (대화 AI는 안 부름). 고치기·이어 묻기는 다음 질문에서 [직전 조회]로 */
-async function askImage(history: ChatTurn[], image: CandleImage, opts: { onStep?: (s: Step) => void }): Promise<AssistantReply> {
+/** 폰에서 픽셀로 읽어 보낸 봉 (사진은 안 옴) */
+export interface PhonePattern {
+  pattern: string; // encodePattern
+  total: number; // 사진 속 봉 수
+}
+
+/** 차트 사진이 온 질문: 사진에서 봉 읽기(폰에서 픽셀로 읽어 왔으면 그대로, 아니면 AI) → 닮은 종목 찾기 → 정해진 틀로 답 (대화 AI는 안 부름).
+ *  고치기·이어 묻기는 다음 질문에서 [직전 조회]로 */
+async function askImage(history: ChatTurn[], src: { image?: CandleImage; phone?: PhonePattern }, opts: { onStep?: (s: Step) => void }): Promise<AssistantReply> {
   const started = Date.now();
   const steps: Step[] = [];
   const emit = (s: Step) => {
@@ -451,17 +458,28 @@ async function askImage(history: ChatTurn[], image: CandleImage, opts: { onStep?
   };
   const q = history.at(-1)?.text ?? "";
   const count = wantedCount(q) ?? DEFAULT_COUNT;
-  emit({ type: "thought", text: `차트 사진에서 오른쪽 끝 봉 ${count}개를 읽고 있어요.` });
   let read: CandleRead;
+  const phone = src.phone ? parsePattern(src.phone.pattern) : null;
+  if (phone) {
+    read = { ok: true, total: Math.max(phone.length, Math.round(src.phone!.total) || 0), candles: phone, rangePct: null, ms: 0 };
+    emit({ type: "thought", text: `폰에서 차트 사진의 봉 ${phone.length}개를 읽어 왔어요.` });
+  } else if (!src.image) {
+    return { text: "차트 사진을 읽지 못했어요. 다시 올려 주세요.", model: "사진 읽기", tokens: 0, steps, elapsedMs: Date.now() - started };
+  } else {
+  emit({ type: "thought", text: `차트 사진에서 오른쪽 끝 봉 ${count}개를 읽고 있어요.` });
   try {
-    read = await readCandles(image, count);
+    read = await readCandles(src.image, count);
   } catch (e) {
     console.info(`[assistant] image read failed ${(e as Error).message}`);
     return { text: "사진을 읽는 AI가 지금 바빠요. 잠시 뒤에 다시 올려 주세요.", model: "사진 읽기", tokens: 0, steps, elapsedMs: Date.now() - started, calls: [{ name: "read_candles", args: { count, error: (e as Error).message.slice(0, 120) } }] };
   }
-  const readCall = { name: "read_candles", args: { count, total: read.total, got: read.candles.length, ms: read.ms, rangePct: read.rangePct, stockName: read.stockName, lastDate: read.lastDate, note: read.note } };
+  }
+  const readCall = { name: "read_candles", args: { by: phone ? "폰 픽셀" : "AI", count, total: read.total, got: read.candles.length, ms: read.ms, rangePct: read.rangePct, stockName: read.stockName, lastDate: read.lastDate, note: read.note } };
   if (!read.ok) {
     return { text: `사진에서 봉 차트를 찾지 못했어요.${read.note ? ` (${read.note})` : ""}\n나무 앱의 차트 화면(일봉)을 캡처해서 다시 올려 주세요.`, model: "사진 읽기", tokens: 0, steps, elapsedMs: Date.now() - started, calls: [readCall] };
+  }
+  if (phone && read.candles.length < 2) {
+    return { text: "차트 사진을 읽지 못했어요. 다시 올려 주세요.", model: "사진 읽기", tokens: 0, steps, elapsedMs: Date.now() - started, calls: [readCall] };
   }
   emit({ type: "thought", text: `${describePattern(read.candles)} (${read.candles.length}개)로 읽었어요. 오늘까지 같은 모양인 종목을 찾을게요.` });
   const ctx = await loadCtx();
@@ -487,8 +505,8 @@ async function askImage(history: ChatTurn[], image: CandleImage, opts: { onStep?
   };
 }
 
-export async function ask(history: ChatTurn[], opts: { model?: string; onStep?: (s: Step) => void; context?: AskContext; image?: CandleImage } = {}): Promise<AssistantReply> {
-  if (opts.image) return askImage(history, opts.image, opts);
+export async function ask(history: ChatTurn[], opts: { model?: string; onStep?: (s: Step) => void; context?: AskContext; image?: CandleImage; phone?: PhonePattern } = {}): Promise<AssistantReply> {
+  if (opts.image || opts.phone) return askImage(history, { image: opts.image, phone: opts.phone }, opts);
   const started = Date.now();
   const deadline = started + 55_000; // 서버 함수 제한(60초) 안에 끝내기
   const lastQ = history[history.length - 1]?.text ?? "";

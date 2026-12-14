@@ -136,5 +136,16 @@ export function applyColors(p: PatternBar[], colors: unknown): PatternBar[] {
   });
 }
 
+/** 사진에서 읽을 봉 수 (기본 10, 최대 20) */
+export const DEFAULT_COUNT = 10;
+export const MAX_COUNT = 20;
+
+/** 질문에서 봉 개수: "마지막 7개", "최근 5일", "오른쪽 6개", "7개 봉", "봉 7개", "7봉" ('20일선'·'5일 동안'은 아님) */
+export function wantedCount(text: string): number | null {
+  const m = text.match(/(?:마지막|최근|오른쪽)\s*(\d{1,2})\s*(?:개|봉|거래일|일)(?!\s*선)/) ?? text.match(/(?:봉|캔들)\s*(\d{1,2})\s*개/) ?? text.match(/(\d{1,2})\s*(?:개\s*봉|개\s*캔들|봉)/);
+  const n = m ? Number(m[1]) : NaN;
+  return Number.isFinite(n) && n >= 2 && n <= MAX_COUNT ? n : null;
+}
+
 /** '음 → 음 → 양' 같은 쉬운 말 */
 export const describePattern = (p: PatternBar[]) => p.map((b) => (b.color === "도" ? "도지" : `${b.color}봉`)).join(" → ");

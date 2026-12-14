@@ -8,6 +8,8 @@ import { getKrxName } from "@/lib/krx/search";
 import { deleteChat, getCurrentChatId, listChats, newChatId, saveChat, setCurrentChat, type StoredChat } from "@/lib/storage/chats";
 import { storageGet, storageSet } from "@/lib/storage/store";
 import { shrinkImage, type ShrunkImage } from "@/lib/assistant/shrinkImage";
+import { readCandlePixels, type PixelRead } from "@/lib/assistant/candlePixels";
+import { DEFAULT_COUNT, describePattern, encodePattern, wantedCount } from "@/lib/assistant/candleMatch";
 
 // 데이터 비서: 우리 데이터(연속·수급·반등 패턴·ML 등급·종목 시세)를 조회해 짧게 답한다. 이어지는 질문 가능.
 // 폰은 전체 화면 + 왼쪽 서랍(지난 대화), 태블릿·PC는 큰 창 + 접히는 사이드바. 대화는 이 기기 IndexedDB에만 저장(lib/storage/chats).
@@ -363,6 +365,7 @@ export default function Assistant() {
   const [busy, setBusy] = useState(false);
   const [photo, setPhoto] = useState<ShrunkImage | null>(null); // 이번 질문에 붙일 차트 사진
   const [photoErr, setPhotoErr] = useState<string | null>(null);
+  const [phoneRead, setPhoneRead] = useState<PixelRead | null>(null); // 폰에서 픽셀로 읽은 봉 (기본 10개)
   const fileRef = useRef<HTMLInputElement>(null);
   const [clock, setClock] = useState<{ startedAt: number; now: number } | null>(null);
   const listRef = useRef<HTMLDivElement>(null); // 스크롤되는 곳은 대화 목록 하나뿐
@@ -373,7 +376,11 @@ export default function Assistant() {
   // 지금 화면 — 종목 화면이면 그 종목을 알고 시작 ("이거 외국인이 사?"처럼 이름 없이 물어도 됨)
   const pathname = usePathname() ?? "/";
   const router = useRouter();
-  const { loggedIn } = useMe();
+  const { loggedIn, admin } = useMe();
+  // 관리자 점검용: 브라우저에서 픽셀 읽기를 바로 시험 (나무 화면처럼 그린 차트로 정확도 재기)
+  useEffect(() => {
+    if (admin) (window as unknown as { __candlePixels?: unknown }).__candlePixels = { readCandlePixels, encodePattern };
+  }, [admin]);
   const page = pathname === "/" ? "home" : pathname.startsWith("/movers") ? "movers" : pathname.startsWith("/stock/") ? "stock" : pathname.startsWith("/search") ? "search" : pathname.startsWith("/settings") ? "settings" : "other";
   const stockSymbol = page === "stock" ? decodeURIComponent(pathname.slice("/stock/".length)) : null;
   const stockCode = stockSymbol ? (/^([0-9A-Z]{6})\.(KS|KQ)$/.exec(stockSymbol)?.[1] ?? null) : null;
@@ -565,8 +572,11 @@ export default function Assistant() {
   async function pickPhoto(file: File | undefined) {
     if (!file) return;
     setPhotoErr(null);
+    setPhoneRead(null);
     try {
-      setPhoto(await shrinkImage(file));
+      const s = await shrinkImage(file);
+      setPhoto(s);
+      setPhoneRead(readCandlePixels(s.pixels, DEFAULT_COUNT)); // AI 없이 바로 — 잘 읽혔으면 사진은 안 보내고 봉 숫자만
     } catch (e) {
       setPhotoErr((e as Error).message);
     }
@@ -587,9 +597,14 @@ export default function Assistant() {
     });
     const history = [...answered, { role: "user" as const, text: q }].map(({ role, text, lastQuery }) => ({ role, text, lastQuery }));
     // 질문 + 생각 중인 답 자리 (생각 과정이 여기서 펼쳐졌다가 답이 오면 접힘)
+    // 사진: 폰에서 픽셀로 확실히 읽혔으면 봉 숫자만, 아니면 사진을 보내 AI가 읽음
+    const wantN = wantedCount(q) ?? DEFAULT_COUNT;
+    const pr = img ? (wantN === DEFAULT_COUNT && phoneRead ? phoneRead : readCandlePixels(img.pixels, wantN)) : null;
+    const phonePattern = pr?.confident ? { pattern: encodePattern(pr.candles), total: pr.total } : undefined;
     setMsgs((m) => [...m, { role: "user", text: q, ...(img ? { thumb: img.thumb } : {}) }, { role: "assistant", text: "", pending: true, open: true, steps: [] }]);
     setInput("");
     setPhoto(null);
+    setPhoneRead(null);
     setBusy(true);
     const startedAt = Date.now();
     const steps: Step[] = [];
@@ -604,7 +619,7 @@ export default function Assistant() {
           stream: true,
           device: deviceId(),
           context: { page, ...(stockCode ? { stock: { code: stockCode, name: stockName ?? undefined } } : {}) },
-          ...(img ? { image: { mime: img.mime, data: img.data } } : {}),
+          ...(phonePattern ? { phonePattern } : img ? { image: { mime: img.mime, data: img.data } } : {}),
         }),
       });
       if (!res.ok || !res.body) {
@@ -832,10 +847,20 @@ export default function Assistant() {
                   <div className="mb-2 flex items-center gap-2.5 rounded-xl bg-surface p-2">
                     {/* eslint-disable-next-line @next/next/no-img-element -- 방금 고른 사진 미리보기 (data URL) */}
                     <img src={photo.thumb} alt="고른 차트 사진" className="h-14 w-14 shrink-0 rounded-lg object-cover" />
-                    <span className="min-w-0 flex-1 text-[12px] leading-snug text-secondary">
-                      <b className="text-primary">차트 사진</b> — 오른쪽 끝 봉 10개를 읽어 오늘 같은 모양인 종목을 찾아요. 개수를 바꾸려면 &ldquo;마지막 5개&rdquo;처럼 적어 주세요.
-                      <span className="block text-tertiary">사진은 Google AI로 보내져요. 잔고·계좌가 안 보이게 차트만 찍어 주세요.</span>
-                    </span>
+                    {phoneRead?.confident ? (
+                      <span className="min-w-0 flex-1 text-[12px] leading-snug text-secondary">
+                        <b className="text-primary">이렇게 읽었어요</b> — {describePattern(phoneRead.candles)}
+                        <span className="block text-tertiary">
+                          사진 속 봉 {phoneRead.total}개 중 오른쪽 {phoneRead.candles.length}개 · 개수를 바꾸려면 &ldquo;마지막 5개&rdquo;처럼 적어 주세요. 사진은 폰에서만 읽고 보내지 않아요.
+                        </span>
+                      </span>
+                    ) : (
+                      <span className="min-w-0 flex-1 text-[12px] leading-snug text-secondary">
+                        <b className="text-primary">차트 사진</b> — {phoneRead ? "폰에서 봉을 정확히 못 읽어서 AI로 읽을게요." : "오른쪽 끝 봉 10개를 읽어 오늘 같은 모양인 종목을 찾아요."}
+                        <span className="block text-tertiary">사진은 Google AI로 보내져요. 잔고·계좌가 안 보이게 차트만 찍어 주세요.</span>
+                      </span>
+                    )}
+                    {phoneRead?.confident && <MiniCandles data={phoneRead.candles.map((b) => [b.o, b.h, b.l, b.c])} count={phoneRead.candles.length} width={Math.min(120, phoneRead.candles.length * 10)} height={40} />}
                     <button type="button" onClick={() => setPhoto(null)} aria-label="사진 빼기" className="shrink-0 px-1.5 text-[18px] text-tertiary">
                       ×
                     </button>

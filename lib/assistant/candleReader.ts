@@ -2,7 +2,7 @@
 // 기준 화면: 나무증권 일봉 차트 (흰 바탕, 빨강 양봉·파랑 음봉 꽉 찬 몸통, 5·20·60·120일선 초록·빨강·보라·주황, 아래 거래량 칸, 오른쪽 가격 눈금,
 // 최고·최저 표시 글자, 현재가 상자, AI 아이콘). 다른 앱·어두운 화면도 같은 규칙으로 읽게.
 import { generateCalls } from "@/lib/report/llm";
-import { fixBar, type Color, type PatternBar } from "./candleMatch";
+import { DEFAULT_COUNT, fixBar, MAX_COUNT, type Color, type PatternBar } from "./candleMatch";
 
 export interface CandleImage {
   mime: string;
@@ -19,15 +19,7 @@ export interface CandleRead {
   ms: number;
 }
 
-export const DEFAULT_COUNT = 10;
-export const MAX_COUNT = 20;
-
-/** 질문에서 봉 개수: "마지막 7개", "최근 5일", "오른쪽 6개", "7개 봉", "봉 7개", "7봉" ('20일선'·'5일 동안'은 아님) */
-export function wantedCount(text: string): number | null {
-  const m = text.match(/(?:마지막|최근|오른쪽)\s*(\d{1,2})\s*(?:개|봉|거래일|일)(?!\s*선)/) ?? text.match(/(?:봉|캔들)\s*(\d{1,2})\s*개/) ?? text.match(/(\d{1,2})\s*(?:개\s*봉|개\s*캔들|봉)/);
-  const n = m ? Number(m[1]) : NaN;
-  return Number.isFinite(n) && n >= 2 && n <= MAX_COUNT ? n : null;
-}
+export { DEFAULT_COUNT, MAX_COUNT, wantedCount } from "./candleMatch";
 
 const SYSTEM = `너는 한국 주식 앱(나무증권 등)의 '일봉 차트' 캡처에서 봉(캔들)을 읽는 도우미야. 반드시 save_candles 를 불러.
 

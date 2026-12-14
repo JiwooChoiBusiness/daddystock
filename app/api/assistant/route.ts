@@ -54,9 +54,12 @@ function sanitize(raw: unknown): ChatTurn[] | null {
 
 export async function POST(req: NextRequest) {
   if (!assistantConfigured()) return NextResponse.json({ error: { code: "NOT_CONFIGURED" } }, { status: 503 });
-  const body = (await req.json().catch(() => ({}))) as { history?: unknown; stream?: unknown; device?: unknown; context?: unknown; image?: unknown };
+  const body = (await req.json().catch(() => ({}))) as { history?: unknown; stream?: unknown; device?: unknown; context?: unknown; image?: unknown; phonePattern?: unknown };
   const context = sanitizeContext(body.context);
   const image = sanitizeImage(body.image);
+  // 폰에서 픽셀로 읽은 봉 (사진은 안 옴): { pattern: "음:…", total }
+  const pr = body.phonePattern as { pattern?: unknown; total?: unknown } | undefined;
+  const phone = pr && typeof pr.pattern === "string" && pr.pattern.length <= 800 ? { pattern: pr.pattern, total: Number(pr.total) || 0 } : undefined;
   const history = sanitize(body.history);
   if (!history) return NextResponse.json({ error: { code: "BAD_REQUEST" } }, { status: 400 });
 
@@ -91,7 +94,7 @@ export async function POST(req: NextRequest) {
       id: logId,
       at: startedAt,
       who: { account: account?.name, device, ua: uaSummary(req.headers.get("user-agent")), page: context?.page, stock: context?.stock?.code },
-      q: `${image ? "[사진] " : ""}${history[history.length - 1].text}`,
+      q: `${image ? "[사진] " : phone ? "[사진·폰에서 읽음] " : ""}${history[history.length - 1].text}`,
       turns: history.length - 1,
       model: reply?.model,
       ms: Date.now() - startedAt,
@@ -125,6 +128,7 @@ export async function POST(req: NextRequest) {
               model: testModel,
               context,
               image,
+              phone,
               onStep: (step) => {
                 if (step.type !== "result") steps.push(step); // 먼저 보여 줄 결과는 기록에 안 넣음
                 send({ type: "step", step });
@@ -148,7 +152,7 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    const reply = await ask(history, { model: testModel, context, image });
+    const reply = await ask(history, { model: testModel, context, image, phone });
     await record(reply, reply.steps);
     return NextResponse.json({ ...reply, logId, logDay: kstDay(startedAt) });
   } catch (e) {
