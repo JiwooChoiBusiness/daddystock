@@ -1,9 +1,15 @@
 "use client";
-// 전체 — 하단 맨 오른쪽. 실험실·모의 계좌·설정 (+ 관리자 계정이면 관리자 화면)
+// 전체 — 하단 맨 오른쪽. 인플루언서·소식·실험실·모의 계좌·설정 (+ 관리자 계정이면 관리자 화면)
 import Link from "next/link";
 import { useEffect, useState } from "react";
 
 const ITEMS = [
+  {
+    href: "/feed",
+    title: "인플루언서·소식",
+    desc: "인플루언서가 말한 종목이 그 뒤 실제로 어땠는지 · 시장 소식",
+    icon: "M3 5h18v12H3zM10 8.5v5l4.5-2.5zM8 21h8",
+  },
   {
     href: "/lab",
     title: "실험실",

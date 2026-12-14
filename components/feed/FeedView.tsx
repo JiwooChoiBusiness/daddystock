@@ -1,17 +1,18 @@
 "use client";
-// 홈 '인플루언서·소식' (2026-12-14, 1단계): 고른 사람의 새 영상 요약·언급 종목 + 그 말이 맞았는지(언급 뒤 5거래일 수익률, 지수 대비) / 시장 소식
-// [편집]: 홈에 볼 사람 고르기 + 다른 사람 요청하기 (관리자 화면 '요청' 탭에 모임). 말투는 가족끼리 — 공개 배포 때 바꾸기로 함
+// '인플루언서·소식' 화면 (/feed, 2026-12-14 홈에서 옮김 — 홈엔 '최근 언급' 3줄만): 고른 사람의 새 영상 요약·언급 종목 + 그 말이 맞았는지(언급 뒤 5거래일 수익률, 지수 대비) / 시장 소식
+// [편집]: 볼 사람 고르기 + 다른 사람 요청하기 (관리자 화면 '요청' 탭에 모임). 말투는 가족끼리 — 공개 배포 때 바꾸기로 함
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import BottomSheet from "@/components/ui/BottomSheet";
-import type { FeedItem, FeedRequest, Mention, SourceStats } from "@/lib/feed/types";
+import type { FeedRequest, Mention, SourceStats } from "@/lib/feed/types";
+import { ago, pct, STANCE, symbolOf, tone, verdict, type FeedItemView } from "@/lib/feed/view";
 
 interface Person {
   id: string;
   name: string;
   desc: string;
   stats: SourceStats | null;
-  items: Pick<FeedItem, "id" | "sourceId" | "url" | "title" | "publishedAt" | "status" | "summary" | "mentions">[];
+  items: FeedItemView[];
 }
 interface News {
   id: string;
@@ -27,30 +28,6 @@ interface FeedData {
   follow: string[];
   people: Person[];
   news: News[];
-}
-
-const pct = (v: number) => `${v > 0 ? "+" : v < 0 ? "−" : ""}${Math.abs(Math.round(v * 10) / 10)}%`;
-const tone = (v: number) => (v > 0 ? "text-up" : v < 0 ? "text-down" : "text-secondary");
-function ago(t: number, now: number) {
-  const m = Math.max(0, Math.round((now - t) / 60_000));
-  if (m < 60) return `${m}분 전`;
-  if (m < 24 * 60) return `${Math.round(m / 60)}시간 전`;
-  const d = new Date(t + 9 * 3600_000);
-  return `${d.getUTCMonth() + 1}/${d.getUTCDate()}`;
-}
-const symbolOf = (m: Mention) => `${m.code}.${m.market === "KOSDAQ" ? "KQ" : "KS"}`;
-const STANCE = { pos: "좋게 봤어요", neg: "안 좋게 봤어요", neu: "언급만" } as const;
-
-/** 그 말이 맞았는지: 5거래일 뒤 방향이 말한 쪽과 같으면 맞음 */
-function verdict(m: Mention): { text: string; ok: boolean | null } | null {
-  const p = m.perf;
-  if (!p) return null;
-  if (p.r5 != null && m.stance !== "neu") {
-    const ok = m.stance === "pos" ? p.r5 > 0 : p.r5 < 0;
-    return { text: ok ? "맞았어요" : "빗나갔어요", ok };
-  }
-  if (p.r5 == null && p.rNow != null) return { text: "아직 5일 안 됨", ok: null };
-  return null;
 }
 
 function MentionRow({ m }: { m: Mention }) {
@@ -187,7 +164,7 @@ function EditSheet({ data, onSaved }: { data: FeedData; onSaved: (follow: string
 
   return (
     <div className="px-5 pb-4 pt-1">
-      <p className="text-[13px] text-secondary">홈에 볼 사람을 골라 주세요. 고른 순서대로 보여요.</p>
+      <p className="text-[13px] text-secondary">볼 사람을 골라 주세요. 고른 순서대로 보여요.</p>
       <ul className="mt-2 divide-y divide-[var(--border-subtle)]">
         {data.all.map((s) => {
           const i = follow.indexOf(s.id);
@@ -234,7 +211,7 @@ function EditSheet({ data, onSaved }: { data: FeedData; onSaved: (follow: string
   );
 }
 
-export default function FeedSection() {
+export default function FeedView() {
   const [data, setData] = useState<FeedData | null>(null);
   const [view, setView] = useState<"people" | "news">("people");
   const [editing, setEditing] = useState(false);
@@ -251,9 +228,7 @@ export default function FeedSection() {
     };
   }, []);
 
-  if (!data) return null;
-  const empty = data.people.every((p) => p.items.length === 0) && data.news.length === 0;
-  if (empty && !data.admin) return null; // 아직 모은 게 없으면 관리자에게만 보임
+  const empty = !data || (data.people.every((p) => p.items.length === 0) && data.news.length === 0);
 
   async function reload(follow: string[]) {
     setEditing(false);
@@ -263,62 +238,72 @@ export default function FeedSection() {
   }
 
   return (
-    <section className="mt-8">
+    <main className="px-5 pb-28 pt-6">
       <div className="flex items-end justify-between">
-        <h2 className="text-xl font-bold">인플루언서·소식</h2>
-        <button onClick={() => setEditing(true)} className="text-[14px] font-semibold text-accent">
-          편집
-        </button>
-      </div>
-      <div className="mt-3 flex gap-1 rounded-xl bg-surface p-1">
-        {(
-          [
-            ["people", "인플루언서"],
-            ["news", "시장 소식"],
-          ] as const
-        ).map(([k, label]) => (
-          <button key={k} onClick={() => setView(k)} className={`flex-1 rounded-lg py-1.5 text-[14px] font-semibold ${view === k ? "bg-fill text-primary" : "text-tertiary"}`}>
-            {label}
+        <h1 className="text-2xl font-bold">인플루언서·소식</h1>
+        {data && (
+          <button onClick={() => setEditing(true)} className="text-[14px] font-semibold text-accent">
+            편집
           </button>
-        ))}
+        )}
       </div>
-
-      {empty && data.admin && (
-        <p className="mt-3 rounded-xl bg-surface px-4 py-3 text-[13px] text-secondary">
-          관리자만 보여요 · 아직 모은 게 없어요.{" "}
-          {(() => {
-            const miss = [!data.configured.youtube && "유튜브", !data.configured.news && "네이버"].filter(Boolean).join("·");
-            return miss ? `${miss} 키를 넣으면 다음 수집 때부터 채워져요.` : "다음 수집을 기다리는 중이에요.";
-          })()}
-        </p>
-      )}
-
-      {view === "people" ? (
-        <div className="mt-3 space-y-3">
-          {data.people.length === 0 && <p className="text-[13px] text-tertiary">편집에서 볼 사람을 골라 주세요</p>}
-          {data.people.map((p) => (
-            <PersonCard key={p.id} p={p} now={now} />
-          ))}
-        </div>
+      <p className="mt-1 text-[13.5px] text-secondary">인플루언서가 말한 종목이 그 뒤 실제로 어땠는지 같이 보여요.</p>
+      {!data ? (
+        <p className="py-10 text-center text-[14px] text-tertiary">불러오는 중…</p>
       ) : (
-        <ul className="mt-3 divide-y divide-[var(--border-subtle)] rounded-2xl bg-surface px-4">
-          {data.news.length === 0 && <li className="py-4 text-[13px] text-tertiary">아직 모은 소식이 없어요</li>}
-          {data.news.map((n) => (
-            <li key={n.id}>
-              <a href={n.url} target="_blank" rel="noopener noreferrer" className="block py-3">
-                <span className="line-clamp-2 text-[14.5px] font-semibold leading-snug">{n.title}</span>
-                <span className="mt-0.5 block text-[11.5px] text-tertiary">
-                  {n.press} · {ago(n.publishedAt, now)}
-                </span>
-              </a>
-            </li>
-          ))}
-        </ul>
-      )}
+        <>
+          <div className="mt-3 flex gap-1 rounded-xl bg-surface p-1">
+            {(
+              [
+                ["people", "인플루언서"],
+                ["news", "시장 소식"],
+              ] as const
+            ).map(([k, label]) => (
+              <button key={k} onClick={() => setView(k)} className={`flex-1 rounded-lg py-1.5 text-[14px] font-semibold ${view === k ? "bg-fill text-primary" : "text-tertiary"}`}>
+                {label}
+              </button>
+            ))}
+          </div>
 
-      <BottomSheet open={editing} onClose={() => setEditing(false)} title="인플루언서 편집">
-        {editing && <EditSheet data={data} onSaved={reload} />}
-      </BottomSheet>
-    </section>
+          {empty && !data.admin && <p className="mt-3 rounded-xl bg-surface px-4 py-3 text-[13px] text-secondary">아직 모은 영상이 없어요. 곧 채워져요.</p>}
+          {empty && data.admin && (
+            <p className="mt-3 rounded-xl bg-surface px-4 py-3 text-[13px] text-secondary">
+              관리자만 보여요 · 아직 모은 게 없어요.{" "}
+              {(() => {
+                const miss = [!data.configured.youtube && "유튜브", !data.configured.news && "네이버"].filter(Boolean).join("·");
+                return miss ? `${miss} 키를 넣으면 다음 수집 때부터 채워져요.` : "다음 수집을 기다리는 중이에요.";
+              })()}
+            </p>
+          )}
+
+          {view === "people" ? (
+            <div className="mt-3 space-y-3">
+              {data.people.length === 0 && <p className="text-[13px] text-tertiary">편집에서 볼 사람을 골라 주세요</p>}
+              {data.people.map((p) => (
+                <PersonCard key={p.id} p={p} now={now} />
+              ))}
+            </div>
+          ) : (
+            <ul className="mt-3 divide-y divide-[var(--border-subtle)] rounded-2xl bg-surface px-4">
+              {data.news.length === 0 && <li className="py-4 text-[13px] text-tertiary">아직 모은 소식이 없어요</li>}
+              {data.news.map((n) => (
+                <li key={n.id}>
+                  <a href={n.url} target="_blank" rel="noopener noreferrer" className="block py-3">
+                    <span className="line-clamp-2 text-[14.5px] font-semibold leading-snug">{n.title}</span>
+                    <span className="mt-0.5 block text-[11.5px] text-tertiary">
+                      {n.press} · {ago(n.publishedAt, now)}
+                    </span>
+                  </a>
+                </li>
+              ))}
+            </ul>
+          )}
+
+          <BottomSheet open={editing} onClose={() => setEditing(false)} title="인플루언서 편집">
+            {editing && <EditSheet data={data} onSaved={reload} />}
+          </BottomSheet>
+        </>
+      )}
+    </main>
   );
 }
