@@ -307,6 +307,17 @@ export default function AdminDashboard() {
                       ))}
                       {e.notes.length > 0 && <div className="mt-1 text-tertiary">모델: {e.notes.join(" / ")} → {e.model}</div>}
                       {e.answer && <div className="mt-1 max-h-72 overflow-y-auto whitespace-pre-line rounded-md bg-base p-2">{e.answer}</div>}
+                      {/* 다 읽고 바로 접게 — 접은 뒤 그 질문 제목이 화면 위로 올라가 있으면 제목으로 돌아감 */}
+                      <button
+                        onClick={(ev) => {
+                          const li = ev.currentTarget.closest("li");
+                          setOpen(null);
+                          requestAnimationFrame(() => li?.scrollIntoView({ block: "nearest" }));
+                        }}
+                        className="mt-2 w-full rounded-md bg-base py-2 text-[12.5px] font-medium text-secondary"
+                      >
+                        ▴ 접기
+                      </button>
                     </div>
                   )}
                 </li>
