@@ -590,6 +590,7 @@ export async function ask(history: ChatTurn[], opts: { model?: string; onStep?: 
       let tokens = 0;
       let listSeen = false;
       let nudged = false; // 조회 없이 숫자로 답하려 할 때 한 번만 되돌림
+      let carryNote: string | null = null; // 앞 조건을 빼고 다시 찾았을 때 답에 붙일 안내
       for (let step = 0; step < 4; step++) {
         const remaining = deadline - Date.now();
         if (remaining < 6_000) throw new OutOfTime();
@@ -622,7 +623,7 @@ export async function ask(history: ChatTurn[], opts: { model?: string; onStep?: 
           const dds = [...results.values()].map((r) => (r.data as { basDd?: unknown } | null)?.basDd).filter((d): d is string => typeof d === "string");
           const usedDd = lastDd ?? ctx.days.at(-1)?.basDd;
           const dated = addDataNote(fixDateHeader(text, dds), usedDd === latestDd ? dateInfo : null);
-          return { text: fixFoundLine(tidyAnswer(dated), lastConds) || "답을 만들지 못했어요. 다르게 물어봐 주세요.", cards, lastQuery, model, tokens, steps, elapsedMs: Date.now() - started, basDd: lastDd ?? ctx.days.at(-1)?.basDd, conditions: lastConds ?? undefined, calls: callLog };
+          return { text: withCarryNote(fixFoundLine(tidyAnswer(dated), lastConds), carryNote) || "답을 만들지 못했어요. 다르게 물어봐 주세요.", cards, lastQuery, model, tokens, steps, elapsedMs: Date.now() - started, basDd: lastDd ?? ctx.days.at(-1)?.basDd, conditions: lastConds ?? undefined, calls: callLog };
         }
         convo.push(content); // 모델 응답 그대로 (서명 등 포함)
         const responses: Part[] = [];
@@ -630,16 +631,46 @@ export async function ask(history: ChatTurn[], opts: { model?: string; onStep?: 
           const { name, args: rawArgs = {} } = p.functionCall!;
           const chart = name === "match_candles" ? refineCandleQuery(lastQ, history.at(-2)?.lastQuery, rawArgs) : null;
           if (chart?.error) return { text: chart.error, lastQuery: history.at(-2)?.lastQuery, model, tokens, steps, elapsedMs: Date.now() - started, calls: callLog };
-          const args = chart?.args ?? stripUnaskedTradeValue(name, rawArgs, tradeQ);
+          let args = chart?.args ?? stripUnaskedTradeValue(name, rawArgs, tradeQ);
           const impl = TOOL_IMPL[name];
           const sig = `${name} ${JSON.stringify(args, Object.keys(args).sort())}`;
           const again = results.get(sig);
           callLog.push({ name, args, model, ...(again ? { cached: true } : {}) });
-          const result = again ?? (impl ? await impl(ctx, args) : { data: { error: `알 수 없는 도구 ${name}` } });
+          let result = again ?? (impl ? await impl(ctx, args) : { data: { error: `알 수 없는 도구 ${name}` } });
           if (!again) {
             results.set(sig, result);
             const toolStep = describeToolStep(name, args, result.data);
             later(() => ({ type: "tool", ...toolStep }));
+          }
+          // 이어 물은 조회가 앞 조건과 합쳐져 0개면 이번 조건만으로 한 번 더 — 아버지는 새 질문도 같은 대화에 이어서 하심 (2026-12-15 기록 3건).
+          // '그중·여기서'처럼 좁히라고 했거나 '네'(앞 제안 수락)면 합친 게 맞으니 그대로
+          const zero = (result.data as { count?: unknown } | null)?.count === 0;
+          if (zero && !carryNote && impl && name === "screen_stocks" && !NARROW_WORDS.test(lastQ) && !(lastQ.trim().length <= 12 && AFFIRM.test(lastQ.trim()))) {
+            const pm = /^(\w+) (\{[\s\S]*\})$/.exec(history.at(-2)?.lastQuery ?? "");
+            let prevArgs: Record<string, unknown> | null = null;
+            try {
+              prevArgs = pm && pm[1] === name ? (JSON.parse(pm[2]) as Record<string, unknown>) : null;
+            } catch {
+              prevArgs = null;
+            }
+            const split = prevArgs ? carryOverSplit(prevArgs, args) : null;
+            if (split) {
+              const alt = await impl(ctx, split.fresh);
+              const n = (alt.data as { count?: unknown } | null)?.count;
+              if (typeof n === "number" && n > 0) {
+                const both = ((result.data as { conditions?: unknown }).conditions as string[] | undefined) ?? [];
+                const mine = ((alt.data as { conditions?: unknown }).conditions as string[] | undefined) ?? [];
+                const gone = both.filter((c) => !mine.includes(c));
+                carryNote = `앞 질문 조건${gone.length ? `(${gone.join(", ")})` : ""}까지 합치면 0개라, 이번 조건만으로 찾았어요.`;
+                callLog.push({ name, args: split.fresh, model });
+                const altStep = describeToolStep(name, split.fresh, alt.data);
+                later(() => ({ type: "tool", ...altStep }));
+                results.set(`${name} ${JSON.stringify(split.fresh, Object.keys(split.fresh).sort())}`, alt);
+                const prevNote = (alt.data as { note?: unknown }).note;
+                result = { ...alt, data: { ...(alt.data as object), note: [typeof prevNote === "string" ? prevNote : "", carryNote].filter(Boolean).join(". ") } };
+                args = split.fresh;
+              }
+            }
           }
           // 목록 조회가 있었으면 그 카드·조건을 유지 (같은 턴에 get_stock으로 한 종목을 자세히 봐도 "그중 …"이 목록을 가리키게)
           const isList = name !== "get_stock";
@@ -768,6 +799,53 @@ export function stripUnaskedTradeValue(name: string, args: Record<string, unknow
 }
 
 /** '이렇게 찾았어요' 줄에 실제 조건에 없는 숫자가 있으면(앞 대화 조건을 글에만 가져다 쓴 경우 — 2026-12-12 '50억') 그 줄을 실제 조건으로 바꿈 */
+/** 이어 묻기에서 앞 조회 조건을 이어받은 것 — 같은 묶음(5일선·20일선·교차처럼 함께 써야 뜻이 되는 것)은 같이 다님 */
+const CARRY_GROUPS: [string, RegExp][] = [
+  ["price", /^price/],
+  ["investor", /^investor/],
+  ["period", /period/i],
+  ["maCross", /^maCross$|^maFast$|^maSlow$|^crossWithinDays$/],
+  ["maTurn", /^maTurn/],
+  ["maGap", /maGap|MaGap/],
+  ["prior", /prior/i],
+  ["low", /^lowDays$|FromLow|LowDaysAgo/],
+  ["high", /^highDays$|FromHigh|HighDaysAgo/],
+  ["volume", /vol/i],
+  ["net", /Net|^netDays$/],
+  ["seq", /seq|Seq/],
+  ["trend", /^trend|TrendFit|Drawdown/],
+  ["fvg", /fvg/i],
+  ["lowRise", /lowRise|LowRise/],
+  ["today", /today/i],
+  ["gap", /^(min|max)GapPct$/],
+  ["reversal", /^reversal/],
+];
+const CARRY_META = new Set(["limit", "sortBy"]);
+const carryGroup = (k: string) => CARRY_GROUPS.find(([, re]) => re.test(k))?.[0] ?? k;
+
+/** 이어 물은 조회가 앞 조회 조건을 이어받았나: 앞과 똑같은 값인 조건(같은 묶음에 새 조건이 없을 때만)을 빼고 이번 조건만 남김.
+ *  이어받은 게 없거나 이번 조건이 없으면 null (2026-12-15 아버지 기록: '거래량이 3배 증가'가 앞 질문의 '2일 연속 상승·외국인·기관 매수'와 합쳐져 0개 → 따로 물으니 118개) */
+export function carryOverSplit(prev: Record<string, unknown>, args: Record<string, unknown>): { fresh: Record<string, unknown>; dropped: string[] } | null {
+  const keys = Object.keys(args).filter((k) => !CARRY_META.has(k) && args[k] != null);
+  const same = (k: string) => k in prev && JSON.stringify(prev[k]) === JSON.stringify(args[k]);
+  const freshGroups = new Set(keys.filter((k) => !same(k)).map(carryGroup));
+  if (!freshGroups.size) return null;
+  const dropped = keys.filter((k) => same(k) && !freshGroups.has(carryGroup(k)));
+  if (!dropped.length) return null;
+  const fresh = Object.fromEntries(Object.keys(args).filter((k) => !dropped.includes(k)).map((k) => [k, args[k]]));
+  return { fresh, dropped };
+}
+
+/** 앞 조건을 뺀 결과일 때 안내 한 줄 — '이렇게 찾았어요' 줄 바로 아래 (없으면 '마감 기준' 줄 아래, 그것도 없으면 맨 앞). AI가 이미 '합치면'을 말했으면 안 붙임 */
+export function withCarryNote(text: string, note: string | null): string {
+  if (!note || /합치면|합쳐서|합친/.test(text)) return text;
+  const lines = text.split("\n");
+  let i = lines.findIndex((l) => /이렇게 찾았어요/.test(l));
+  if (i < 0) i = lines.findIndex((l) => /마감\s*기준/.test(l));
+  lines.splice(i + 1, 0, note);
+  return lines.join("\n");
+}
+
 export function fixFoundLine(text: string, conds: string[] | null): string {
   if (!conds?.length || conds[0].startsWith("조건 없음")) return text;
   const allowed = new Set(conds.join(" ").replace(/,/g, "").match(/\d+(?:\.\d+)?/g) ?? []);
