@@ -95,7 +95,17 @@ export default function FeedAdmin({ data, reload }: { data: FeedAdminData; reloa
 
       <section>
         <h3 className="text-[15px] font-bold">인플루언서 {data.sources.length}명</h3>
-        <p className="text-[12px] text-tertiary">기본 = 처음 보는 사람 홈에 (앞 5명) · 사용 끄면 수집도 멈춤 · 채널은 이름으로 한 번 찾아 두고, 틀리면 채널 id(UC…)로 고쳐요</p>
+        <ul className="mt-0.5 space-y-0.5 text-[12px] text-tertiary">
+          <li>
+            <b className="font-semibold text-secondary">기본</b> 켜면 모든 사람의 인플루언서 화면에 처음부터 보여요. 볼 채널을 직접 고른 사람은 고른 대로 보여요.
+          </li>
+          <li>
+            <b className="font-semibold text-secondary">사용</b> 끄면 영상을 더 모으지 않고, 누구 화면에도 안 나와요.
+          </li>
+          <li>
+            <b className="font-semibold text-secondary">채널</b> 이름으로 한 번 찾아 둬요. 다른 채널이 잡혔으면 ‘채널 고치기’에서 채널 id(UC로 시작)를 넣어요.
+          </li>
+        </ul>
         <ul className="mt-1 divide-y divide-[var(--border-subtle)]">
           {data.sources.map((s) => (
             <li key={s.id} className={`py-2.5 ${s.active ? "" : "opacity-50"}`}>
