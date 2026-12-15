@@ -30,7 +30,7 @@ describe("사진 판독: 봉 수·화면이 달라도", () => {
       expect(r.fits, `${JSON.stringify(o)} ${r.got} / 정답 ${r.want}`).toBe(true);
       expect(r.read.confidence).toBe("high");
     }
-  });
+  }, 30_000); // 1440px 그림 판독이 무거워 전체 테스트를 같이 돌리면 5초를 넘김 (따로 돌리면 1~2초)
 
   it("봉 3개: 맞게 읽되 오른쪽 끝을 확인할 단서가 없어 '확인' (자동으로 확실이라 하지 않음)", () => {
     for (const seed of [1, 2, 3]) {

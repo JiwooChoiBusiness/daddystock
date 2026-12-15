@@ -70,7 +70,9 @@ export default function BottomTabBar() {
   const tabs = loggedIn ? [...TABS.slice(0, 3), REPORT_TAB, TABS[3]] : TABS;
 
   return (
-    <nav data-embed-hide className="fixed inset-x-0 bottom-0 z-40 border-t border-subtle bg-base/95 backdrop-blur-sm">
+    // 탭바 아래(폰 제스처 바·브라우저 바 자리)에도 화면이 그려지는 폰에선 스크롤한 내용이 그 띠로 비쳐 보였음 (2026-12-15)
+    // → 배경을 불투명하게, 아래로 화면 밖까지 같은 색을 이어 붙임 (fixed라 스크롤 길이엔 영향 없음)
+    <nav data-embed-hide className="fixed inset-x-0 bottom-0 z-40 border-t border-subtle bg-base after:pointer-events-none after:absolute after:inset-x-0 after:top-full after:h-[50vh] after:bg-base">
       <div className="mx-auto flex max-w-3xl items-stretch pb-[env(safe-area-inset-bottom)]">
         {tabs.map((tab) => {
           const prefixes: string[] = (tab as { match?: string[] }).match ?? [tab.href];
