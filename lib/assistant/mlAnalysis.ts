@@ -1,13 +1,14 @@
 import type { MlScoreSnapshot } from "@/lib/krx/snapshot";
 import { explain, FACT_KEYS, type Facts } from "@/lib/ml/explain";
 import { eligible } from "@/lib/ml/trading";
+import { orchestrate } from "@/lib/ml/orchestrator";
 import { source, type Execution } from "./trace";
 
 export type MlEvidence = { model: "ML1"; grade: "상위" | "보통" | "주의"; reason: string | null };
 
 /** 종합 분석에서 이미 공개된 등급과 설명만 가져온다. 비교 중인 모델의 출력은 답변·대화 모델에 전달하지 않는다. */
 export async function analyzeMl(snap: MlScoreSnapshot, dd: string, codes: string[], run: Execution) {
-  return run.measure("agent", "ml", "ML 분석", e => {
+  return run.measure("agent", "ml", "ML 분석", async e => {
     source(e, "ml", [snap]);
     e.codes = codes;
     const out = new Map<string, MlEvidence>();
@@ -27,6 +28,16 @@ export async function analyzeMl(snap: MlScoreSnapshot, dd: string, codes: string
     if (out.size !== codes.length) {
       e.status = out.size ? "partial" : "empty";
       e.note = "일부 종목은 등급 산출 대상에 없어요.";
+    }
+    if (out.size) {
+      // 같은 질문에서 확인한 발표본으로만 비교한다. 진단 실패는 관리자 기록에만 남긴다.
+      await run.measure("tool", "ml_cross", "모델 상호 검증", step => {
+        const panel = orchestrate(snap, dd, [...out.keys()]);
+        step.mlReview = panel;
+        step.count = panel.decisions.length;
+        step.note = panel.reason ?? "관리자 비교용 · 답변에는 ML1만 사용";
+        if (panel.reason) step.status = "skipped";
+      }).catch(() => undefined);
     }
     return out;
   });

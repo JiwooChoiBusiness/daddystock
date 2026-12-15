@@ -11,6 +11,7 @@ import * as auth from "@/lib/auth/current";
 import * as store from "@/lib/krx/snapshot";
 import { developmentDay } from "./development";
 import { comparison, scoreOneDay, shadowReady } from "./scorecard";
+import { orchestrate } from "./orchestrator";
 import { tradingWindow } from "./trading";
 
 const dd = "20261218";
@@ -78,8 +79,13 @@ describe("관리자 ML 개발", () => {
     const res = await adminMl(request());
     expect(res.headers.get("Cache-Control")).toContain("no-store");
     expect((await res.json()).day.states.ml4).toBe("완료");
-    expect((await (await scorecard(request("?view=development"))).json()).summary.ml3.days).toBe(1);
-    expect(Object.keys((await (await scorecard(request())).json()).summary)).toEqual(["ml1", "ml2", "ens"]);
+    const report = await (await scorecard(request("?view=development"))).json();
+    expect(report.summary.ml3.days).toBe(1);
+    expect(report.validation.groups.both).toMatchObject({ days: 1, selected: 10, n: 10, upper: 1 });
+    expect(report.days[0].cross).toBeUndefined();
+    const original = await (await scorecard(request())).json();
+    expect(Object.keys(original.summary)).toEqual(["ml1", "ml2", "ens"]);
+    expect(original.validation).toBeUndefined();
     for (const req of [request(), request("?code=000000")]) {
       expect(await (await publicGrades(req)).text()).not.toMatch(/rank3|rank4|risk4|class-version|rank-version|seq-version/);
     }
@@ -89,18 +95,55 @@ describe("관리자 ML 개발", () => {
     const result = await analyzeMl(snap, dd, ["000000", "unknown"], run);
     expect(result.get("000000")).toEqual({ grade: "상위", model: "ML1", reason: null });
     expect(run.trace.entries[0]).toMatchObject({ name: "ml", count: 1, status: "partial", sources: [{ id: "ml", version: "current", to: dd }] });
+    expect(run.trace.entries[1]).toMatchObject({ name: "ml_cross", mlReview: { basDd: dd,
+      versions: { ML3: "rank-version" }, decisions: [{ code: "000000", group: "both" }] } });
     expect((await analyzeMl(snap, "20261217", ["000000"], run)).size).toBe(0);
     snap.savedAt = Date.parse("2026-12-21T09:01:00+09:00");
     expect((await analyzeMl(snap, dd, ["000000"], run)).size).toBe(0);
   });
   it("분석을 조율하는 함수가 ML 근거를 종목에 연결하고 비교용 모델은 전달하지 않는다", async () => {
     const run = new Execution();
+    const progress: unknown[] = [];
+    run.onAgent = event => progress.push(event);
     const report = await analyze({ days: [quotes(dd)], flows: [], ml: fixture() }, {
       data: { basDd: dd },
       cards: { title: "검색", items: [{ code: "000000", name: "종목", sub: "", market: "KOSPI" }] },
     }, DEFAULTS, run);
     expect(report.items[0].ml?.model).toBe("ML1");
     expect(JSON.stringify(report)).not.toMatch(/rank3|rank4|risk4|class-version|rank-version|seq-version/);
+    expect(JSON.stringify(progress)).not.toMatch(/ml_cross|mlReview|rank-version|class-version/);
     expect(run.trace.entries.some(e => e.kind === "agent" && e.name === "ml" && e.status === "ok")).toBe(true);
+  });
+  it("비교용 모델이 없어도 ML1은 응답하고 실전 종합 판단만 보류한다", async () => {
+    const snap = fixture(), run = new Execution();
+    delete snap.rows[8].rank2;
+    const grade = await analyzeMl(snap, dd, ["000001"], run);
+    expect(grade.get("000001")?.grade).toBe("상위");
+    expect(run.trace.entries[1]).toMatchObject({ status: "skipped", mlReview: { valid: { ML2: false } } });
+    expect(orchestrate(snap, dd).decisions.every(d => d.group === "incomplete")).toBe(true);
+    const d = scoreOneDay(snap, next(), true)!;
+    expect(comparison([d], true).days).toHaveLength(0);
+    expect(d.models.ml1).toBeDefined();
+  });
+  it("날짜 불일치, 중복 코드, 등급과 순위 불일치, 버전 누락은 확정하지 않는다", () => {
+    const snap = fixture();
+    expect(orchestrate(snap, "20261217").reason).toBeTruthy();
+    snap.rows[3].code = snap.rows[2].code;
+    expect(orchestrate(snap, dd).reason).toBeTruthy();
+    const wrong = fixture();
+    wrong.rows[0].g = -1;
+    expect(orchestrate(wrong, dd).valid.ML1).toBe(false);
+    wrong.inputs!.ml4!.version = "";
+    expect(orchestrate(wrong, dd).valid.ML4).toBe(false);
+  });
+  it("평가가 불가능해진 선정 종목을 교체하지 않고 버전이 바뀐 날은 섞지 않는다", () => {
+    const snap = fixture(), maps = next();
+    maps[0].get("000000")!.open = 0;
+    const day = scoreOneDay(snap, maps, true)!;
+    const other = { ...day, versions: { ...day.versions, ml2: "earlier" } };
+    const results = comparison([other, day], true).validation!.groups;
+    expect(results.both).toMatchObject({ selected: 10, days: 1, n: 9 });
+    expect(results["0-upper"]).toMatchObject({ selected: 10, days: 1, n: 9 });
+    expect(results["2-upper"]).toBeUndefined();
   });
 });

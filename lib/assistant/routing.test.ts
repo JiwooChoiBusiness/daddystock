@@ -102,6 +102,31 @@ describe("라우팅·실제 도구·관리자 기록", () => {
     expect(calls[0]).not.toContain("[종합 분석 모드]");
     expect(end.reply.calls).toBeUndefined();
   });
+  it("같은 질문에서 관리자 검증만 네 모델을 쓰고 스트림과 대화 모델은 공개 등급만 받는다", async () => {
+    const calls = fakeModel("get_stock", { query: stock.code });
+    const dd = bars.at(-1)!.basDd;
+    const info = { status: "ok" as const, labelsThrough: "20261127", ms: 7 };
+    vi.mocked(tools.loadCtx).mockResolvedValue({
+      ...ctx, ml: {
+        basDd: dd, savedAt: Date.parse("2026-12-18T20:00:00+09:00"), version: "public-grade",
+        inputs: { priceFrom: "20260615", flowFrom: "20260923", end: dd, labelsThrough: info.labelsThrough,
+          priceSavedAt: 1, flowSavedAt: 2, ml2Version: "internal-2", ml3: { ...info, version: "internal-3" },
+          ml4: { ...info, version: "internal-4" } },
+        rows: Array.from({ length: 100 }, (_, i) => ({
+          code: i === 0 ? stock.code : String(i).padStart(6, "0"), market: "KOSPI", p: 1 - i / 100, p2: 1 - i / 100,
+          rank: i + 1, rank2: i + 1, rank3: i + 1, rank4: i + 1, risk4: 100 - i,
+          g: i < 10 ? 1 : i >= 90 ? -1 : 0,
+        })),
+      },
+    });
+    const stream = await (await ask({ mode: "analysis", stream: true })).text();
+    expect(stream).toContain("ML1");
+    expect(calls[1]).toContain("ML1");
+    expect(stream + calls.join("")).not.toMatch(/internal-[234]|ml_cross|mlReview|risk4|rank3|rank4/);
+    const review = vi.mocked(qlog.writeQLog).mock.calls[0][0].trace?.entries.find(e => e.name === "ml_cross")?.mlReview;
+    expect(review?.versions.ML4).toBe("internal-4");
+    expect(review?.decisions).toMatchObject([{ code: stock.code, group: "upper" }]);
+  });
   it("자료가 부족하면 0으로 표시하지 않고 측정 기간과 누락을 반환", async () => {
     const run = new Execution();
     const result = await tools.TOOL_IMPL.get_stock(ctx, { query: stock.code });

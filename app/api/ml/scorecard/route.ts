@@ -5,7 +5,7 @@ import { comparison, ROUND_TRIP_COST, scoreOneDay, SCORING_VERSION, type DayScor
 import { eligible, tradingWindow } from "@/lib/ml/trading";
 import type { KrxDailyRow } from "@/lib/krx/openapi";
 
-// ML 성적표 (관리자 전용): 예측한 날마다 상위·하위 10%의 실제 5일 성과 — ML1(운영) · ML2(그림자) · 둘 평균
+// 관리자 성적표. ML3·4 포함 보기에서만 같은 발표본의 모델별 상호 검증을 함께 제공한다.
 export const maxDuration = 60;
 
 export async function GET(req: NextRequest) {
@@ -57,6 +57,8 @@ export async function GET(req: NextRequest) {
   }
   const result = comparison(days, development);
   excluded.incompleteModels += days.length - result.days.length;
-  return NextResponse.json({ from: result.days[0]?.basDd ?? null, ...result, pending, excluded,
+  // 일별 중간 집계는 서버에서만 사용하고 화면에는 공통 기간의 요약만 보낸다.
+  const shown = result.days.map(({ cross, ...day }) => { void cross; return day; });
+  return NextResponse.json({ from: result.days[0]?.basDd ?? null, ...result, days: shown, pending, excluded,
     cost: ROUND_TRIP_COST, scoringVersion: SCORING_VERSION }, { headers: { "Cache-Control": "no-store" } });
 }

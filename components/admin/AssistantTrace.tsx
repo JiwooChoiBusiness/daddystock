@@ -5,6 +5,7 @@ import type { QLogEntry } from "@/lib/assistant/qlog";
 import type { Mode } from "@/lib/assistant/modes";
 import type { Source, Trace, TraceEntry } from "@/lib/assistant/trace";
 import { FIELDS } from "@/lib/assistant/methods";
+import { describeDecision, GROUPS, MODELS } from "@/lib/ml/consensus";
 import { AGENT_STATUS } from "@/components/assistant/RunProgress";
 import { MODE_LABEL } from "@/components/assistant/ModePicker";
 
@@ -136,6 +137,14 @@ export function TraceDetails({ e }: { e: QLogEntry }) {
           <Timeline entries={t.entries} />
         </Section>
       )}
+      {t?.entries.map(({ mlReview: panel }, i) => panel && (
+        <Section key={i} title={`모델 상호 검증 · ${panel.basDd} · 규칙 ${panel.rule}`}>
+          <p>관리자 비교용이에요. 비서 답변에는 ML1만 사용했어요.</p>
+          <p className="my-1 break-words">{MODELS.map(m => m + " " + (panel.versions[m] ?? "미기록")).join(" · ")}</p>
+          {panel.reason ? <p>판단 보류 · {panel.reason}</p> : panel.decisions.map(d =>
+            <p className="mt-1" key={d.code}><b className="text-primary">{d.code} · {GROUPS[d.group]}</b> {describeDecision(d)}</p>)}
+        </Section>
+      ))}
       {sources.length > 0 && (
         <Section title="사용한 데이터">
           <ul className="space-y-0.5">

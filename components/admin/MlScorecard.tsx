@@ -3,8 +3,10 @@
 import { useState } from "react";
 import type { DayScore, ModelKey, summarize } from "@/lib/ml/scorecard";
 import { mlDate as date, useMlReport } from "./useMlReport";
+import MlCrossValidation, { type Validation } from "./MlCrossValidation";
 
 type Performance = {
+  validation?: Validation;
   days: DayScore[]; summary: ReturnType<typeof summarize>; cost: number; pending: string[];
   excluded: { incompleteModels: number; unverified: number; insufficient: number; missingPrices: number };
 };
@@ -65,6 +67,7 @@ function Results({ development }: { development: boolean }) {
       <p className={label}>{date(days[0].basDd)}{days.length > 1 && " ~ " + date(days.at(-1)?.basDd)}</p>
       {development ? <DevelopmentResults {...data} /> : <BaseResults summary={summary} />}
       <p className={"mt-2 " + label}>다음 거래일 시가부터 5거래일째 종가까지 대상 평균 대비 초과수익을 일별로 평균했어요. 상위 10%의 비용 후 수치는 왕복 비용 {pct(cost)}p를 뺀 값이에요.</p>
+      {development && data.validation && <MlCrossValidation validation={data.validation} cost={cost} />}
     </>}
     <div className={"mt-3 space-y-1 border-t border-subtle pt-3 " + label}>
       <p>채점 대기 {pending.length}일 · 공개 미확인 {excluded.unverified}일 · 자료 누락 {excluded.missingPrices}일 · 표본 부족 {excluded.insufficient}일 · {development ? "모델 누락 또는 버전 차이" : "모델 비교 불가"} {excluded.incompleteModels}일</p>

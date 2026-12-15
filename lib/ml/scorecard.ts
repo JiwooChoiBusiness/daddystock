@@ -3,6 +3,10 @@
 import type { KrxDailyRow } from "@/lib/krx/openapi";
 import type { MlRecent, MlScoreSnapshot } from "@/lib/krx/snapshot";
 import { eligible, tradingWindow } from "./trading";
+import { orchestrate } from "./orchestrator";
+import { crossDay, summarizeCross, type CrossDay } from "./crossCheck";
+import { RULE_VERSION } from "./consensus";
+export { shadowReady } from "./orchestrator";
 
 export const ROUND_TRIP_COST = 0.0025;
 export const SCORING_VERSION = 2;
@@ -13,6 +17,7 @@ const BASE = ["ml1", "ml2", "ens"] as const;
 export const DEVELOPMENT = [...BASE, "ml3", "ml4"] as const;
 export type ModelKey = typeof DEVELOPMENT[number];
 export interface DayScore {
+  cross?: CrossDay;
   basDd: string;
   n: number;
   excluded: Record<Unavailable, number>;
@@ -42,19 +47,8 @@ export function realized(code: string, next: Prices[]): number | null {
   return typeof value === "number" ? value : null;
 }
 
-/** 일부 종목만 있는 그림자 순위는 통째로 보류한다. 이전 모델의 채점에는 영향을 주지 않는다. */
-export function shadowReady(snap: MlScoreSnapshot, model: "ml3" | "ml4") {
-  const run = snap.inputs?.[model];
-  const n = snap.rows.length;
-  if (!n || run?.status !== "ok" || !run.version || !/^\d{8}$/.test(run.labelsThrough) || run.labelsThrough >= snap.basDd) return false;
-  const valid = (key: "rank3" | "rank4" | "risk4") => {
-    const ranks = snap.rows.map(r => r[key]);
-    return ranks.every(v => v != null && Number.isInteger(v) && v >= 1 && v <= n) && new Set(ranks).size === n;
-  };
-  return model === "ml3" ? valid("rank3") : valid("rank4") && valid("risk4");
-}
-
 export function scoreOneDay(snap: MlScoreSnapshot, next: Prices[], development = false): DayScore | null {
+  const panel = development ? orchestrate(snap, snap.basDd) : null;
   const excluded = { noEntry: 0, noExit: 0, missing: 0 };
   const rows = snap.rows;
   const returns = new Map<string, number>();
@@ -97,16 +91,17 @@ export function scoreOneDay(snap: MlScoreSnapshot, next: Prices[], development =
     measure(m, graded ? rows.filter(r => r.g === 1) : ord.slice(0, k), graded ? rows.filter(r => r.g === -1) : ord.slice(-k));
   }
   const versions: DayScore["versions"] = { ml1: snap.version, ml2: snap.inputs?.ml2Version };
-  if (development && shadowReady(snap, "ml3")) {
+  if (panel?.valid.ML3) {
     measure("ml3", rows.filter(r => r.rank3! <= k), rows.filter(r => r.rank3! > rows.length - k));
     versions.ml3 = snap.inputs!.ml3!.version;
   }
-  if (development && shadowReady(snap, "ml4")) {
+  if (panel?.valid.ML4) {
     // 상위 점수가 낮다는 이유로 위험군에 넣지 않는다. 하위 분류 점수가 높은 순서로 독립 선정.
     measure("ml4", rows.filter(r => r.rank4! <= k), rows.filter(r => r.risk4! <= k));
     versions.ml4 = snap.inputs!.ml4!.version;
   }
-  return { basDd: snap.basDd, n: returns.size, models, excluded, versions };
+  const cross = panel && !panel.reason ? crossDay(panel.decisions, returns, mean, positions) : undefined;
+  return { basDd: snap.basDd, n: returns.size, models, excluded, versions, ...(cross && { cross }) };
 }
 
 export function summarize(days: DayScore[], development = false) {
@@ -126,11 +121,13 @@ export function summarize(days: DayScore[], development = false) {
 
 export function comparison(days: DayScore[], development = false) {
   const keys = development ? DEVELOPMENT : BASE;
-  const complete = days.filter(d => keys.every(k => d.models[k] && (!development || k === "ens" || d.versions[k])));
+  const complete = days.filter(d => (!development || d.cross) &&
+    keys.every(k => d.models[k] && (!development || k === "ens" || d.versions[k])));
   // 개발 탭은 마지막으로 채점된 완전한 버전 조합 하나만 비교한다.
   const common = development ? complete.filter(d => (["ml1", "ml2", "ml3", "ml4"] as const)
     .every(k => d.versions[k] === complete.at(-1)!.versions[k])) : complete;
-  return { days: common, summary: summarize(common, development) };
+  return { days: common, summary: summarize(common, development),
+    ...(development && { validation: { rule: RULE_VERSION, groups: summarizeCross(common.map(d => d.cross!)) } }) };
 }
 
 /**

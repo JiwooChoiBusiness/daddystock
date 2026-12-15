@@ -4,6 +4,8 @@ import { useState } from "react";
 import type { DevelopmentDay } from "@/lib/ml/development";
 import { mlDate as date, useMlReport } from "./useMlReport";
 import { THEMES, type Theme } from "@/lib/ml/explain";
+import { GROUPS, describeDecision } from "@/lib/ml/consensus";
+import { rankGroup } from "@/lib/ml/crossCheck";
 
 type Snapshot = { dates: string[]; lastPrice: string | null; day: DevelopmentDay | null };
 const topics: Record<Theme, string> = {
@@ -61,28 +63,33 @@ function Evidence({ day }: { day: DevelopmentDay }) {
   const [limit, setLimit] = useState(6);
   const { items } = day;
   const text = query.trim().toLowerCase();
-  const filtered = items.filter(r => (filter === "all" || (filter === "conflict" ? r.conflict : r.both)) &&
+  const filtered = items.filter(r => (filter === "all" || filter === r.group || filter === rankGroup(r)) &&
     (!text || r.code.toLowerCase().includes(text) || r.name?.toLowerCase().includes(text)));
-  const filters = [["all", "전체", items.length], ["conflict", "모델 간 엇갈림", items.filter(r => r.conflict).length],
-    ["both", "ML4 양쪽", items.filter(r => r.both).length]] as const;
+  const filters = [["all", "전체", items.length], ...(["upper", "lower", "conflict", "both"] as const)
+    .map(key => [key, GROUPS[key], items.filter(r => r.group === key).length] as const),
+    ["supported", "ML3 + ML1 또는 ML2 상위", items.filter(r => rankGroup(r) === "supported").length],
+    ["flagged", "ML3 상위 + ML4 주의", items.filter(r => rankGroup(r) === "flagged").length]] as const;
   return <section className={card}>
     <h3 className="text-[15px] font-bold">종목별 판단 근거</h3>
-    <p className={"mt-1 " + label}>서로 다른 모델의 상위와 주의가 겹치면 ‘엇갈림’으로 표시해요. ML4는 상위와 하위 점수를 따로 매겨 한 종목이 양쪽 10%에 들 수 있어요.</p>
+    <p className={"mt-1 " + label}>규칙 {day.rule} · 두 모델 이상이 같은 방향이고 반대 신호가 없으면 일치로 봐요. ML4가 상위와 주의에 모두 들면 ‘ML4 양쪽’으로 먼저 분리해요.</p>
+    {day.reason && <p className="mt-2 font-semibold">판단 보류 · {day.reason}</p>}
     <input aria-label="종목명 또는 코드" value={query} onChange={e => { setQuery(e.target.value); setLimit(6); }}
       placeholder="종목명 또는 코드 검색" className="mt-3 w-full rounded-xl bg-base px-3 py-2.5 text-base text-primary" type="search" />
     <div className="my-2 flex flex-wrap gap-1.5">
       {filters.map(([id, title, count]) => <button key={id} aria-pressed={filter === id} onClick={() => { setFilter(id); setLimit(6); }}
         className={"rounded-full px-2.5 py-2 text-[12px] font-semibold " + (id === filter ? "bg-accent text-white" : "bg-base text-secondary")}>{title} {count}</button>)}
     </div>
+    {filter === "supported" && <p className={label}>ML3와 함께 ML1 또는 ML2가 상위로 보고, 주의 신호는 없는 종목이에요.</p>}
+    {filter === "flagged" && <p className={label}>ML3가 상위로 봤지만 ML4 주의 명단에도 있어요. ML4 양쪽에 든 종목도 포함해요.</p>}
     {!filtered.length && <p className={label}>조건에 해당하는 종목이 없어요.</p>}
     {filtered.slice(0, limit).map(r => <details key={r.code} className="border-t border-subtle py-2.5">
       <summary className="cursor-pointer">
         <b>{r.name ?? r.code}</b> <span className={label}>{r.name && r.code} · {r.market}</span>
-        {r.conflict && <span className="ml-1 font-semibold text-accent">엇갈림</span>}
-        {r.both && <span className="ml-1 font-semibold text-accent">ML4 양쪽</span>}
+        <span className="ml-1 font-semibold text-accent">{GROUPS[r.group]}</span>
         <span className={"block pl-4 " + label}>상위 {r.upper.join("·") || "-"}　주의 {r.lower.join("·") || "-"}</span>
       </summary>
       <div className="mt-2 rounded-xl bg-base p-3">
+        <p className="mb-2 break-keep">{describeDecision(r)}</p>
         {([["ML1", r.rank, reason(r.c1)], ["ML2", r.rank2, "기여도 미산출"], ["ML3", r.rank3, reason(r.c3)],
           ["ML4 상위", r.rank4, reason(r.c4)], ["ML4 하위", r.risk4, reason(r.c4Risk)]] as const).map(([id, rank, why]) =>
           <div key={id} className="grid grid-cols-3 py-1 text-[12px]">
