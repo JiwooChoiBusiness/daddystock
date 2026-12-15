@@ -22,7 +22,7 @@ from sklearn.isotonic import IsotonicRegression
 from common import COST, ROOT
 from cv import walk_forward
 from dataset import feature_columns, load
-from evaluate import daily_auc, ic, top_decile
+from evaluate import daily_auc, decile_means, ic, top_decile
 
 warnings.filterwarnings("ignore")
 PARAMS = dict(objective="binary", learning_rate=0.03, num_leaves=31, min_child_samples=300, subsample=0.8, subsample_freq=1,
@@ -40,12 +40,13 @@ def inner_split(tr: pd.DataFrame, h: int):
 
 def run_direction(df: pd.DataFrame, cols: list[str], h: int, tag: str, shap_fold: int | None = None):
     target = f"xs_{h}"
-    d = df.dropna(subset=[target]).copy()
-    d["y"] = (d[target] > 0).astype(int)
+    d = df.dropna(subset=[f"fwd_end_{h}"]).copy()
+    d[target] = d[f"fwd_{h}"] - d.groupby("date")[f"fwd_{h}"].transform("mean")
+    d["y"] = (d[target] > 0).astype(float).where(d[target].notna())
     preds, shap = [], None
     folds = list(walk_forward(d["date"], horizon=h))
     for k, (tr_d, va_d) in enumerate(folds):
-        tr = d[d["date"].isin(tr_d)]
+        tr = d[d["date"].isin(tr_d)].dropna(subset=[target])
         va = d[d["date"].isin(va_d)].copy()
         a, b = inner_split(tr, h)
         m = lgb.LGBMClassifier(**PARAMS)
@@ -64,10 +65,7 @@ def run_direction(df: pd.DataFrame, cols: list[str], h: int, tag: str, shap_fold
 
 
 def bottom_decile(p: pd.DataFrame, score: str, target: str, step: int) -> tuple[float, float]:
-    def per_day(g):
-        k = max(1, int(len(g) * 0.1))
-        return g.nsmallest(k, score)[target].mean()
-    per = p.dropna(subset=[score, target]).groupby("date").apply(per_day, include_groups=False).dropna()
+    per = decile_means(p, score, target, bottom=True)
     nonover = per.iloc[::step]
     return float(per.mean()), float(nonover.mean() / (nonover.std(ddof=1) / np.sqrt(len(nonover))))
 
@@ -82,6 +80,7 @@ def direction_rows(p: pd.DataFrame, h: int, name: str) -> list[str]:
 
 
 def calibration_rows(p: pd.DataFrame) -> list[str]:
+    p = p.dropna(subset=["y"])
     out = []
     for col, lab in (("raw", "보정 전"), ("prob", "보정 후")):
         b = pd.qcut(p[col].rank(method="first"), 10, labels=False)

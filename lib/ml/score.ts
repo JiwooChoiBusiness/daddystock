@@ -7,13 +7,15 @@ import { computeFeatures, type DaySnapshot } from "./features";
 import { contributions, rawScore, sigmoid, type FlatTree } from "./gbm";
 import { FACT_KEYS, pickFacts, themeSums } from "./explain";
 import ml2Json from "./ml2.json";
-import { buildSequences, ml2Forward, type Ml2Model } from "./ml2";
+import { predictMl2, type Ml2Model } from "./ml2";
+import { tradingWindow } from "./trading";
 
 const ML2 = ml2Json as unknown as Ml2Model;
 
 export const ML_MODEL = model as unknown as {
   version: string;
   trainedThrough: string;
+  labelsThrough?: string;
   features: string[];
   rankCols: string[];
   minValue: number;
@@ -60,8 +62,8 @@ export function scoreDay(days: DaySnapshot[], flows: FlowSnapshot[], flows2?: Fl
   let p2: number[] | null = null;
   if (flows2 && days.length >= ML2.L + 20) {
     try {
-      const seqs = buildSequences(days.slice(-(ML2.L + 40)), flows2, feats.map((f) => f.code), ML2.L);
-      p2 = feats.map((f) => ml2Forward(ML2, seqs.get(f.code)!, ML2.rankCols.map((c) => f.x[c] ?? 0.5)));
+      p2 = predictMl2(ML2, days, flows2, feats);
+      if (p2.some(v => !Number.isFinite(v))) p2 = null;
     } catch (e) {
       console.error("[ml2]", e);
     }
@@ -72,18 +74,35 @@ export function scoreDay(days: DaySnapshot[], flows: FlowSnapshot[], flows2?: Fl
     return a.map((v, i) => (v + b[i]) / 2);
   })() : null;
   const k = Math.max(1, Math.floor(scored.length * 0.1));
-  const order = [...scored].sort((a, b) => b.p - a.p);
-  const top = new Set(order.slice(0, k).map((s) => s.code));
-  const bottom = new Set(order.slice(-k).map((s) => s.code));
+  const ranks = (values: number[]) => {
+    const rank = new Array<number>(values.length);
+    values.map((_, i) => i).sort((i, j) => values[j] - values[i] || scored[i].code.localeCompare(scored[j].code))
+      .forEach((index, i) => { rank[index] = i + 1; });
+    return rank;
+  };
+  const rank = ranks(scored.map(s => s.p));
+  const rank2 = p2 && ranks(p2), rankEns = ens && ranks(ens);
+  const last = days.at(-1)!;
+  const labelEnd = (m: { labelsThrough?: string; trainedThrough: string }) =>
+    m.labelsThrough?.replaceAll("-", "") ?? tradingWindow(m.trainedThrough.replaceAll("-", ""), 5)[4] ?? "99991231";
+  const labelDays = [labelEnd(ML_MODEL), ...(p2 ? [labelEnd(ML2)] : [])];
   return {
     basDd,
     version: ML_MODEL.version,
     savedAt: Date.now(),
+    inputs: {
+      end: basDd, priceFrom: days.slice(-130)[0].basDd,
+      flowFrom: (p2 ? flows2 : flows)?.[0]?.basDd ?? "",
+      priceSavedAt: last.savedAt ?? 0, flowSavedAt: flows.at(-1)?.savedAt ?? 0,
+      source: last.source, labelsThrough: labelDays.sort().at(-1)!,
+      ...(p2 ? { ml2Version: ML2.version } : {}),
+    },
     rows: scored.map((s, i) => ({
       ...s,
       p: Math.round(s.p * 1e5) / 1e5,
-      g: top.has(s.code) ? 1 : bottom.has(s.code) ? -1 : 0,
-      ...(p2 ? { p2: Math.round(p2[i] * 1e5) / 1e5, e: Math.round(ens![i] * 1e4) / 1e4 } : {}),
+      rank: rank[i],
+      g: rank[i] <= k ? 1 : rank[i] > scored.length - k ? -1 : 0,
+      ...(p2 ? { rank2: rank2![i], rankEns: rankEns![i], p2: Math.round(p2[i] * 1e5) / 1e5, e: Math.round(ens![i] * 1e4) / 1e4 } : {}),
     })),
   };
 }

@@ -82,16 +82,20 @@ def cross_section_ranks(feat: pd.DataFrame, cols: list[str]) -> pd.DataFrame:
 
 def labels(p: pd.DataFrame, horizons=(1, 5, 20)) -> pd.DataFrame:
     """t일 신호 → t+1 시가 매수 → t+h 종가 매도. 시장(같은 날 전 종목 평균) 대비 초과수익 포함.
-    정지 종목은 다음 날 시가로 살 수 없으므로 진입 불가 처리."""
+    시장의 거래일과 종목의 행이 일치하고 진입·청산일 모두 거래 가능할 때만 채점."""
     p = p.sort_values(["code", "date"]).reset_index(drop=True)
     g = p.groupby("code", sort=False)
     out = p[["date", "code"]].copy()
     entry = g["adj_open"].shift(-1)
-    entry_ok = ~g["suspended"].shift(-1).astype("boolean").fillna(True).astype(bool)
+    entry_ok = (entry > 0) & g["suspended"].shift(-1).eq(False)
+    calendar = pd.Series(sorted(p["date"].unique()))
     for h in horizons:
+        # 정답의 실제 확정일. 종목의 중간 행이 빠져도 다음 행으로 밀어 채점하지 않는다.
+        end = p["date"].map(dict(zip(calendar, calendar.iloc[h:])))
+        out[f"fwd_end_{h}"] = end
         exit_ = g["adj_close"].shift(-h)
-        r = exit_ / entry - 1
-        r[~entry_ok] = np.nan
+        ok = entry_ok & g["date"].shift(-h).eq(end) & g["suspended"].shift(-h).eq(False) & (exit_ > 0)
+        r = (exit_ / entry - 1).where(ok)
         out[f"fwd_{h}"] = r
         out[f"xs_{h}"] = r - r.groupby(out["date"]).transform("mean")
     return out

@@ -72,6 +72,9 @@ def build_flows() -> pd.DataFrame:
         d = json.load(gzip.open(p, "rt", encoding="utf-8"))
         date = pd.Timestamp(d["basDd"])
         for m in ("KOSPI", "KOSDAQ"):
+            for investor in key:
+                if not d.get(m, {}).get(investor):
+                    raise ValueError(f"수급 원본 누락 {date:%Y-%m-%d} {m} {key[investor]}")
             for inv, rows in d.get(m, {}).items():
                 for r in rows:
                     recs.append((date, str(r["ISU_SRT_CD"]).strip(), m, key[inv], r["NETBID_TRDVAL"], r["NETBID_TRDVOL"]))

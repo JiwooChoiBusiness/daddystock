@@ -3,6 +3,8 @@ import { loadMlScores, loadRecentFlowSnapshots, loadRecentSnapshots, mlDates, sa
 import { recentMl1 } from "@/lib/ml/scorecard";
 import { computeDerived } from "@/lib/krx/derived";
 import { scoreDay } from "@/lib/ml/score";
+import { checkPrices, flowsReady } from "@/lib/ml/trading";
+import { krxTradingDay } from "@/lib/market/krxCalendar";
 
 // 일일 ML 점수 계산 (Vercel Cron 20시대·21시대 GET, Bearer CRON_SECRET). ?d=YYYYMMDD 기준일 지정
 // 최근 130거래일 시세 + 40일 수급으로 피처 계산(lib/ml/features.ts, Python과 대조 테스트됨) → 등급 저장.
@@ -13,25 +15,36 @@ export async function POST(req: NextRequest) {
   if (!process.env.CRON_SECRET || req.headers.get("authorization") !== `Bearer ${process.env.CRON_SECRET}`) {
     return NextResponse.json({ error: { code: "UNAUTHORIZED" } }, { status: 401 });
   }
-  const d = req.nextUrl.searchParams.get("d") ?? undefined;
+  const today = krxTradingDay();
+  const d = req.nextUrl.searchParams.get("d") ?? today.date.replaceAll("-", "");
+  if (!/^\d{8}$/.test(d)) return NextResponse.json({ ok: false, error: "INVALID_DATE" }, { status: 400 });
+  if (!today.open && !req.nextUrl.searchParams.has("d")) return NextResponse.json({ ok: true, skipped: today.reason });
   const started = Date.now();
   // 260일을 한 번에 읽어: ML 점수는 최근 130일, 종목 지표(이평선·RSI·52주·기간 수익률)는 전체로 계산
   const all = await loadRecentSnapshots(260, d);
   const days = all.slice(-130);
-  if (days.length < 80) return NextResponse.json({ ok: false, error: "NOT_ENOUGH_HISTORY", days: days.length }, { status: 409 });
+  const problem = checkPrices(days, d);
+  if (problem) return NextResponse.json({ ok: false, error: problem, basDd: d, days: days.length }, { status: 409 });
+  // 시세 기반 지표는 수급 수집 실패와 무관하게 갱신한다.
+  const derived = computeDerived(all);
+  if (derived) await saveDerived(derived);
   // ML1은 최근 40일 수급, ML2(그림자 운영)는 최근 60일 일별 값 + 거래대금 기준선용 20일 더
   const flows2 = await loadRecentFlowSnapshots(60, days[days.length - 1].basDd);
   const flows = flows2.slice(-40);
-  const result = scoreDay(days, flows, flows2);
-  await saveMlScores(result);
+  if (!flowsReady(days, flows, 40)) {
+    return NextResponse.json({ ok: false, error: "INCOMPLETE_FLOWS", basDd: d, flows: flows.length }, { status: 409 });
+  }
+  const complete = flowsReady(days, flows2, 60);
+  const result = scoreDay(days, flows, complete ? flows2 : undefined);
+  if (!result.rows.length) return NextResponse.json({ ok: false, error: "NO_SCORES", basDd: d }, { status: 409 });
+  const publication = await saveMlScores(result);
   // 종목 [ML] 카드의 '최근 성적' 한 줄: 최근 10번 예측(5일 지난 것)의 실제 결과
-  const recent = await recentMl1(all, await mlDates(), (dd) => loadMlScores(dd)).catch(() => null);
+  const recent = publication === "published" ? await recentMl1(all, await mlDates(), (dd) => loadMlScores(dd)).catch(() => null) : null;
   if (recent) await saveMlRecent(recent);
-  const derived = computeDerived(all);
-  if (derived) await saveDerived(derived);
   const g = (v: number) => result.rows.filter((r) => r.g === v).length;
   const ml2 = result.rows.filter((r) => r.p2 != null).length;
-  return NextResponse.json({ ok: true, ml2, recent, basDd: result.basDd, scored: result.rows.length, derived: derived?.rows.length ?? 0, historyDays: all.length, top: g(1), caution: g(-1), days: days.length, flows: flows.length, ms: Date.now() - started });
+  return NextResponse.json({ ok: true, publication, ml2, ml2Skipped: ml2 ? undefined : complete ? "INFERENCE_FAILED" : "INCOMPLETE_FLOWS",
+    recent, basDd: result.basDd, scored: result.rows.length, derived: derived?.rows.length ?? 0, historyDays: all.length, top: g(1), caution: g(-1), days: days.length, flows: flows.length, ms: Date.now() - started });
 }
 
 export const GET = POST;

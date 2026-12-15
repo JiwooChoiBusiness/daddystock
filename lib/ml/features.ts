@@ -6,6 +6,8 @@ import type { FlowSnapshot } from "@/lib/krx/flows";
 
 export interface DaySnapshot {
   basDd: string;
+  savedAt?: number;
+  source?: "portal" | "openapi";
   rows: KrxDailyRow[];
 }
 
@@ -116,6 +118,7 @@ export function computeFeatures(days: DaySnapshot[], flows: FlowSnapshot[], rank
   }
 
   const out: FeatureRow[] = [];
+  const krxReturns: (number | null)[] = [];
   for (const row of target.rows) {
     const s = series.get(row.code);
     if (!s || s[s.length - 1].dd !== target.basDd) continue;
@@ -176,6 +179,7 @@ export function computeFeatures(days: DaySnapshot[], flows: FlowSnapshot[], rank
     if (SPAC.test(row.name) || PREF.test(row.name) || suspended || value[t] < 1e8) continue;
     for (const k of Object.keys(x)) x[k] = Number.isFinite(x[k] as number) ? nan(x[k] as number) : null;
     for (const k of Object.keys(x)) if (x[k] != null && Number.isNaN(x[k])) x[k] = null;
+    krxReturns.push(t >= 1 ? ret[t] : null);
     out.push({ code: row.code, market: row.market, name: row.name, value: value[t], close: row.close, x });
   }
 
@@ -184,5 +188,8 @@ export function computeFeatures(days: DaySnapshot[], flows: FlowSnapshot[], rank
     const r = pctRank(out.map((o) => o.x[c]));
     out.forEach((o, i) => (o.x[`${c}_rk`] = r[i]));
   }
+  // 새 ML2 후보 전용. 수정종가의 나눗셈 오차로 같은 등락률이 서로 다른 순위를 받지 않게 한다.
+  const krxRanks = pctRank(krxReturns);
+  out.forEach((o, i) => (o.x.krx_ret_1_rk = krxRanks[i]));
   return out;
 }

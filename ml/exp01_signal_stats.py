@@ -20,6 +20,8 @@ H = (1, 5, 20)
 
 def load():
     p = pd.read_parquet(DATA / "prices.parquet")
+    lb = lockbox_start(p["date"].max())
+    p = p[p["date"] < lb].copy()
     feat = price_features(p).merge(labels(p, H), on=["date", "code"])
     feat = feat.merge(p[["date", "code", "name", "value"]], on=["date", "code"])
     fpath = DATA / "flows.parquet"
@@ -29,8 +31,7 @@ def load():
     # 시장 기준선은 연구 대상 종목 안에서 다시 계산 (대상 밖 종목이 기준을 흔들지 않게)
     for h in H:
         feat[f"xs_{h}"] = feat[f"fwd_{h}"] - feat.groupby("date")[f"fwd_{h}"].transform("mean")
-    lb = lockbox_start(feat["date"].max())
-    return feat[feat["date"] < lb].copy(), lb
+    return feat, lb
 
 
 def signals(f: pd.DataFrame) -> dict[str, pd.Series]:

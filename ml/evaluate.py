@@ -24,12 +24,18 @@ def ic(df: pd.DataFrame, score: str, target: str, step: int = 5) -> tuple[float,
     return float(per.mean()), float(t)
 
 
-def top_decile(df: pd.DataFrame, score: str, target: str, q: float = 0.1, step: int = 5) -> dict:
-    """날마다 점수 상위 q 종목의 평균 초과수익 (날짜 평균), 비용 차감, 겹치지 않는 표본 t값"""
+def decile_means(df: pd.DataFrame, score: str, target: str, q: float = 0.1, bottom: bool = False) -> pd.Series:
+    """예측일 전체 점수로 명단을 고정하고 결과 없는 종목만 평균에서 제외한다."""
     def per_day(g):
         k = max(1, int(len(g) * q))
-        return g.nlargest(k, score)[target].mean()
-    per = df.dropna(subset=[score, target]).groupby("date").apply(per_day, include_groups=False).dropna()
+        cohort = g.nsmallest(k, score) if bottom else g.nlargest(k, score)
+        return cohort[target].mean()
+    return df.dropna(subset=[score]).groupby("date").apply(per_day, include_groups=False).dropna()
+
+
+def top_decile(df: pd.DataFrame, score: str, target: str, q: float = 0.1, step: int = 5) -> dict:
+    """날마다 점수 상위 q 종목의 평균 초과수익 (날짜 평균), 비용 차감, 겹치지 않는 표본 t값"""
+    per = decile_means(df, score, target, q)
     nonover = per.iloc[::step]
     t = nonover.mean() / (nonover.std(ddof=1) / np.sqrt(len(nonover))) if len(nonover) > 2 else np.nan
     return {"top_xs": float(per.mean()), "top_xs_net": float(per.mean() - COST), "top_t": float(t), "top_hit": float((per > 0).mean())}

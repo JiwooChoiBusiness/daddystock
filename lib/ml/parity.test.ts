@@ -7,10 +7,29 @@ import model from "./model.json";
 import { computeFeatures } from "./features";
 import { loadDays, loadFlows, ML } from "./localData";
 import { rawScore, sigmoid, type FlatTree } from "./gbm";
+import { scoreDay } from "./score";
+import { checkPrices, flowsReady } from "./trading";
 
 const has = existsSync(path.join(ML, "parity.json"));
 
 describe.skipIf(!has)("ML 피처·점수 Python ↔ TypeScript 대조", () => {
+  it("기준일 자료를 검증하고 두 모델과 순위 평균을 반올림 전에 확정한다", () => {
+    const { date } = JSON.parse(readFileSync(path.join(ML, "parity.json"), "utf8")) as { date: string };
+    const days = loadDays(date, 130).map(d => ({ ...d, savedAt: 1 }));
+    const flows = loadFlows(days.slice(-60).map(d => d.basDd));
+    expect(checkPrices(days, date)).toBeNull();
+    expect(flowsReady(days, flows, 60)).toBe(true);
+    expect(flowsReady(days, flows.slice(0, -1), 40)).toBe(false);
+    const result = scoreDay(days, flows.slice(-40), flows);
+    expect(result.inputs?.ml2Version).toBeTruthy();
+    expect(result.rows.length).toBeGreaterThan(500);
+    for (const rank of ["rank", "rank2", "rankEns"] as const) {
+      expect(new Set(result.rows.map(r => r[rank])).size).toBe(result.rows.length);
+    }
+    const k = Math.floor(result.rows.length / 10);
+    expect(result.rows.every(r => r.g === (r.rank! <= k ? 1 : r.rank! > result.rows.length - k ? -1 : 0))).toBe(true);
+  }, 60000);
+
   it("마지막 날 피처와 점수가 같다 (최근 130거래일만으로 계산해도)", () => {
     const parity = JSON.parse(readFileSync(path.join(ML, "parity.json"), "utf8")) as { date: string; rows: Record<string, number | null | string>[] };
     const days = loadDays(parity.date, 130);

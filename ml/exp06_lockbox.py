@@ -24,7 +24,8 @@ from sklearn.isotonic import IsotonicRegression
 from sklearn.metrics import roc_auc_score
 
 from common import COST, DATA, ROOT, lockbox_start, research_universe
-from dataset import H, RANK_COLS, feature_columns
+from dataset import H, RANK_COLS, check_market_days, feature_columns
+from cv import split_evaluation
 from features import anomaly_features, cross_section_ranks, flow_features, labels, price_features
 from evaluate import top_decile
 
@@ -39,6 +40,7 @@ def build_all() -> pd.DataFrame:
     """dataset.load()와 같은 처리지만 봉인 구간까지 포함 (이 스크립트에서만)"""
     p = pd.read_parquet(DATA / "prices.parquet")
     flows = pd.read_parquet(DATA / "flows.parquet")
+    check_market_days(p, flows)
     f = price_features(p).merge(labels(p, H), on=["date", "code"])
     f = f.merge(anomaly_features(p, flows), on=["date", "code"]).merge(flow_features(flows, p), on=["date", "code"], how="left")
     f = f.merge(p[["date", "code", "name", "value"]], on=["date", "code"])
@@ -54,19 +56,13 @@ def build_all() -> pd.DataFrame:
 def main() -> None:
     lb = lockbox_start(None)
     all_ = build_all()
-    d = all_[all_["value"] >= MIN_VALUE].dropna(subset=["xs_5"]).copy()
+    d = all_[all_["value"] >= MIN_VALUE].copy()
     for h in H:  # 대상(10억+) 안 시장 기준선
         d[f"xs_{h}"] = d[f"fwd_{h}"] - d.groupby("date")[f"fwd_{h}"].transform("mean")
-    d["y"] = (d["xs_5"] > 0).astype(int)
+    d["y"] = (d["xs_5"] > 0).astype(float).where(d["xs_5"].notna())
     cols = feature_columns(d)
-    research, box = d[d["date"] < lb], d[d["date"] >= lb].copy()
-    dates = sorted(research["date"].unique())
-    cut = dates[int(len(dates) * 0.9)]
-    fit = research[research["date"].isin([x for x in dates if x < cut][:-6])]
-    cal = research[research["date"] >= cut]
-    train_end = sorted(research["date"].unique())[-6]  # purge: 마지막 5일 라벨은 봉인 구간으로 넘어감
-    fit = fit[fit["date"] <= train_end]
-    cal = cal[cal["date"] <= train_end]
+    fit, cal, box = split_evaluation(d, lb)
+    train_end = cal["date"].max()
 
     m = lgb.LGBMClassifier(**PARAMS)
     m.fit(fit[cols], fit["y"], eval_set=[(cal[cols], cal["y"])], callbacks=[lgb.early_stopping(100, verbose=False)])
@@ -87,18 +83,18 @@ def main() -> None:
     c1 = td["raw"]["top_xs"] - COST > 0 and td["raw"]["top_xs"] > td["random"]["top_xs"] and td["raw"]["top_xs"] > td["momentum"]["top_xs"]
     c4 = (monthly > 0).mean() > 0.5
     # 기준 2: 날짜 부트스트랩 AUC
-    daily = box.groupby("date").apply(lambda g: roc_auc_score(g["y"], g["raw"]) if g["y"].nunique() == 2 else np.nan, include_groups=False).dropna()
+    observed = box.dropna(subset=["y"])
+    daily = observed.groupby("date").apply(lambda g: roc_auc_score(g["y"], g["raw"]) if g["y"].nunique() == 2 else np.nan, include_groups=False).dropna()
     boots = [daily.sample(len(daily), replace=True, random_state=i).mean() for i in range(2000)]
     lo, hi = np.percentile(boots, [2.5, 97.5])
     c2 = lo > 0.5
     # 기준 3: 보정
-    b = pd.qcut(box["prob"].rank(method="first"), 10, labels=False)
-    calib = box.groupby(b).agg(pred=("prob", "mean"), real=("y", "mean"))
+    b = pd.qcut(observed["prob"].rank(method="first"), 10, labels=False)
+    calib = observed.groupby(b).agg(pred=("prob", "mean"), real=("y", "mean"))
     cal_err = float((calib["pred"] - calib["real"]).abs().mean())
     c3 = cal_err < 0.02
     # 기준 5: 범위 (경험분포 × 변동성) — 분위수는 연구 기간에서만
-    r = research.dropna(subset=["fwd_5", "vol20"])
-    r = r[r["date"] <= train_end]
+    r = d[d["fwd_end_5"] < lb].dropna(subset=["fwd_5", "vol20"])
     z = (r["fwd_5"] / (r["vol20"] * np.sqrt(5))).replace([np.inf, -np.inf], np.nan).dropna()
     qz = {t: float(np.quantile(z, t)) for t in TAUS}
     rb = box.dropna(subset=["fwd_5", "vol20"])

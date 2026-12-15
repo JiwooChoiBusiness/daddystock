@@ -16,19 +16,19 @@ export interface MlInfo {
 }
 
 export function useMlGrade(code: string | null): MlInfo | null {
-  const [state, setState] = useState<MlInfo | null>(null);
+  const [state, setState] = useState<(MlInfo & { code: string }) | null>(null);
   useEffect(() => {
     if (!code) return;
     let cancelled = false;
     fetch(`/api/ml/scores?code=${code}`)
       .then((r) => (r.ok ? r.json() : Promise.reject()))
-      .then((b: MlInfo) => !cancelled && setState({ grade: b.grade, basDd: b.basDd, explain: b.explain }))
-      .catch(() => !cancelled && setState({ grade: null }));
+      .then((b: MlInfo) => !cancelled && setState({ code, grade: b.grade, basDd: b.basDd, explain: b.explain }))
+      .catch(() => !cancelled && setState({ code, grade: null }));
     return () => {
       cancelled = true;
     };
   }, [code]);
-  return state;
+  return state?.code === code ? state : null;
 }
 
 /** 차트 가로 띠용: 상위면 '오르면 보통' 가격, 주의면 '내리면 보통' 가격 (보통이면 없음) */

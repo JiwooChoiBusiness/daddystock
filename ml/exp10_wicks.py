@@ -18,9 +18,8 @@ import pandas as pd
 from common import DATA, ROOT, lockbox_start
 from cv import walk_forward
 from dataset import feature_columns
-from evaluate import top_decile
+from evaluate import daily_auc, top_decile
 from exp06_lockbox import MIN_VALUE, PARAMS, build_all
-from exp07_seq import daily_auc_ci
 
 warnings.filterwarnings("ignore")
 
@@ -46,21 +45,21 @@ def wick_features(p: pd.DataFrame) -> pd.DataFrame:
 def main() -> None:
     log("데이터")
     all_ = build_all()
-    d = all_[all_["value"] >= MIN_VALUE].dropna(subset=["xs_5"]).copy()
+    d = all_[all_["value"] >= MIN_VALUE].copy()
     del all_
     d["xs_5"] = d["fwd_5"] - d.groupby("date")["fwd_5"].transform("mean")
-    d["y"] = (d["xs_5"] > 0).astype(int)
+    d["y"] = (d["xs_5"] > 0).astype(float).where(d["xs_5"].notna())
     base_cols = feature_columns(d)
     w = wick_features(pd.read_parquet(DATA / "prices.parquet", columns=["date", "code", "adj_open", "adj_high", "adj_low", "adj_close"]))
     d = d.merge(w, on=["date", "code"], how="left")
     for c in ("upper_wick", "lower_wick"):
         d[f"{c}_rk"] = d.groupby("date")[c].rank(pct=True)
     wick_cols = ["upper_wick", "lower_wick", "upper_wick_5", "lower_wick_5", "upper_wick_rk", "lower_wick_rk"]
-    d = d[d["date"] < lockbox_start(None)]  # 연구 기간만
+    d = d[d["fwd_end_5"] < lockbox_start(None)]  # 정답까지 연구 기간 안에 있는 행
 
     rows = []
     for k, (tr, va) in enumerate(walk_forward(d["date"], horizon=5, val_months=3, min_train_months=12)):
-        trd = d[d["date"].isin(tr)]
+        trd = d[d["date"].isin(tr)].dropna(subset=["y"])
         tdates = sorted(trd["date"].unique())
         cut = tdates[int(len(tdates) * 0.9)]
         fit = trd[trd["date"] < tdates[max(0, tdates.index(cut) - 6)]]
@@ -71,7 +70,7 @@ def main() -> None:
             m = lgb.LGBMClassifier(**PARAMS)
             m.fit(fit[cols], fit["y"], eval_set=[(es[cols], es["y"])], callbacks=[lgb.early_stopping(100, verbose=False)])
             vd[name] = m.predict_proba(vd[cols])[:, 1]
-            res[name] = (daily_auc_ci(vd, name, n_boot=1)[0], top_decile(vd, name, "xs_5")["top_xs"])
+            res[name] = (daily_auc(vd, name, "y"), top_decile(vd, name, "xs_5")["top_xs"])
             if name == "wick":
                 imp = dict(zip(cols, m.booster_.feature_importance("gain")))
                 res["wick_gain_share"] = sum(imp[c] for c in wick_cols) / sum(imp.values())

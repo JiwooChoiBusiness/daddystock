@@ -42,13 +42,15 @@ def first_days(p: pd.DataFrame):
         hi[:, k - 1] = (h / sig).fillna(-np.inf).to_numpy()
         lo[:, k - 1] = (l / sig).fillna(np.inf).to_numpy()
     # 5일 뒤 행이 실제로 있는지 (마지막 5일·상장폐지 직전 제외)
-    has_future = g["date"].shift(-H).notna().to_numpy()
+    dates = sorted(p["date"].unique())
+    end = p["date"].map(dict(zip(dates, dates[H:])))
+    has_future = g["date"].shift(-H).eq(end).to_numpy()
     ok = has_future & (sig > 0).to_numpy() & research_universe(p).to_numpy()
     cmax = np.maximum.accumulate(hi, axis=1)[ok]
     cmin = np.minimum.accumulate(lo, axis=1)[ok]
     up = (1 + (cmax[:, :, None] < GRID[None, None, :]).sum(axis=1)).astype(np.int8)  # (N, 40)
     dn = (1 + (cmin[:, :, None] > -GRID[None, None, :]).sum(axis=1)).astype(np.int8)
-    return p.loc[ok, ["date", "code"]].reset_index(drop=True), sig[ok].to_numpy(), up, dn
+    return p.loc[ok, ["date", "code"]].assign(end=end[ok]).reset_index(drop=True), sig[ok].to_numpy(), up, dn
 
 
 def tables(up: np.ndarray, dn: np.ndarray) -> dict:
@@ -75,8 +77,8 @@ def main() -> None:
         return {k: float(np.abs(a[k][np.ix_(sel, sel)] - b[k][np.ix_(sel, sel)]).mean()) if a[k].ndim == 2 else float(np.abs(a[k][sel] - b[k][sel]).mean()) for k in ("upFirst", "dnFirst", "upTouch", "dnTouch")}
 
     # 변동성 3그룹 (σ 경계는 학습 구간에서): 같은 '몇 σ'라도 차분한 종목과 출렁이는 종목은 닿는 비율이 다름
-    tr = (keys["date"] < "2026-01-01").to_numpy()
-    te = ~tr
+    tr = (keys["end"] < "2026-01-01").to_numpy()
+    te = (keys["date"] >= "2026-01-01").to_numpy()
     q = np.quantile(sig[tr], [1 / 3, 2 / 3])
     grp = np.digitize(sig, q)  # 0 차분 / 1 보통 / 2 출렁
     names = ["차분한 종목", "보통 종목", "출렁이는 종목"]

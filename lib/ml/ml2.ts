@@ -1,8 +1,8 @@
 // ML2 (어텐션, 그림자 운영 — 화면 미노출): 종목별 최근 60거래일 × 9개 일별 값 + 그날 순위 11개 → 5일 뒤 '시장보다 나을' 점수.
 // ml/train_ml2_final.py가 내보낸 가중치(lib/ml/ml2.json)로 TypeScript에서 그대로 계산한다 (대조 테스트: lib/ml/ml2.test.ts).
-// 일별 값 정의는 ml/exp07_seq.py build_panel과 같다.
+// 일별 값 및 후보 모델의 추가 입력은 ml/ml2_inputs.py와 같다.
 import type { FlowSnapshot } from "@/lib/krx/flows";
-import type { DaySnapshot } from "./features";
+import type { DaySnapshot, FeatureRow } from "./features";
 
 interface Dense {
   w: number[][];
@@ -26,6 +26,8 @@ interface Block {
 export interface Ml2Model {
   version: string;
   trainedThrough: string;
+  labelsThrough?: string;
+  context?: "base" | "breadth" | "flow";
   L: number;
   seqCols: string[];
   rankCols: string[];
@@ -38,7 +40,7 @@ export interface Ml2Model {
   out: Dense;
 }
 
-// ── 일별 값 (exp07 build_panel) ──
+// ── 일별 값 (ml2_inputs.build_panel) ──
 const clip = (v: number, lo: number, hi: number) => (Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : NaN);
 const z = (v: number) => (Number.isFinite(v) ? v : 0);
 
@@ -117,6 +119,42 @@ export function buildSequences(days: DaySnapshot[], flows: FlowSnapshot[], codes
     out.set(code, seq);
   }
   return out;
+}
+
+/** 시장별 상승 비율. 거래정지를 제외하고 보합은 분모에 포함한다. */
+export function marketBreadth(day: DaySnapshot) {
+  const counts = { KOSPI: { up: 0, total: 0 }, KOSDAQ: { up: 0, total: 0 } };
+  for (const r of day.rows) {
+    if (!r.open || r.open <= 0 || !(r.close > 0) || (r.volume != null && r.volume <= 0)) continue;
+    counts[r.market].total++;
+    if (r.changePct > 0) counts[r.market].up++;
+  }
+  const ratio = ({ up, total }: { up: number; total: number }) => total ? up / total : 0.5;
+  return { KOSPI: ratio(counts.KOSPI), KOSDAQ: ratio(counts.KOSDAQ) };
+}
+
+/** 새 모델은 세 칸 중 실험할 묶음만 사용한다. 기존 모델은 당일 순위만 사용한다. */
+export function ml2Tabular(m: Pick<Ml2Model, "rankCols" | "context">, f: FeatureRow, seq: number[][], breadth?: number) {
+  const tab = m.rankCols.map((c) => f.x[c] ?? 0.5);
+  if (m.context === undefined) return tab;
+  if (m.context === "base") return [...tab, 0, 0, 0];
+  if (m.context === "breadth" && breadth != null) return [...tab, breadth - 0.5, 0, 0];
+  if (m.context !== "flow" || seq.length < 10) throw new Error("ML2 추가 입력 확인 필요");
+  const delta = (col: number) => {
+    let sum = 0;
+    for (let i = 1; i <= 5; i++) sum += seq[seq.length - i][col] - seq[seq.length - i - 5][col];
+    return sum / 5;
+  };
+  return [...tab, 0, delta(7), delta(8)];
+}
+
+export function predictMl2(m: Ml2Model, days: DaySnapshot[], flows: FlowSnapshot[], feats: FeatureRow[]) {
+  const seqs = buildSequences(days.slice(-(m.L + 40)), flows, feats.map(f => f.code), m.L);
+  const breadth = m.context === "breadth" ? marketBreadth(days[days.length - 1]) : undefined;
+  return feats.map(f => {
+    const seq = seqs.get(f.code)!;
+    return ml2Forward(m, seq, ml2Tabular(m, f, seq, breadth?.[f.market]));
+  });
 }
 
 // ── 순전파 ──
@@ -210,8 +248,11 @@ function attention(x: number[][], b: Block): number[][] {
   });
 }
 
-/** 한 종목 점수 (0~1). seq: L × 9 (정규화 전), tab: 순위 11개 (없으면 0.5) */
+/** 한 종목 점수 (0~1). seq는 정규화 전 값, tab은 당일 순위와 버전별 추가 입력. */
 export function ml2Forward(m: Ml2Model, seq: number[][], tab: number[]): number {
+  if (seq.length !== m.L || tab.length + 2 * m.proj.b.length !== m.head.w.length) {
+    throw new Error("ML2 모델과 입력 차원 불일치");
+  }
   let x = seq.map((row, t) => {
     const h = dense(
       row.map((v, i) => v / m.scale[i]),

@@ -28,19 +28,19 @@ export function MlLegend({ show }: { show: boolean }) {
 
 /** 기준일(d)의 ML 등급 — 종목코드 → 1(상위) / -1(주의) */
 export function useMlGrades(basDd?: string): Record<string, MlGrade> {
-  const [grades, setGrades] = useState<Record<string, MlGrade>>({});
+  const [snapshot, setSnapshot] = useState<{ basDd: string; grades: Record<string, MlGrade> } | null>(null);
   useEffect(() => {
     let cancelled = false;
     fetch(`/api/ml/scores${basDd ? `?d=${basDd}` : ""}`)
       .then((r) => (r.ok ? r.json() : Promise.reject()))
       .then((b: { basDd: string; grades: Record<string, MlGrade> }) => {
         // 다른 날짜 점수를 잘못 붙이지 않도록 기준일이 같을 때만
-        if (!cancelled && (!basDd || b.basDd === basDd)) setGrades(b.grades);
+        if (!cancelled && (!basDd || b.basDd === basDd)) setSnapshot(b);
       })
-      .catch(() => {});
+      .catch(() => { if (!cancelled) setSnapshot(null); });
     return () => {
       cancelled = true;
     };
   }, [basDd]);
-  return grades;
+  return snapshot && (!basDd || snapshot.basDd === basDd) ? snapshot.grades : {};
 }

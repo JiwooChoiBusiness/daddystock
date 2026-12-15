@@ -65,6 +65,7 @@ def main() -> None:
     model = {
         "version": pd.Timestamp.now().strftime("%Y%m%d"),
         "trainedThrough": str(pd.Timestamp(dates[-1]).date()),
+        "labelsThrough": str(es["fwd_end_5"].max().date()),
         "features": cols,
         "rankCols": RANK_COLS,
         "minValue": MIN_VALUE,

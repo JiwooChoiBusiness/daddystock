@@ -1,6 +1,7 @@
 // KRX 일별 스냅샷 저장 (서버 전용) — 연속 상승·하락 / 연속 순매수·순매도 화면이 읽는다.
 // 공개 시장 데이터라 암호화 불필요. 프로덕션: Upstash Redis (lib/server/objectStore) / 로컬: 파일.
-import { deleteKeys, getMany, getText, listKeys, putText, storeEnabled } from "@/lib/server/objectStore";
+import { deleteKeys, getMany, getText, listKeys, putText, replaceTextIfUnchanged, storeEnabled } from "@/lib/server/objectStore";
+import { beforeEntry } from "@/lib/ml/trading";
 import type { KrxDailyRow } from "./openapi";
 import type { FlowSnapshot } from "./flows";
 
@@ -28,22 +29,42 @@ function dailyStore<T extends { basDd: string }>(prefix: string, devDir: string,
   const keyOf = (basDd: string) => `${prefix}${basDd}.json`;
   const dateOf = (key: string) => key.slice(prefix.length, prefix.length + 8);
 
-  async function save(snapshot: T): Promise<void> {
-    const body = JSON.stringify(snapshot);
+  async function save(snapshot: T, merge?: (old: T | null, next: T) => T): Promise<void> {
+    const body = (old: string | null) => JSON.stringify(merge ? merge(old ? JSON.parse(old) as T : null, snapshot) : snapshot);
     if (storeEnabled()) {
-      await putText(keyOf(snapshot.basDd), body);
+      const key = keyOf(snapshot.basDd);
+      if (merge) {
+        for (let i = 0; ; i++) {
+          const old = await getText(key);
+          if (await replaceTextIfUnchanged(key, old, body(old))) break;
+          if (i >= 3) throw new Error("Concurrent snapshot update");
+        }
+      } else await putText(key, body(null));
       const keys = (await listKeys(prefix)).sort();
       if (keys.length > keep) await deleteKeys(keys.slice(0, keys.length - keep));
     } else {
       const fs = await devFs();
-      await fs.writeFile(`${devDir}/${snapshot.basDd}.json`, body, "utf8");
+      const file = `${devDir}/${snapshot.basDd}.json`;
+      if (!merge) return fs.writeFile(file, body(null), "utf8");
+      const lock = await fs.open(file + ".lock", "wx");
+      try {
+        const old = await fs.readFile(file, "utf8").catch((e: NodeJS.ErrnoException) => {
+          if (e.code === "ENOENT") return null;
+          throw e;
+        });
+        await fs.writeFile(file + ".tmp", body(old), "utf8");
+        await fs.rename(file + ".tmp", file);
+      } finally {
+        await lock.close();
+        await fs.unlink(file + ".lock");
+      }
     }
   }
 
   async function dates(): Promise<string[]> {
     if (storeEnabled()) return (await listKeys(prefix)).map(dateOf).filter((d) => /^\d{8}$/.test(d)).sort();
     const fs = await devFs();
-    return (await fs.readdir(devDir)).map((f) => f.slice(0, 8)).filter((d) => /^\d{8}$/.test(d)).sort();
+    return (await fs.readdir(devDir)).filter(f => /^\d{8}\.json$/.test(f)).map(f => f.slice(0, 8)).sort();
   }
 
   async function read(basDd: string): Promise<T | null> {
@@ -106,12 +127,26 @@ export interface MlScoreSnapshot {
   basDd: string;
   version: string;
   savedAt: number;
+  inputs?: {
+    end: string;
+    priceFrom: string;
+    flowFrom: string;
+    priceSavedAt: number;
+    flowSavedAt: number;
+    source?: KrxSnapshot["source"];
+    labelsThrough: string;
+    ml2Version?: string;
+  };
   /** 거래대금 10억+ 종목만. p = 원확률(화면 미노출, 보정 검증용), g = 1 상위10% / -1 하위10%(주의) / 0 */
   rows: {
     code: string;
     market: "KOSPI" | "KOSDAQ";
     p: number;
     g: 1 | -1 | 0;
+    /** 저장용 반올림 전 원점수 기준의 확정 순위 */
+    rank?: number;
+    rank2?: number;
+    rankEns?: number;
     /** 설명용 (2026-12-08부터): 주제별 기여 합 (lib/ml/explain.ts THEMES 순서) */
     c?: number[];
     /** 설명용 수치 (FACT_KEYS 순서) */
@@ -122,13 +157,36 @@ export interface MlScoreSnapshot {
     e?: number;
   }[];
 }
-const mlStore = dailyStore<MlScoreSnapshot>("ml-scores/", ".ml-store", 400);
-export const saveMlScores = mlStore.save;
-export const loadMlScores = mlStore.load;
+type Published = MlScoreSnapshot & { first?: MlScoreSnapshot };
+const mlStore = dailyStore<Published>("ml-scores/", ".ml-store", 400);
+const replayStore = dailyStore<MlScoreSnapshot>("ml-replay/", ".ml-store/replay", 400);
+
+/** 첫 공개본과 개장 전 마지막 정정본을 한 키에 보존한다. */
+export function mergePublication(old: Published | null, next: MlScoreSnapshot): Published {
+  if (!old) return next;
+  if (old.savedAt >= next.savedAt) return old;
+  return { ...next, first: old.first ?? old };
+}
+
+export async function saveMlScores(snap: MlScoreSnapshot) {
+  if (!beforeEntry(snap.basDd, snap.savedAt)) {
+    await replayStore.save(snap);
+    return "replay";
+  }
+  await mlStore.save(snap, mergePublication);
+  return "published";
+}
+export async function loadMlScores(dd?: string, first = false): Promise<MlScoreSnapshot | null> {
+  const saved = await mlStore.load(dd);
+  if (!saved) return null;
+  const { first: original, ...current } = saved;
+  return first && original ? original : current;
+}
 export const mlDates = mlStore.dates;
 
 /** ML1 최근 성적 (매일 ML 크론이 계산) — 종목 [ML] 카드의 '최근 성적' 한 줄 */
 export interface MlRecent {
+  scoringVersion?: number;
   from: string; // 첫 예측일 YYYYMMDD
   to: string; // 마지막 예측일
   days: number;

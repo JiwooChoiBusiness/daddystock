@@ -46,7 +46,7 @@ def run(df: pd.DataFrame, cols: list[str], tag: str, models=("random", "momentum
     preds = []
     for k, (tr_d, va_d) in enumerate(walk_forward(df["date"], horizon=H, val_months=VAL_MONTHS, min_train_months=MIN_TRAIN)):
         tr = df[df["date"].isin(tr_d)].dropna(subset=[TARGET])
-        va = df[df["date"].isin(va_d)].dropna(subset=[TARGET]).copy()
+        va = df[df["date"].isin(va_d)].copy()
         rng = np.random.default_rng(k)
         if "random" in models:
             va["random"] = rng.random(len(va))
@@ -69,8 +69,8 @@ def run(df: pd.DataFrame, cols: list[str], tag: str, models=("random", "momentum
 
 def main() -> None:
     df, lb = load()
-    df = df.dropna(subset=[TARGET])
-    df[Y] = (df[TARGET] > 0).astype(int)
+    df = df.dropna(subset=[f"fwd_end_{H}"]).copy()
+    df[Y] = (df[TARGET] > 0).astype(float).where(df[TARGET].notna())
     cols = feature_columns(df)
     lines = [f"# 4단계: 5거래일 초과수익 확률 모델", "", f"- 생성: {dt.datetime.now():%Y-%m-%d %H:%M} · 연구 기간 {df['date'].min():%Y-%m-%d}~{df['date'].max():%Y-%m-%d} (봉인 {lb:%Y-%m-%d}~ 미사용)",
              f"- 피처 {len(cols)}개: {', '.join(cols)}", f"- 라벨: t+1 시가 매수 → t+{H} 종가, 같은 날 대상 평균 대비 초과수익 > 0", ""]
@@ -80,7 +80,7 @@ def main() -> None:
     canary["canary"] = canary[TARGET] + np.random.default_rng(0).normal(0, canary[TARGET].std() * 0.5, len(canary))
     pc = run(canary, cols + ["canary"], "카나리아", models=("lgb",))
     shuf = df.copy()
-    shuf[Y] = shuf.groupby("date")[Y].transform(lambda s: s.sample(frac=1, random_state=0).to_numpy())
+    shuf[Y] = df.dropna(subset=[Y]).groupby("date")[Y].transform(lambda s: s.sample(frac=1, random_state=0).to_numpy())
     ps = run(shuf, cols, "라벨섞기", models=("lgb",))
     a_c, a_s = daily_auc(pc, "lgb", Y), daily_auc(ps, "lgb", Y)
     ok = a_c > 0.65 and abs(a_s - 0.5) < 0.02
@@ -95,7 +95,7 @@ def main() -> None:
     lines += ["", f"(비용 차감 = 초과수익 − 왕복 {COST * 100:.2f}%. t는 라벨이 겹치지 않게 {H}일 간격 표본)", "", "## 기간별 (LightGBM)", "", "| fold | 검증 기간 | AUC | 상위10% 초과 |", "|---|---|---:|---:|"]
     for k, g in p.groupby("fold"):
         lines.append(f"| {k} | {g['date'].min():%Y-%m-%d}~{g['date'].max():%Y-%m-%d} | {daily_auc(g, 'lgb', Y):.3f} | {top_decile(g, 'lgb', TARGET)['top_xs'] * 100:+.2f}% |")
-    cal = calibration(p, "lgb", Y)
+    cal = calibration(p.dropna(subset=[Y]), "lgb", Y)
     lines += ["", "## 확률 보정 (LightGBM)", "", "| 구간 | 예측 확률 | 실제 비율 | 건수 |", "|---:|---:|---:|---:|"]
     for k, r in cal.iterrows():
         lines.append(f"| {int(k) + 1} | {r['예측'] * 100:.1f}% | {r['실제'] * 100:.1f}% | {int(r['건수']):,} |")
