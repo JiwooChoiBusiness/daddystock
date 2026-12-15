@@ -6,6 +6,7 @@ import { eligible, tradingWindow } from "./trading";
 import { orchestrate } from "./orchestrator";
 import { crossDay, summarizeCross, type CrossDay } from "./crossCheck";
 import { RULE_VERSION } from "./consensus";
+import { validRegime, type MarketRegime } from "./regime";
 export { shadowReady } from "./orchestrator";
 
 export const ROUND_TRIP_COST = 0.0025;
@@ -18,6 +19,7 @@ export const DEVELOPMENT = [...BASE, "ml3", "ml4"] as const;
 export type ModelKey = typeof DEVELOPMENT[number];
 export interface DayScore {
   cross?: CrossDay;
+  regime?: MarketRegime;
   basDd: string;
   n: number;
   excluded: Record<Unavailable, number>;
@@ -101,7 +103,9 @@ export function scoreOneDay(snap: MlScoreSnapshot, next: Prices[], development =
     versions.ml4 = snap.inputs!.ml4!.version;
   }
   const cross = panel && !panel.reason ? crossDay(panel.decisions, returns, mean, positions) : undefined;
-  return { basDd: snap.basDd, n: returns.size, models, excluded, versions, ...(cross && { cross }) };
+  const regime = snap.inputs?.regime;
+  return { basDd: snap.basDd, n: returns.size, models, excluded, versions, ...(cross && { cross }),
+    ...(development && validRegime(regime) && { regime }) };
 }
 
 export function summarize(days: DayScore[], development = false) {
@@ -119,6 +123,29 @@ export function summarize(days: DayScore[], development = false) {
   return out;
 }
 
+function validateGroups(days: DayScore[]) {
+  const vsMl2 = days.flatMap(d => {
+    const picked = d.cross?.supported;
+    return picked?.n && d.models.ml2 ? [picked.sum / picked.n - d.models.ml2.top] : [];
+  });
+  return { rule: RULE_VERSION, groups: summarizeCross(days.map(d => d.cross!)),
+    vsMl2: vsMl2.length ? vsMl2.reduce((s, v) => s + v, 0) / vsMl2.length : null };
+}
+
+function marketGroups(common: DayScore[]) {
+  const known = common.filter(d => d.regime);
+  const groups = {
+    up: known.filter(d => d.regime!.trend === "up"),
+    flat: known.filter(d => d.regime!.trend === "flat"),
+    down: known.filter(d => d.regime!.trend === "down"),
+    high: known.filter(d => d.regime!.highVol),
+    normal: known.filter(d => !d.regime!.highVol),
+  };
+  return Object.entries(groups).map(([key, days]) => ({
+    key, dates: days.map(d => d.basDd), summary: summarize(days, true), validation: validateGroups(days),
+  }));
+}
+
 export function comparison(days: DayScore[], development = false) {
   const keys = development ? DEVELOPMENT : BASE;
   const complete = days.filter(d => (!development || d.cross) &&
@@ -127,7 +154,7 @@ export function comparison(days: DayScore[], development = false) {
   const common = development ? complete.filter(d => (["ml1", "ml2", "ml3", "ml4"] as const)
     .every(k => d.versions[k] === complete.at(-1)!.versions[k])) : complete;
   return { days: common, summary: summarize(common, development),
-    ...(development && { validation: { rule: RULE_VERSION, groups: summarizeCross(common.map(d => d.cross!)) } }) };
+    ...(development && { validation: validateGroups(common), regimes: marketGroups(common) }) };
 }
 
 /**

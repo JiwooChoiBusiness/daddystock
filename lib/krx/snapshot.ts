@@ -2,6 +2,7 @@
 // 공개 시장 데이터라 암호화 불필요. 프로덕션: Upstash Redis (lib/server/objectStore) / 로컬: 파일.
 import { deleteKeys, getMany, getText, listKeys, putText, replaceTextIfUnchanged, storeEnabled } from "@/lib/server/objectStore";
 import { beforeEntry } from "@/lib/ml/trading";
+import type { MarketRegime } from "@/lib/ml/regime";
 import type { KrxDailyRow } from "./openapi";
 import type { FlowSnapshot } from "./flows";
 
@@ -143,6 +144,7 @@ export interface MlScoreSnapshot {
     source?: KrxSnapshot["source"];
     labelsThrough: string;
     ml2Version?: string;
+    regime?: MarketRegime;
     treeFlowFrom?: string;
     ml3?: ShadowRun;
     ml4?: ShadowRun;

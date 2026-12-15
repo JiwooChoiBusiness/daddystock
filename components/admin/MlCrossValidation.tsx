@@ -4,7 +4,7 @@ import { useState } from "react";
 import { GROUPS } from "@/lib/ml/consensus";
 import { CHECK_GROUPS, DIRECTIONS, PAIRS, RANK_GROUPS, type CrossSummary } from "@/lib/ml/crossCheck";
 
-export type Validation = { rule: number; groups: CrossSummary };
+export type Validation = { rule: number; groups: CrossSummary; vsMl2?: number | null };
 const views = ["판단별", "ML3 상위", "두 모델씩"] as const;
 const hint = "break-keep text-[12px] leading-relaxed text-secondary";
 const pct = (x?: number | null) => x == null ? "-" : (x * 100).toFixed(2) + "%";
@@ -56,6 +56,10 @@ export default function MlCrossValidation({ validation, cost }: { validation: Va
         return <p key={key} className="flex justify-between gap-2"><span>{RANK_GROUPS[key]}</span>
           <span className="tabular">{delta == null ? "-" : (delta > 0 ? "+" : "") + pct(delta) + "p"}</span></p>;
       })}
+      {validation.vsMl2 != null && <p className="border-t border-subtle pt-2">
+        ML1 또는 ML2도 상위인 명단과 같은 날 ML2 상위 전체의 차이{" "}
+        <b className="tabular">{validation.vsMl2 > 0 ? "+" : ""}{pct(validation.vsMl2)}p</b>
+      </p>}
     </div>}
     <p className={hint}>해당 그룹을 매수했다고 가정한 5거래일 초과수익에서 왕복 비용 {pct(cost)}p를 뺐어요. 실제 상·하위는 결과가 확인된 종목 중 양 끝 10%에 든 비율이에요.</p>
     <p className={hint}>그룹마다 채점한 날이 달라요. 날짜별 평균을 사용하며 표본이 적으면 한 종목의 영향이 커요. 결과가 없으면 -로 표시해요.</p>

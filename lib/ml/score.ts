@@ -10,6 +10,7 @@ import ml2Json from "./ml2.json";
 import { predictMl2, type Ml2Model } from "./ml2";
 import { tradingWindow } from "./trading";
 import { orderRanks, runShadow } from "./shadow";
+import { marketRegime } from "./regime";
 
 const ML2 = ml2Json as unknown as Ml2Model;
 
@@ -93,6 +94,7 @@ export function scoreDay(days: DaySnapshot[], flows: FlowSnapshot[], flows2?: Fl
       flowFrom: (p2 ? flows2 : flows)?.[0]?.basDd ?? "",
       treeFlowFrom: flows[0]?.basDd,
       ml3: ml3.run, ml4: ml4.run,
+      regime: marketRegime(days),
       priceSavedAt: last.savedAt ?? 0, flowSavedAt: flows.at(-1)?.savedAt ?? 0,
       source: last.source, labelsThrough: labelDays.sort().at(-1)!,
       ...(p2 ? { ml2Version: ML2.version } : {}),

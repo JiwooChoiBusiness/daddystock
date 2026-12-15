@@ -6,6 +6,7 @@ import { mlDate as date, useMlReport } from "./useMlReport";
 import { THEMES, type Theme } from "@/lib/ml/explain";
 import { GROUPS, describeDecision } from "@/lib/ml/consensus";
 import { rankGroup } from "@/lib/ml/crossCheck";
+import { validRegime } from "@/lib/ml/regime";
 
 type Snapshot = { dates: string[]; lastPrice: string | null; day: DevelopmentDay | null };
 const topics: Record<Theme, string> = {
@@ -38,6 +39,10 @@ function Runs({ day }: { day: DevelopmentDay }) {
       </div>)}
     </div>
     {!day.eligible && <p className="mt-2 text-secondary">공개 시각이나 입력 기록을 검증할 수 없어 실전 성적에서 제외했어요.</p>}
+    {validRegime(x?.regime) && <p className={"mt-3 " + label}>
+      예측일 시장 · {{ up: "상승", flat: "횡보", down: "하락" }[x.regime.trend]} · {x.regime.highVol ? "고변동" : "일반 변동"}
+      <br />20일 누적 {(x.regime.return20 * 100).toFixed(2)}% · 일간 변동성 {(x.regime.vol20 * 100).toFixed(2)}% (기준 {(x.regime.cutoff * 100).toFixed(2)}%)
+    </p>}
     {x && <details className="mt-3">
       <summary className="cursor-pointer font-semibold">입력 자료와 학습 기준일</summary>
       <div className={"mt-2 space-y-1 " + label}>

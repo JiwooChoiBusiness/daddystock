@@ -25,6 +25,11 @@ const BIG_BODY = 0.05;
 const SPAC = /스팩|SPAC/i;
 const PREF = /\d?우[A-Z]?$|우\(전환\)$/;
 
+export function researchStock(row: KrxDailyRow) {
+  const suspended = !row.open || row.open <= 0 || (row.volume != null && row.volume <= 0);
+  return !SPAC.test(row.name) && !PREF.test(row.name) && !suspended && (row.tradeValue ?? 0) >= 1e8;
+}
+
 const nan = (v: number) => (Number.isFinite(v) ? v : NaN);
 
 function median(xs: number[], minp: number): number {
@@ -83,7 +88,7 @@ function rsi(a: number[], n = 14): number {
   return 100 - 100 / (1 + up / dn);
 }
 
-function std(xs: number[]): number {
+export function std(xs: number[]): number {
   const m = xs.reduce((s, v) => s + v, 0) / xs.length;
   return Math.sqrt(xs.reduce((s, v) => s + (v - m) ** 2, 0) / (xs.length - 1));
 }
@@ -175,8 +180,7 @@ export function computeFeatures(days: DaySnapshot[], flows: FlowSnapshot[], rank
     x.anomaly_stat = valid.length ? Math.max(...valid) : NaN;
 
     // 연구 대상: 스팩·우선주·거래정지·거래대금 1억 미만 제외
-    const suspended = !row.open || row.open <= 0 || (row.volume != null && row.volume <= 0);
-    if (SPAC.test(row.name) || PREF.test(row.name) || suspended || value[t] < 1e8) continue;
+    if (!researchStock(row)) continue;
     for (const k of Object.keys(x)) x[k] = Number.isFinite(x[k] as number) ? nan(x[k] as number) : null;
     for (const k of Object.keys(x)) if (x[k] != null && Number.isNaN(x[k])) x[k] = null;
     krxReturns.push(t >= 1 ? ret[t] : null);

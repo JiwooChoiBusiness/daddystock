@@ -38,6 +38,27 @@ const request = (query = "") => new NextRequest("http://localhost/api/admin/ml" 
 afterEach(() => { vi.restoreAllMocks(); });
 
 describe("관리자 ML 개발", () => {
+  it("모델 버전을 고정한 뒤 시장별로 집계하고 미분류일은 전체에만 포함한다", () => {
+    const snap = fixture();
+    snap.inputs!.regime = { version: 1, trend: "down", highVol: true, return20: -0.1, vol20: 0.02, cutoff: 0.01 };
+    for (const r of snap.rows) {
+      r.rank3 = r.rank;
+      r.risk4 = 101 - r.rank!;
+    }
+    const day = scoreOneDay(snap, next(), true)!;
+    const old = { ...day, basDd: "20261216", versions: { ...day.versions, ml3: "old" } };
+    const unknown = { ...day, basDd: "20261217", regime: undefined };
+    const report = comparison([old, unknown, day], true);
+    expect(report.summary.ml3?.days).toBe(2);
+    expect(report.regimes?.map(r => r.dates)).toEqual([[], [], [dd], [dd], []]);
+    const down = report.regimes![2];
+    expect(down.summary.ml1?.days).toBe(1);
+    expect(down.validation.groups.supported?.n).toBe(10);
+    expect(down.validation.vsMl2).toBeCloseTo(0, 12);
+    expect(report.regimes![0].validation.vsMl2).toBeNull();
+    expect(scoreOneDay(snap, next())!.regime).toBeUndefined();
+    expect(comparison([day]).regimes).toBeUndefined();
+  });
   it("ML4의 독립 하위 명단과 모델 간 반대 판단을 구분한다", () => {
     const snap = fixture();
     const info = developmentDay(snap, quotes(dd));
