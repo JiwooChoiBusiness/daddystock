@@ -1,5 +1,5 @@
 "use client";
-// 관리자 화면 (2026-12-12) — 설정 '기록' 칸을 대신함. 사람·기간을 골라 무엇을 했는지 읽기 쉬운 목록으로.
+// 관리자 화면 (2026-12-12) - 설정 '기록' 칸을 대신함. 사람·기간을 골라 무엇을 했는지 읽기 쉬운 목록으로.
 // 데이터 비서 / 리포트 / 실험실 / 모의 계좌 / 가격 알림 / 요청(인플루언서) / 저장소. 원본은 각 기록 API (관리자만)
 import { useEffect, useMemo, useState } from "react";
 import type { QLogEntry } from "@/lib/assistant/qlog";
@@ -13,12 +13,14 @@ import { parsePattern } from "@/lib/assistant/candleMatch";
 import { AgentStats, MODE_FILTERS, modeMatch, RoutingBadge, TraceDetails, type ModeFilter } from "./AssistantTrace";
 import AssistantSettings from "./AssistantSettings";
 import MlDevelopment from "./MlDevelopment";
+import MlScorecard from "./MlScorecard";
 
 type Q = QLogEntry & { flagged?: boolean; flagNote?: string };
-type Tab = "assistant" | "aiSettings" | "ml" | "report" | "lab" | "paper" | "alerts" | "requests" | "storage";
+type Tab = "assistant" | "aiSettings" | "mlScores" | "ml" | "report" | "lab" | "paper" | "alerts" | "requests" | "storage";
 const TABS: [Tab, string][] = [
   ["assistant", "데이터 비서"],
   ["aiSettings", "AI 분석 설정"],
+  ["mlScores", "ML 성적표"],
   ["ml", "ML 개발"],
   ["report", "리포트"],
   ["lab", "실험실"],
@@ -45,7 +47,7 @@ function PhotoInfo({ e, open }: { e: QLogEntry; open: boolean }) {
   const p = e.photo;
   const pattern = parsePattern(p?.pattern ?? (e.calls.find((c) => c.name === "match_candles")?.args as { pattern?: string } | undefined)?.pattern);
   const label = !p
-    ? "사진 (예전 기록 — 판독 정보 없음)"
+    ? "사진 (예전 기록 - 판독 정보 없음)"
     : [p.via === "phone" ? (p.edited ? "폰이 읽고 직접 고침" : "폰이 읽음") : "AI가 읽음", p.count ? `${p.count}봉` : "", p.total ? `사진 속 ${p.total}봉` : "", p.confidence ? CONF[p.confidence] : ""].filter(Boolean).join(" · ");
   async function load() {
     setErr(null);
@@ -233,6 +235,8 @@ export default function AdminDashboard() {
         {card("가격 알림", `${myAlerts.filter((a) => !a.hitAt).length}개`, `도착 ${myAlerts.filter((a) => a.hitAt).length}`, "alerts")}
         {card("요청", feed ? `${feed.requests.filter((x) => x.status === "pending").length}개` : "…", "인플루언서", "requests")}
         {card("저장소", storage ? `${storage.mb}MB` : "보기", storage ? `한도 ${storage.limitMb}MB` : undefined, "storage")}
+        {card("ML 성적표", "비교", "5일 성과", "mlScores")}
+        {card("ML 개발", "기록", "모델별 근거", "ml")}
       </div>
 
       {/* 탭 */}
@@ -289,7 +293,7 @@ export default function AdminDashboard() {
                       </div>
                     )}
                     {e.error ? (
-                      <div className="mt-0.5 text-down">실패 — {e.error.replace(/^[A-Z_]+:\s*/, "").slice(0, 80)}</div>
+                      <div className="mt-0.5 text-down">실패 - {e.error.replace(/^[A-Z_]+:\s*/, "").slice(0, 80)}</div>
                     ) : (
                       <div className="mt-0.5 text-secondary">
                         {found(e.answer) ?? (e.answer ?? "").split("\n").find((x) => x.trim() && !/마감 기준/.test(x))?.slice(0, 80)}
@@ -309,7 +313,7 @@ export default function AdminDashboard() {
                       ))}
                       {e.notes.length > 0 && <div className="mt-1 text-tertiary">모델: {e.notes.join(" / ")} → {e.model}</div>}
                       {e.answer && <div className="mt-1 max-h-72 overflow-y-auto whitespace-pre-line rounded-md bg-base p-2">{e.answer}</div>}
-                      {/* 다 읽고 바로 접게 — 접은 뒤 그 질문 제목이 화면 위로 올라가 있으면 제목으로 돌아감 */}
+                      {/* 다 읽고 바로 접게 - 접은 뒤 그 질문 제목이 화면 위로 올라가 있으면 제목으로 돌아감 */}
                       <button
                         onClick={(ev) => {
                           const li = ev.currentTarget.closest("li");
@@ -329,6 +333,7 @@ export default function AdminDashboard() {
           ))}
 
         {tab === "aiSettings" && <AssistantSettings />}
+        {tab === "mlScores" && <MlScorecard />}
         {tab === "ml" && <MlDevelopment />}
 
         {tab === "report" &&
@@ -348,7 +353,7 @@ export default function AdminDashboard() {
                   </div>
                   <div className="mt-0.5 text-[14px] font-semibold">{AUTO_FIX.test(e.q) ? "(화면 오류를 자동으로 고침)" : e.q || "(처음 화면 자동 생성)"}</div>
                   <div className={`mt-0.5 ${e.result === "error" ? "text-down" : "text-secondary"}`}>
-                    {e.result === "version" ? `새 버전 V${e.ver?.n}` : e.result === "reply" ? "답만 함" : e.result === "cancelled" ? "멈춤" : `실패 — ${e.error ?? ""}`}
+                    {e.result === "version" ? `새 버전 V${e.ver?.n}` : e.result === "reply" ? "답만 함" : e.result === "cancelled" ? "멈춤" : `실패 - ${e.error ?? ""}`}
                   </div>
                 </li>
               ))}

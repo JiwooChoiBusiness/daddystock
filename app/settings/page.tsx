@@ -3,7 +3,6 @@
 import { useCallback, useState } from "react";
 import AccountSection from "@/components/settings/AccountSection";
 import KakaoSection from "@/components/settings/KakaoSection";
-import MlScorecard from "@/components/settings/MlScorecard";
 import AdminLogs from "@/components/settings/AdminLogs";
 import { useStorageValue } from "@/lib/hooks/useStorage";
 import {
@@ -155,7 +154,7 @@ function sanitizeImport(payload: unknown): {
 const CONFIRM_OPTIONS = [
   { value: 0, label: "즉시", desc: "교차 즉시 신호" },
   { value: 1, label: "1봉 유지", desc: "다음 봉까지 유지 시 확정 (기본)" },
-  { value: 2, label: "2봉 유지", desc: "보수적 — 속임수 신호 최소화" },
+  { value: 2, label: "2봉 유지", desc: "보수적 - 속임수 신호 최소화" },
 ];
 
 const GAP_MIN = 0;
@@ -201,7 +200,7 @@ export default function SettingsPage() {
         showToast("형식이 올바르지 않아요");
         return;
       }
-      // 파괴적 교체 — 범위를 알려주고 확인 받기
+      // 파괴적 교체 - 범위를 알려주고 확인 받기
       const ok = window.confirm(
         `관심종목 ${sanitized.watchlist?.length ?? 0}개로 지금 데이터를 교체해요. 계속할까요?`
       );
@@ -280,8 +279,6 @@ export default function SettingsPage() {
         <KakaoSection onToast={showToast} />
       </section>
 
-      {/* 관리자만: ML1·ML2 실전 비교 */}
-      <MlScorecard />
       <AdminLogs />
 
       {/* 신호 감지 */}
