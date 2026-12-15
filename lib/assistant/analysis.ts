@@ -6,6 +6,7 @@ import { adjustedCloses } from "./historyConds";
 import type { Parameters } from "./methods";
 import type { Card, Ctx, ToolResult } from "./tools";
 import { source, type Execution } from "./trace";
+import { analyzeMl, type MlEvidence } from "./mlAnalysis";
 
 const round = (x: number) => Math.round(x * 100) / 100;
 const mean = (xs: number[]) => xs.reduce((sum, x) => sum + x, 0) / xs.length;
@@ -67,6 +68,7 @@ type Item = Pick<Card, "code" | "name"> & {
   trend: ReturnType<typeof trend>;
   risk: ReturnType<typeof risk>;
   flow: ReturnType<typeof net>;
+  ml?: MlEvidence;
 };
 export interface Analysis {
   basDd: string;
@@ -137,6 +139,13 @@ export async function analyze(ctx: Ctx, result: ToolResult, p: Parameters, run: 
       }
     });
   }
+  if (ctx.ml) {
+    const byCode = await analyzeMl(ctx.ml, dd, items.map(item => item.code), run);
+    for (const item of items) {
+      const evidence = byCode.get(item.code);
+      if (evidence) item.ml = evidence;
+    }
+  }
   return report;
 }
 
@@ -150,6 +159,7 @@ export function analysisText(r: Analysis) {
       x.trend && w.trendDays + "일 수익률 " + x.trend.returnPct + "%",
       x.flow && w.flowDays + "일 순매수 외국인 " + x.flow.foreignEok + "억 / 기관 " + x.flow.institutionEok + "억",
       x.risk && w.riskDays + "일 최대 낙폭 " + x.risk.maxDrawdownPct + "%",
+      x.ml && "ML1 " + x.ml.grade,
     ].filter(Boolean).join(" · ")),
     ...r.warnings,
   ].join("\n");

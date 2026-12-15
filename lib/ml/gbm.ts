@@ -1,4 +1,4 @@
-// LightGBM 이진 분류 모델 평가 (ml/train_final.py가 내보낸 평평한 나무 배열)
+// LightGBM 트리 평가 (ml/train_final.py의 flatten_tree가 내보낸 배열)
 export interface FlatTree {
   f: number[]; // 분기 피처 인덱스
   t: number[]; // 임계값 (x <= t 이면 왼쪽)

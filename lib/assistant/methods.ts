@@ -24,7 +24,7 @@ export function validParameters(raw: unknown): raw is Parameters {
   });
 }
 
-export const METHOD_VERSION = 1;
+export const METHOD_VERSION = 2;
 export const METHODS = [
   {
     id: "market", mode: "analysis", title: "시장 확산도", fields: [],
@@ -45,6 +45,11 @@ export const METHODS = [
     id: "risk", mode: "analysis", title: "일간 변동성과 최대 낙폭", fields: ["riskDays"],
     formula: "일간 등락률의 표본 표준편차(분모 N−1). 최대 낙폭은 구간 내 직전 최고 수정 종가 대비 하락률의 최솟값이다.",
     guide: "변동성은 일간 기준이다. 과거 낙폭은 미래 손실의 한도가 아니다. 누락된 수치를 0으로 대체하지 않는다.",
+  },
+  {
+    id: "ml", mode: "analysis", title: "공개 ML 등급", fields: [],
+    formula: "ML1은 다음 거래일 시가부터 5거래일째 종가까지의 대상 평균 초과 여부를 학습한다. 거래대금 10억 원 이상 대상 중 점수 상위·하위 10%를 상위·주의로 구분한다.",
+    guide: "같은 기준일의 ML1 등급과 기록된 근거만 참고한다. 등급을 상승 확률이나 매매 지시로 해석하지 않는다. 근거가 없으면 추측하지 않는다.",
   },
   {
     id: "backtest", mode: "strategy", title: "과거 매매 규칙 검증", fields: ["historyDays"],

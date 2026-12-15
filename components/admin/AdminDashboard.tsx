@@ -12,12 +12,14 @@ import MiniCandles from "@/components/assistant/MiniCandles";
 import { parsePattern } from "@/lib/assistant/candleMatch";
 import { AgentStats, MODE_FILTERS, modeMatch, RoutingBadge, TraceDetails, type ModeFilter } from "./AssistantTrace";
 import AssistantSettings from "./AssistantSettings";
+import MlDevelopment from "./MlDevelopment";
 
 type Q = QLogEntry & { flagged?: boolean; flagNote?: string };
-type Tab = "assistant" | "aiSettings" | "report" | "lab" | "paper" | "alerts" | "requests" | "storage";
+type Tab = "assistant" | "aiSettings" | "ml" | "report" | "lab" | "paper" | "alerts" | "requests" | "storage";
 const TABS: [Tab, string][] = [
   ["assistant", "데이터 비서"],
   ["aiSettings", "AI 분석 설정"],
+  ["ml", "ML 개발"],
   ["report", "리포트"],
   ["lab", "실험실"],
   ["paper", "모의 계좌"],
@@ -327,6 +329,7 @@ export default function AdminDashboard() {
           ))}
 
         {tab === "aiSettings" && <AssistantSettings />}
+        {tab === "ml" && <MlDevelopment />}
 
         {tab === "report" &&
           (r === null ? (

@@ -1,5 +1,5 @@
 // 일일 ML 점수: 피처 계산 → LightGBM(ML1) → 그날 10억+ 종목 중 상위 10% / 하위 10% 등급
-// 그림자 운영: ML2(어텐션) 점수와 ML1·ML2 순위 평균도 함께 저장 (화면에는 ML1 등급만)
+// 비교용 ML2(어텐션)와 순위 평균, ML3(순위), ML4(상위·하위)를 별도 기록. 공개 등급은 ML1 기준.
 import model from "./model.json";
 import type { FlowSnapshot } from "@/lib/krx/flows";
 import type { MlScoreSnapshot } from "@/lib/krx/snapshot";
@@ -9,6 +9,7 @@ import { FACT_KEYS, pickFacts, themeSums } from "./explain";
 import ml2Json from "./ml2.json";
 import { predictMl2, type Ml2Model } from "./ml2";
 import { tradingWindow } from "./trading";
+import { orderRanks, runShadow } from "./shadow";
 
 const ML2 = ml2Json as unknown as Ml2Model;
 
@@ -74,14 +75,11 @@ export function scoreDay(days: DaySnapshot[], flows: FlowSnapshot[], flows2?: Fl
     return a.map((v, i) => (v + b[i]) / 2);
   })() : null;
   const k = Math.max(1, Math.floor(scored.length * 0.1));
-  const ranks = (values: number[]) => {
-    const rank = new Array<number>(values.length);
-    values.map((_, i) => i).sort((i, j) => values[j] - values[i] || scored[i].code.localeCompare(scored[j].code))
-      .forEach((index, i) => { rank[index] = i + 1; });
-    return rank;
-  };
+  const ranks = (values: number[]) => orderRanks(scored, values);
   const rank = ranks(scored.map(s => s.p));
   const rank2 = p2 && ranks(p2), rankEns = ens && ranks(ens);
+  const ml3 = runShadow("ml3", basDd, feats, ML_MODEL.minValue);
+  const ml4 = runShadow("ml4", basDd, feats, ML_MODEL.minValue);
   const last = days.at(-1)!;
   const labelEnd = (m: { labelsThrough?: string; trainedThrough: string }) =>
     m.labelsThrough?.replaceAll("-", "") ?? tradingWindow(m.trainedThrough.replaceAll("-", ""), 5)[4] ?? "99991231";
@@ -93,12 +91,15 @@ export function scoreDay(days: DaySnapshot[], flows: FlowSnapshot[], flows2?: Fl
     inputs: {
       end: basDd, priceFrom: days.slice(-130)[0].basDd,
       flowFrom: (p2 ? flows2 : flows)?.[0]?.basDd ?? "",
+      treeFlowFrom: flows[0]?.basDd,
+      ml3: ml3.run, ml4: ml4.run,
       priceSavedAt: last.savedAt ?? 0, flowSavedAt: flows.at(-1)?.savedAt ?? 0,
       source: last.source, labelsThrough: labelDays.sort().at(-1)!,
       ...(p2 ? { ml2Version: ML2.version } : {}),
     },
     rows: scored.map((s, i) => ({
       ...s,
+      ...ml3.rows[i], ...ml4.rows[i],
       p: Math.round(s.p * 1e5) / 1e5,
       rank: rank[i],
       g: rank[i] <= k ? 1 : rank[i] > scored.length - k ? -1 : 0,

@@ -9,13 +9,16 @@ export const SCORING_VERSION = 2;
 type Prices = Map<string, KrxDailyRow>;
 type Unavailable = "noEntry" | "noExit" | "missing";
 
-export type ModelKey = "ml1" | "ml2" | "ens";
+const BASE = ["ml1", "ml2", "ens"] as const;
+export const DEVELOPMENT = [...BASE, "ml3", "ml4"] as const;
+export type ModelKey = typeof DEVELOPMENT[number];
 export interface DayScore {
   basDd: string;
   n: number;
   excluded: Record<Unavailable, number>;
-  versions: { ml1: string; ml2?: string };
-  models: Partial<Record<ModelKey, { top: number; bottom: number; topHit: number; selected: number; topCount: number; bottomCount: number }>>;
+  versions: { ml1: string; ml2?: string; ml3?: string; ml4?: string };
+  models: Partial<Record<ModelKey, { top: number; bottom: number; topHit: number; selected: number; topCount: number; bottomCount: number;
+    upperHit?: number; lowerInTop?: number; lowerHit?: number }>>;
 }
 
 /** D+1 시가 → D+5 종가 수익률 (등락률을 이어 곱해 액면분할 등에도 안전). next: D+1..D+5 스냅샷 행 지도 */
@@ -39,7 +42,19 @@ export function realized(code: string, next: Prices[]): number | null {
   return typeof value === "number" ? value : null;
 }
 
-export function scoreOneDay(snap: MlScoreSnapshot, next: Map<string, KrxDailyRow>[]): DayScore | null {
+/** 일부 종목만 있는 그림자 순위는 통째로 보류한다. 이전 모델의 채점에는 영향을 주지 않는다. */
+export function shadowReady(snap: MlScoreSnapshot, model: "ml3" | "ml4") {
+  const run = snap.inputs?.[model];
+  const n = snap.rows.length;
+  if (!n || run?.status !== "ok" || !run.version || !/^\d{8}$/.test(run.labelsThrough) || run.labelsThrough >= snap.basDd) return false;
+  const valid = (key: "rank3" | "rank4" | "risk4") => {
+    const ranks = snap.rows.map(r => r[key]);
+    return ranks.every(v => v != null && Number.isInteger(v) && v >= 1 && v <= n) && new Set(ranks).size === n;
+  };
+  return model === "ml3" ? valid("rank3") : valid("rank4") && valid("risk4");
+}
+
+export function scoreOneDay(snap: MlScoreSnapshot, next: Prices[], development = false): DayScore | null {
   const excluded = { noEntry: 0, noExit: 0, missing: 0 };
   const rows = snap.rows;
   const returns = new Map<string, number>();
@@ -56,36 +71,66 @@ export function scoreOneDay(snap: MlScoreSnapshot, next: Map<string, KrxDailyRow
   const observed = (group: typeof rows) => group.map(r => returns.get(r.code)).filter((v): v is number => v != null);
   const avg = (xs: number[]) => xs.reduce((s, x) => s + x - mean, 0) / xs.length;
   const models: DayScore["models"] = {};
+  const positions = new Map<string, number>();
+  if (development) {
+    [...returns].sort(([a, x], [b, y]) => y - x || a.localeCompare(b))
+      .forEach(([code], i) => positions.set(code, i + 1));
+  }
+  const tail = Math.floor(returns.size / 10);
+  const measure = (m: ModelKey, picks: typeof rows, caution: typeof rows) => {
+    const top = observed(picks), bot = observed(caution);
+    if (!top.length || !bot.length) return;
+    const lower = (r: typeof rows[number]) => (positions.get(r.code) ?? 0) > returns.size - tail;
+    models[m] = { top: avg(top), bottom: avg(bot), topHit: top.filter(x => x > median).length / top.length,
+      selected: k, topCount: top.length, bottomCount: bot.length,
+      ...(development ? {
+        upperHit: picks.filter(r => (positions.get(r.code) ?? Infinity) <= tail).length / top.length,
+        lowerInTop: picks.filter(lower).length / top.length, lowerHit: caution.filter(lower).length / bot.length,
+      } : {}) };
+  };
   for (const [m, rank, score] of [["ml1", "rank", "p"], ["ml2", "rank2", "p2"], ["ens", "rankEns", "e"]] as const) {
     if (rows.some(r => !Number.isFinite(r[score]))) continue;
     // 명단은 진입·청산 가능 여부를 보기 전의 순위로 고정. 구버전 ML1에는 원래의 등급을 우선 사용.
     const graded = m === "ml1" && rows.some(r => r.g !== 0);
     const ranked = rows.every(r => r[rank] != null);
     const ord = [...rows].sort((a, b) => ranked ? a[rank]! - b[rank]! : b[score]! - a[score]!);
-    const top = observed(graded ? rows.filter(r => r.g === 1) : ord.slice(0, k));
-    const bot = observed(graded ? rows.filter(r => r.g === -1) : ord.slice(-k));
-    if (!top.length || !bot.length) continue;
-    models[m] = { top: avg(top), bottom: avg(bot), topHit: top.filter(x => x > median).length / top.length,
-      selected: k, topCount: top.length, bottomCount: bot.length };
+    measure(m, graded ? rows.filter(r => r.g === 1) : ord.slice(0, k), graded ? rows.filter(r => r.g === -1) : ord.slice(-k));
   }
-  return { basDd: snap.basDd, n: returns.size, models, excluded, versions: { ml1: snap.version, ml2: snap.inputs?.ml2Version } };
+  const versions: DayScore["versions"] = { ml1: snap.version, ml2: snap.inputs?.ml2Version };
+  if (development && shadowReady(snap, "ml3")) {
+    measure("ml3", rows.filter(r => r.rank3! <= k), rows.filter(r => r.rank3! > rows.length - k));
+    versions.ml3 = snap.inputs!.ml3!.version;
+  }
+  if (development && shadowReady(snap, "ml4")) {
+    // 상위 점수가 낮다는 이유로 위험군에 넣지 않는다. 하위 분류 점수가 높은 순서로 독립 선정.
+    measure("ml4", rows.filter(r => r.rank4! <= k), rows.filter(r => r.risk4! <= k));
+    versions.ml4 = snap.inputs!.ml4!.version;
+  }
+  return { basDd: snap.basDd, n: returns.size, models, excluded, versions };
 }
 
-export function summarize(days: DayScore[]) {
-  const out: Partial<Record<ModelKey, { days: number; top: number; topNet: number; bottom: number; spread: number; topHit: number; topWinDays: number }>> = {};
-  for (const m of ["ml1", "ml2", "ens"] as ModelKey[]) {
+export function summarize(days: DayScore[], development = false) {
+  const out: Partial<Record<ModelKey, { days: number; top: number; topNet: number; bottom: number; spread: number; topHit: number; topWinDays: number;
+    upperHit?: number; lowerInTop?: number; lowerHit?: number; topCount?: number }>> = {};
+  for (const m of development ? DEVELOPMENT : BASE) {
     const ds = days.map((d) => d.models[m]).filter((x): x is NonNullable<typeof x> => !!x);
     if (!ds.length) continue;
     const mean = (f: (x: (typeof ds)[number]) => number) => ds.reduce((s, x) => s + f(x), 0) / ds.length;
     const top = mean(x => x.top);
     out[m] = { days: ds.length, top, topNet: top - ROUND_TRIP_COST, bottom: mean((x) => x.bottom), spread: mean((x) => x.top - x.bottom), topHit: mean((x) => x.topHit), topWinDays: ds.filter((x) => x.top > 0).length };
+    if (development) Object.assign(out[m], { upperHit: mean(x => x.upperHit!), lowerInTop: mean(x => x.lowerInTop!),
+      lowerHit: mean(x => x.lowerHit!), topCount: ds.reduce((n, x) => n + x.topCount, 0) });
   }
   return out;
 }
 
-export function comparison(days: DayScore[]) {
-  const common = days.filter(d => d.models.ml1 && d.models.ml2 && d.models.ens);
-  return { days: common, summary: summarize(common) };
+export function comparison(days: DayScore[], development = false) {
+  const keys = development ? DEVELOPMENT : BASE;
+  const complete = days.filter(d => keys.every(k => d.models[k] && (!development || k === "ens" || d.versions[k])));
+  // 개발 탭은 마지막으로 채점된 완전한 버전 조합 하나만 비교한다.
+  const common = development ? complete.filter(d => (["ml1", "ml2", "ml3", "ml4"] as const)
+    .every(k => d.versions[k] === complete.at(-1)!.versions[k])) : complete;
+  return { days: common, summary: summarize(common, development) };
 }
 
 /**

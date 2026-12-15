@@ -122,6 +122,13 @@ export const saveFlowSnapshot = flowStore.save;
 export const loadFlowSnapshot = flowStore.load;
 export const loadRecentFlowSnapshots = flowStore.loadRecent;
 
+export interface ShadowRun {
+  version: string;
+  labelsThrough: string;
+  status: "ok" | "overlap" | "failed";
+  ms: number;
+}
+
 /** ML 일일 점수 (등급 + 그림자 운영용 원확률) */
 export interface MlScoreSnapshot {
   basDd: string;
@@ -136,6 +143,9 @@ export interface MlScoreSnapshot {
     source?: KrxSnapshot["source"];
     labelsThrough: string;
     ml2Version?: string;
+    treeFlowFrom?: string;
+    ml3?: ShadowRun;
+    ml4?: ShadowRun;
   };
   /** 거래대금 10억+ 종목만. p = 원확률(화면 미노출, 보정 검증용), g = 1 상위10% / -1 하위10%(주의) / 0 */
   rows: {
@@ -147,6 +157,14 @@ export interface MlScoreSnapshot {
     rank?: number;
     rank2?: number;
     rankEns?: number;
+    /** ML3 순위, ML4 상위·하위 독립 순위. 각 명단에서 1이 가장 높다. */
+    rank3?: number;
+    rank4?: number;
+    risk4?: number;
+    /** 가장 큰 기여 주제의 부호 있는 1부터 시작하는 번호. 0은 설명 없음. */
+    c3?: number;
+    c4?: number;
+    c4Risk?: number;
     /** 설명용 (2026-12-08부터): 주제별 기여 합 (lib/ml/explain.ts THEMES 순서) */
     c?: number[];
     /** 설명용 수치 (FACT_KEYS 순서) */

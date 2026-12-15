@@ -13,6 +13,7 @@ export async function GET(req: NextRequest) {
   if (!admin) return NextResponse.json({ error: { code: "FORBIDDEN" } }, { status: 403 });
 
   const [mls, prices] = await Promise.all([mlDates(), priceDates()]);
+  const development = req.nextUrl.searchParams.get("view") === "development";
   const cache = new Map<string, Promise<Map<string, KrxDailyRow> | null>>();
   const rowsOf = (dd: string) => {
     if (!cache.has(dd)) cache.set(dd, loadSnapshot(dd).then((s) => (s?.basDd === dd && s.final !== false ? new Map(s.rows.map((r) => [r.code, r])) : null)));
@@ -22,7 +23,7 @@ export async function GET(req: NextRequest) {
   const pending: string[] = [];
   const excluded = { unverified: 0, missingPrices: 0, insufficient: 0, incompleteModels: 0 };
   const available = new Set(prices);
-  for (const d of mls) {
+  for (const d of development ? mls.slice(-30) : mls) {
     const next = tradingWindow(d, 5);
     if (next.length !== 5 || d < prices[0]) {
       excluded.missingPrices++;
@@ -31,6 +32,10 @@ export async function GET(req: NextRequest) {
     const snap = await loadMlScores(d);
     if (!snap || snap.basDd !== d || !eligible(snap)) {
       excluded.unverified++;
+      continue;
+    }
+    if (development && (snap.inputs?.ml3?.status !== "ok" || snap.inputs.ml4?.status !== "ok" || !snap.inputs.ml2Version)) {
+      excluded.incompleteModels++;
       continue;
     }
     if (!prices.length || next[4] > prices[prices.length - 1]) {
@@ -46,12 +51,12 @@ export async function GET(req: NextRequest) {
       excluded.missingPrices++;
       continue;
     }
-    const s = scoreOneDay(snap, maps as Map<string, KrxDailyRow>[]);
+    const s = scoreOneDay(snap, maps as Map<string, KrxDailyRow>[], development);
     if (s) days.push(s);
     else excluded.insufficient++;
   }
-  const result = comparison(days);
-  excluded.incompleteModels = days.length - result.days.length;
+  const result = comparison(days, development);
+  excluded.incompleteModels += days.length - result.days.length;
   return NextResponse.json({ from: result.days[0]?.basDd ?? null, ...result, pending, excluded,
     cost: ROUND_TRIP_COST, scoringVersion: SCORING_VERSION }, { headers: { "Cache-Control": "no-store" } });
 }

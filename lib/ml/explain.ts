@@ -6,9 +6,15 @@
 export const THEMES = ["short", "trend", "heat", "volume", "volatility", "foreign", "inst", "indiv", "size", "unusual"] as const;
 export type Theme = (typeof THEMES)[number];
 
+/** 주제 목록 순서를 바꿀 때는 저장한 기여 번호의 버전도 바꾼다. */
+export function strongest(values: number[]) {
+  const i = values.reduce((best, v, j) => Math.abs(v) > Math.abs(values[best]) ? j : best, 0);
+  return values[i] ? Math.sign(values[i]) * (i + 1) : 0;
+}
+
 /** 주제별 모델 피처 */
 export const THEME_FEATURES: Record<Theme, string[]> = {
-  short: ["ret_1", "ret_5", "ret_1_rk", "ret_5_rk", "body", "gap", "streak", "reversal", "z_absret", "ma_gap_5", "ma_gap_5_rk"],
+  short: ["ret_1", "ret_5", "ret_1_rk", "krx_ret_1_rk", "ret_5_rk", "body", "gap", "streak", "reversal", "z_absret", "ma_gap_5", "ma_gap_5_rk"],
   trend: ["ret_20", "ret_60", "ret_20_rk", "ret_60_rk", "ma_gap_20", "ma_gap_60", "ma_gap_20_rk", "ma_gap_60_rk"],
   heat: ["rsi14", "rsi14_rk"],
   volume: ["value_ratio", "value_ratio_rk", "z_value"],

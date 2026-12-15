@@ -44,6 +44,7 @@ export async function POST(req: NextRequest) {
   const g = (v: number) => result.rows.filter((r) => r.g === v).length;
   const ml2 = result.rows.filter((r) => r.p2 != null).length;
   return NextResponse.json({ ok: true, publication, ml2, ml2Skipped: ml2 ? undefined : complete ? "INFERENCE_FAILED" : "INCOMPLETE_FLOWS",
+    ml3: result.inputs?.ml3, ml4: result.inputs?.ml4,
     recent, basDd: result.basDd, scored: result.rows.length, derived: derived?.rows.length ?? 0, historyDays: all.length, top: g(1), caution: g(-1), days: days.length, flows: flows.length, ms: Date.now() - started });
 }
 
