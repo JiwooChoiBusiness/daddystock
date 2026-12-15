@@ -105,15 +105,17 @@ export async function verifyStrategy(history: ChatTurn[], opts: AskOptions, run:
   const instructions = "\n[데이터 비서 전략 검증]\n" + reference("strategy", p) +
     "\n위 연속 일수 정의를 앞의 예시보다 우선해. 사용자가 종목을 명시하면 stock에 정확한 종목명 하나를 넣어. 매매 조건을 빠뜨리거나 임의로 추가하지 마. 지금 전략 그대로 검증하거나 대상만 변경하면 change=false로 두고, 조건이 모호하면 되물어.";
   // AI 생각 요약: 다른 모드처럼 한국어로 '생각 과정'에 (번역은 질문당 3단락까지, 순서대로)
-  let translated = 0;
+  let translated = 0, received = 0, shown = 0;
   let thoughts: Promise<void> = Promise.resolve();
   const onThought = (section: string) => {
+    received++;
     if (translated++ >= 3) return;
     const ko = koreanThought(section);
     thoughts = thoughts
       .then(async () => {
         const text = await ko;
         if (!text) return;
+        shown++;
         const step: Step = { type: "thought", text };
         steps.push(step);
         opts.onStep?.(step);
@@ -128,6 +130,7 @@ export async function verifyStrategy(history: ChatTurn[], opts: AskOptions, run:
     }, q, null, AbortSignal.timeout(40_000), last.rule, meta, instructions, onThought);
     await thoughts;
     e.model = meta.models.at(-1);
+    e.note = `생각 요약 ${received}단락 · 표시 ${shown}`; // 관리자 기록: 요약이 안 왔는지, 번역이 안 됐는지 구분
     if (!out.rule && !last.rule) e.status = "clarify";
     return out;
   });
