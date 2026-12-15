@@ -108,8 +108,8 @@ export function ruleText(r: Rule): string {
 }
 
 /** base = 사용자가 보고 있던 버전의 규칙 (없으면 최신), meta = 답한 모델 (기록용) */
-/** opts (데이터 비서 전략 검증용): onThought 생각 요약 단락, idleMs 응답이 이만큼 멈추면 다음 모델 (기본 30초) */
-export async function strategyTurn(s: Pick<Strategy, "name" | "chat" | "versions">, text: string, lastResult: string | null, signal?: AbortSignal, base?: Rule | null, meta?: CallMeta, instructions = "", opts?: { onThought?: (section: string) => void; idleMs?: number }): Promise<TurnOut> {
+/** opts (데이터 비서 전략 검증용): onThought 생각 요약 단락, idleMs 응답이 이만큼 멈추면 다음 모델 (기본 30초), thinkingLow false면 생각 강도를 낮추지 않음 */
+export async function strategyTurn(s: Pick<Strategy, "name" | "chat" | "versions">, text: string, lastResult: string | null, signal?: AbortSignal, base?: Rule | null, meta?: CallMeta, instructions = "", opts?: { onThought?: (section: string) => void; idleMs?: number; thinkingLow?: boolean }): Promise<TurnOut> {
   const cur = base ?? s.versions.at(-1)?.rule ?? null;
   const chat = s.chat
     .slice(-8)
@@ -127,7 +127,7 @@ export async function strategyTurn(s: Pick<Strategy, "name" | "chat" | "versions
 
   let ask = prompt;
   for (let attempt = 0; attempt < 2; attempt++) {
-    const res = await generateCalls(SYSTEM + instructions, ask, [DECL], signal, meta, opts ? { onThought: opts.onThought, idleMs: opts.idleMs } : undefined);
+    const res = await generateCalls(SYSTEM + instructions, ask, [DECL], signal, meta, opts ? { onThought: opts.onThought, idleMs: opts.idleMs, thinkingLow: opts.thinkingLow } : undefined);
     const call = res.calls.find((c) => c.name === "set_strategy");
     if (!call) return { reply: res.text || "다시 한 번 말씀해 주세요.", rule: null };
     const a = call.args as Record<string, unknown>;

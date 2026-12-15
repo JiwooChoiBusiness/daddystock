@@ -128,7 +128,8 @@ export async function verifyStrategy(history: ChatTurn[], opts: AskOptions, run:
       name: target ? label(target) : "미지정", versions: [],
       chat: history.slice(0, -1).map(t => ({ role: t.role === "user" ? "user" : "ai", text: t.text, at: 0 })),
     // 응답이 15초 멈추면 다음 모델 (기본 30초면 첫 모델이 멈출 때 40초 안에 다음 모델이 못 끝내 '답을 가져오지 못했어요', 2026-12-15)
-    }, q, null, AbortSignal.timeout(40_000), last.rule, meta, instructions, { onThought, idleMs: 15_000 });
+    // 생각 강도(low)로는 이 변환에서 생각을 거의 안 해 요약이 안 옴 (점검 4번 모두 0) → 강도는 모델 기본값
+    }, q, null, AbortSignal.timeout(40_000), last.rule, meta, instructions, { onThought, idleMs: 15_000, thinkingLow: false });
     await thoughts;
     e.model = meta.models.at(-1);
     e.note = `생각 요약 ${received}단락 · 표시 ${shown}${meta.thinking.length ? ` · ${meta.thinking.join(" / ")}` : ""}`.slice(0, 300); // 관리자 기록: 요약이 안 왔는지, 번역이 안 됐는지 구분
