@@ -3,12 +3,16 @@
 // 남기지 않는 것: 진입가·목표가 등 개인 포지션 (원래 AI에도 보내지 않음)
 // 차트 사진 (2026-12-15): 원본은 안 남김. 폰에서 차트 부분만 잘라 320px로 줄인 JPEG(10KB 안팎)를 따로 30일, 기록엔 읽은 결과(봉 모양·확실한지·이유)만
 import { randomBytes } from "node:crypto";
+import type { Routing } from "./modes";
+import type { Trace } from "./trace";
 import { appendToList, getText, putTextTTL, readList, storeEnabled } from "@/lib/server/objectStore";
 
 export const QLOG_DAYS = 90;
 const TTL = QLOG_DAYS * 86400;
 
 export interface QLogEntry {
+  routing?: Routing;
+  trace?: Trace;
   id: string;
   at: number; // epoch ms
   who: { account?: string; device?: string; ua?: string; page?: string; stock?: string };

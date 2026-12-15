@@ -1524,6 +1524,11 @@ export const TOOL_TITLE: Record<string, string> = {
   market_summary: "오늘 장 전체 보기",
   rank_period_returns: "기간 수익률 순위 보기",
   match_candles: "닮은 봉 모양 찾기",
+  sector_summary: "업종별 요약",
+  index_status: "지수 흐름",
+  rank_investor_net: "누적 순매수·순매도 순위",
+  compare_stocks: "종목 비교",
+  get_disclosures: "공시 조회",
 };
 
 export interface ToolStep {

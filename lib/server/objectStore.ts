@@ -43,6 +43,19 @@ export async function putText(key: string, text: string): Promise<void> {
   ]);
 }
 
+/** 다른 관리자가 먼저 변경한 경우 덮어쓰지 않는다. 비교·갱신은 한 명령으로 처리. */
+export async function replaceTextIfUnchanged(key: string, before: string | null, next: string): Promise<boolean> {
+  const [raw] = await pipeline([["GET", key]]);
+  if (decode(raw) !== before) return false;
+  const script = `local old = redis.call('GET', KEYS[1])
+    if (old or '') ~= ARGV[1] then return 0 end
+    redis.call('SET', KEYS[1], ARGV[2])
+    redis.call('SADD', KEYS[2], KEYS[1])
+    return 1`;
+  const [ok] = await pipeline([["EVAL", script, 2, key, indexKey(key), typeof raw === "string" ? raw : "", encode(next)]]);
+  return Number(ok) === 1;
+}
+
 /** 값 하나를 ttl초 동안만 (질문 기록에 붙은 사진 미리보기처럼 저절로 지울 것). 폴더 인덱스엔 안 넣음 — 만료 뒤 남는 이름이 없게 */
 export async function putTextTTL(key: string, text: string, ttlSec: number): Promise<void> {
   await pipeline([["SET", key, encode(text), "EX", ttlSec]]);

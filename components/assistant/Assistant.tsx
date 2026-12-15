@@ -11,6 +11,13 @@ import { logThumb, photoPayload, shrinkImage, type ShrunkImage } from "@/lib/ass
 import { readCandlePixels, readPhoto } from "@/lib/assistant/candlePixels";
 import { describePattern, encodePattern, fillBar, nextColor, olderBar, recolorBar, requestedCount, type PatternBar as Bar } from "@/lib/assistant/candleMatch";
 import { parseCandleQuery } from "@/lib/assistant/candleQuery";
+import { isMode, type Mode, type Routing } from "@/lib/assistant/modes";
+import type { Analysis } from "@/lib/assistant/analysis";
+import type { StrategyReport } from "@/lib/assistant/strategy";
+import { FALLBACK_MODES, ModePicker, strategyChoices, TargetPicker, type ModeOption } from "./ModePicker";
+import { AgentList, mergeAgent, RoutingLabel, runningAgent, type AgentRow } from "./RunProgress";
+import AnalysisCard from "./AnalysisCard";
+import StrategyCard from "./StrategyCard";
 
 // 데이터 비서: 우리 데이터(연속·수급·반등 패턴·ML 등급·종목 시세)를 조회해 짧게 답한다. 이어지는 질문 가능.
 // 폰은 전체 화면 + 왼쪽 서랍(지난 대화), 태블릿·PC는 큰 창 + 접히는 사이드바. 대화는 이 기기 IndexedDB에만 저장(lib/storage/chats).
@@ -49,7 +56,20 @@ type Msg = {
   pending?: boolean;
   /** 생각 과정 펼침 — 생각 중엔 펼치고, 답이 오면 접는다 */
   open?: boolean;
+  /** 이 질문에 고른 분석 방식 (질문·답 모두에 남겨 대화를 다시 열 때 복원) */
+  mode?: Mode;
+  /** 서버가 정한 실제 방식 (자동 → 종합 분석 등) */
+  routing?: Routing;
+  /** 서버가 보낸 에이전트 실행 상태 (받은 것만) */
+  agents?: AgentRow[];
+  /** 종합 분석 결과 (reply.analysis) */
+  analysis?: Analysis;
+  /** 전략 검증 결과 (reply.strategy) */
+  strategy?: StrategyReport;
 };
+
+/** 대화를 다시 열 때 마지막 질문의 방식으로 (없으면 기본값) */
+const modeOf = (msgs: Msg[], fallback: Mode): Mode => [...msgs].reverse().find((m) => m.role === "user" && m.mode)?.mode ?? fallback;
 
 /** "gemini-3.6-flash" → "Gemini 3.6 Flash" */
 const modelLabel = (id: string) => id.split("-").map((w) => (w ? w[0].toUpperCase() + w.slice(1) : w)).join(" ");
@@ -471,6 +491,12 @@ export default function Assistant() {
   const lastRef = useRef<HTMLDivElement>(null); // 마지막 답 메시지
   const panelRef = useRef<HTMLDivElement>(null);
   const [enabled, setEnabled] = useState(false);
+  // 분석 방식 (GET /api/assistant 의 modes·defaultMode·strategyConfigured). 대화마다 유지, 새 대화는 기본(자동)
+  const [modes, setModes] = useState<ModeOption[]>(FALLBACK_MODES);
+  const [defaultMode, setDefaultMode] = useState<Mode>("auto");
+  const [strategyConfigured, setStrategyConfigured] = useState(false);
+  const [mode, setMode] = useState<Mode>("auto");
+  const [targetKey, setTargetKey] = useState("ask"); // 전략 검증 대상 ('ask' = 질문에서 정함, strategyTarget을 안 보냄)
 
   // 지금 화면 — 종목 화면이면 그 종목을 알고 시작 ("이거 외국인이 사?"처럼 이름 없이 물어도 됨)
   const pathname = usePathname() ?? "/";
@@ -514,7 +540,16 @@ export default function Assistant() {
     let cancelled = false;
     fetch("/api/assistant")
       .then((r) => r.json())
-      .then((b: { configured?: boolean }) => !cancelled && setEnabled(!!b.configured))
+      .then((b: { configured?: boolean; modes?: unknown; defaultMode?: unknown; strategyConfigured?: unknown }) => {
+        if (cancelled) return;
+        setEnabled(!!b.configured);
+        const ms = Array.isArray(b.modes)
+          ? (b.modes as unknown[]).filter((x): x is ModeOption => !!x && typeof x === "object" && isMode((x as ModeOption).id) && typeof (x as ModeOption).label === "string")
+          : [];
+        if (ms.length) setModes(ms.map((x) => ({ id: x.id, label: x.label, description: typeof x.description === "string" ? x.description : "" })));
+        if (isMode(b.defaultMode)) setDefaultMode(b.defaultMode);
+        setStrategyConfigured(b.strategyConfigured === true);
+      })
       .catch(() => {});
     return () => {
       cancelled = true;
@@ -552,6 +587,7 @@ export default function Assistant() {
         if (c && !touched.current) {
           setChatId(c.id);
           setMsgs(c.msgs.filter((m) => !m.pending).map((m) => ({ ...m, open: false })));
+          setMode(modeOf(c.msgs, "auto"));
         }
       })
       .catch(() => {});
@@ -632,6 +668,8 @@ export default function Assistant() {
     if (busy) return;
     clearPhoto();
     touched.current = true;
+    setMode(defaultMode); // 새 대화는 자동으로
+    setTargetKey("ask");
     setMsgs([]);
     setChatId(null);
     void setCurrentChat(null);
@@ -641,6 +679,8 @@ export default function Assistant() {
     if (busy) return;
     clearPhoto();
     setMsgs(c.msgs.filter((m) => !m.pending).map((m) => ({ ...m, open: false })));
+    setMode(modeOf(c.msgs, defaultMode));
+    setTargetKey("ask");
     touched.current = true;
     setChatId(c.id);
     void setCurrentChat(c.id);
@@ -654,6 +694,8 @@ export default function Assistant() {
     if (c.id === chatId) {
       setMsgs([]);
       setChatId(null);
+      setMode(defaultMode);
+      setTargetKey("ask");
     }
   }
   function openStock(c: Card) {
@@ -694,10 +736,27 @@ export default function Assistant() {
     }
   }
 
+  // 전략 검증 대상: 직전 답의 종목 목록(최대 100)·지금 보는 종목도 고를 수 있음
+  const lastList = useMemo(() => {
+    const last = [...msgs].reverse().find((m) => m.role === "assistant" && !m.pending && !m.error && m.cards?.items.length);
+    return last?.cards ? { codes: [...new Set(last.cards.items.map((c) => c.code))], total: last.cards.items.length } : null;
+  }, [msgs]);
+  const targetOptions = strategyChoices(stockCode ? { code: stockCode, name: stockName } : null, lastList);
+  const chosenTarget = mode === "strategy" ? targetOptions.find((c) => c.key === targetKey)?.target : undefined;
+  // 전략 검증은 글로 적은 규칙만 — 사진은 안 됨, 실험실 AI가 없으면 안내
+  const modeBlock =
+    mode !== "strategy" ? null : !strategyConfigured ? "전략 검증은 실험실 AI 설정이 필요해요. 관리자에게 설정을 부탁해 주세요." : photo ? "전략 검증은 사진을 쓰지 않아요. 사진으로 찾으려면 빠른 검색이나 종합 분석을 골라 주세요." : null;
+  const nameOf = useMemo(() => {
+    const m = new Map<string, string>();
+    for (const x of msgs) for (const c of x.cards?.items ?? []) m.set(c.code, c.name);
+    if (stockCode && stockName) m.set(stockCode, stockName);
+    return m;
+  }, [msgs, stockCode, stockName]);
+
   async function send(text: string, opts: { ai?: boolean } = {}) {
     const img = photo;
     const q = text.trim() || (img ? "이 차트랑 오늘 같은 모양인 종목 찾아줘" : "");
-    if (!q || busy || loadingPhoto) return;
+    if (!q || busy || loadingPhoto || modeBlock) return;
     if (img && text !== input) {
       setInput(text); // 예시 질문·조건 버튼도 미리보기부터 갱신
       return;
@@ -733,12 +792,14 @@ export default function Assistant() {
     });
     const history = [...answered, { role: "user" as const, text: q }].map(({ role, text, lastQuery }) => ({ role, text, lastQuery }));
     // 질문 + 생각 중인 답 자리 (생각 과정이 여기서 펼쳐졌다가 답이 오면 접힘)
-    setMsgs((m) => [...m, { role: "user", text: q, ...(img ? { thumb: img.thumb } : {}) }, { role: "assistant", text: "", pending: true, open: true, steps: [] }]);
+    const sentMode = mode;
+    setMsgs((m) => [...m, { role: "user", text: q, mode: sentMode, ...(img ? { thumb: img.thumb } : {}) }, { role: "assistant", text: "", pending: true, open: true, steps: [], mode: sentMode, agents: [] }]);
     setInput("");
     clearPhoto();
     setBusy(true);
     const startedAt = Date.now();
     const steps: Step[] = [];
+    let agents: AgentRow[] = []; // 받은 에이전트 상태 (실패해도 그때까지 받은 것은 남김)
     setClock({ startedAt, now: startedAt });
     const timer = setInterval(() => setClock((c) => (c ? { ...c, now: Date.now() } : c)), 500);
     try {
@@ -746,6 +807,8 @@ export default function Assistant() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          mode: sentMode,
+          ...(chosenTarget ? { strategyTarget: chosenTarget } : {}),
           history,
           stream: true,
           device: deviceId(),
@@ -762,7 +825,7 @@ export default function Assistant() {
       const reader = res.body.getReader();
       const dec = new TextDecoder();
       let buf = "";
-      type Reply = { text: string; lastQuery?: string; cards?: Msg["cards"]; conditions?: string[]; model: string; basDd?: string; logId?: string; logDay?: string };
+      type Reply = { text: string; lastQuery?: string; cards?: Msg["cards"]; conditions?: string[]; model: string; basDd?: string; logId?: string; logDay?: string; routing?: Routing; analysis?: Analysis; strategy?: StrategyReport };
       let done = null as Reply | null;
       for (;;) {
         const { value, done: end } = await reader.read();
@@ -772,8 +835,12 @@ export default function Assistant() {
           const line = buf.slice(0, nl).trim();
           buf = buf.slice(nl + 1);
           if (!line) continue;
-          const ev = JSON.parse(line) as { type: string; step?: Step; reply?: Reply; message?: string };
-          if (ev.type === "step" && ev.step?.type === "result") {
+          const ev = JSON.parse(line) as { type: string; step?: Step; reply?: Reply; message?: string; routing?: Routing; agent?: AgentRow };
+          if (ev.type === "routing" && ev.routing) patchLast({ routing: ev.routing });
+          else if (ev.type === "agent" && ev.agent) {
+            agents = mergeAgent(agents, ev.agent);
+            patchLast({ agents });
+          } else if (ev.type === "step" && ev.step?.type === "result") {
             // 결과 먼저: 조회가 끝나면 AI 설명을 기다리지 않고 종목 목록·조건부터 (생각 과정은 접음)
             patchLast({ cards: ev.step.cards, conditions: ev.step.conditions, basDd: ev.step.basDd, open: false });
           } else if (ev.type === "step" && ev.step) {
@@ -786,9 +853,26 @@ export default function Assistant() {
       }
       if (!done) throw new Error("답을 가져오지 못했어요");
       const d: Reply = done;
-      patchLast({ text: d.text, lastQuery: d.lastQuery, cards: d.cards, conditions: d.conditions, model: d.model, basDd: d.basDd, logId: d.logId, logDay: d.logDay, steps, elapsedMs: Date.now() - startedAt, pending: false, open: false });
+      patchLast({
+        text: d.text,
+        lastQuery: d.lastQuery,
+        cards: d.cards,
+        conditions: d.conditions,
+        model: d.model,
+        basDd: d.basDd,
+        logId: d.logId,
+        logDay: d.logDay,
+        ...(d.routing ? { routing: d.routing } : {}),
+        analysis: d.analysis,
+        strategy: d.strategy,
+        agents,
+        steps,
+        elapsedMs: Date.now() - startedAt,
+        pending: false,
+        open: false,
+      });
     } catch (e) {
-      patchLast({ text: (e as Error).message, error: true, steps, elapsedMs: Date.now() - startedAt, pending: false, open: false });
+      patchLast({ text: (e as Error).message, error: true, steps, agents, elapsedMs: Date.now() - startedAt, pending: false, open: false });
     } finally {
       clearInterval(timer);
       setClock(null);
@@ -916,15 +1000,17 @@ export default function Assistant() {
                     </div>
                   ) : (
                     <div key={i} ref={i === msgs.length - 1 ? lastRef : undefined} className="mt-3">
-                      {(m.pending || (m.steps && m.steps.length > 0)) && (
+                      <RoutingLabel routing={m.routing} pendingMode={m.pending ? m.mode : undefined} />
+                      {(m.pending || (m.steps && m.steps.length > 0) || (m.agents && m.agents.length > 0)) && (
                         <div className="mb-1.5 max-w-[92%]">
                           {m.pending ? (
                             <div className="animate-pulse pl-1 text-[12px] font-semibold text-tertiary">
-                              {m.cards ? "찾은 종목부터 보여 드려요 · AI가 설명을 쓰는 중…" : "AI가 생각하는 중…"} {clock ? secs(clock.now - clock.startedAt) : ""}
+                              {runningAgent(m.agents) ? `${runningAgent(m.agents)!.title} 중…` : m.cards ? "찾은 종목부터 보여 드려요 · AI가 설명을 쓰는 중…" : "AI가 생각하는 중…"} {clock ? secs(clock.now - clock.startedAt) : ""}
                             </div>
                           ) : (
                             <button onClick={() => toggle(i)} className="pl-1 text-[12px] font-semibold text-secondary">
-                              {m.open ? "▾ AI 생각 과정 접기" : "▸ AI 생각 과정 보기"} · {(m.steps ?? []).filter((x) => x.type !== "model").length}단계
+                              {m.agents?.length ? (m.open ? "▾ 분석 과정 접기" : "▸ 분석 과정 보기") : m.open ? "▾ AI 생각 과정 접기" : "▸ AI 생각 과정 보기"} ·{" "}
+                              {[m.agents?.length ? `에이전트 ${m.agents.length}` : "", `${(m.steps ?? []).filter((x) => x.type !== "model").length}단계`].filter(Boolean).join(" · ")}
                             </button>
                           )}
                           {/* 같은 블록이 그 자리에서 접힌다 (높이 애니메이션) */}
@@ -932,6 +1018,7 @@ export default function Assistant() {
                             <div className="overflow-hidden">
                               {/* 왼쪽 세로줄 안이 생각 과정 — 답(말풍선)과 구분 */}
                               <div className="ml-1.5 mt-1.5 border-l-2 border-subtle pl-3">
+                                <AgentList rows={m.agents ?? []} routing={m.routing} finished={!m.pending} />
                                 <StepsView steps={m.steps ?? []} />
                                 {m.pending && <div className="mt-2.5 animate-pulse text-[12px] text-tertiary">{phaseOf(m.steps ?? [])}</div>}
                                 {!m.pending && (
@@ -944,7 +1031,7 @@ export default function Assistant() {
                           </div>
                         </div>
                       )}
-                      {!m.pending && m.steps && m.steps.length > 0 && <div className="mb-1 mt-2 pl-1 text-[12px] font-bold text-accent">답변</div>}
+                      {!m.pending && ((m.steps && m.steps.length > 0) || (m.agents && m.agents.length > 0)) && <div className="mb-1 mt-2 pl-1 text-[12px] font-bold text-accent">답변</div>}
                       {!m.pending && (
                         <div className={`max-w-[92%] break-words rounded-2xl rounded-bl-md bg-surface px-3.5 py-2.5 text-[14px] leading-relaxed ${m.error ? "text-down" : ""}`}>
                           <RichText text={m.text} />
@@ -954,7 +1041,7 @@ export default function Assistant() {
                         <div className="mt-1 flex max-w-[92%] items-center justify-between gap-2 pl-1 text-[11px] text-tertiary">
                           <span>{[m.model ? modelLabel(m.model) : "", m.elapsedMs != null ? secs(m.elapsedMs) : "", m.basDd ? `${ddLabel(m.basDd)} 마감 기준` : ""].filter(Boolean).join(" · ")}</span>
                           <span className="flex shrink-0 items-center gap-1">
-                            {loggedIn && m.lastQuery && !m.pending && !m.lastQuery.startsWith("match_candles") && ( // 차트 모양 찾기는 대시보드로 만들 게 없음
+                            {loggedIn && m.lastQuery && !m.pending && !m.lastQuery.startsWith("match_candles") && !m.lastQuery.startsWith("strategy_test") && ( // 차트 모양 찾기·전략 검증은 대시보드로 만들 게 없음
                               <button onClick={() => makeDashboard(i)} disabled={m.dashBusy} className="shrink-0 rounded-full bg-accent-bg px-2 py-0.5 font-semibold text-accent disabled:opacity-50">
                                 {m.dashBusy ? "만드는 중…" : "대시보드로 만들기"}
                               </button>
@@ -967,6 +1054,16 @@ export default function Assistant() {
                           </span>
                         </div>
                       )}
+                      {m.analysis && !m.error && (
+                        <AnalysisCard
+                          a={m.analysis}
+                          onOpen={(code) => {
+                            const c = m.cards?.items.find((x) => x.code === code);
+                            return c ? () => openStock(c) : undefined;
+                          }}
+                        />
+                      )}
+                      {m.strategy && !m.error && <StrategyCard s={m.strategy} names={nameOf} />}
                       {m.conditions && m.conditions.length > 0 && !m.error && i === msgs.length - 1 && <ConditionChips conditions={m.conditions} busy={busy} onSend={send} />}
                       {m.cards && m.cards.items.length > 0 && <CardList cards={m.cards} onPick={openStock} />}
                     </div>
@@ -1029,7 +1126,7 @@ export default function Assistant() {
                             처음 읽은 대로
                           </button>
                         )}
-                        <button type="button" disabled={busy} onClick={() => void send(input, { ai: true })} className="font-semibold text-accent disabled:opacity-40">
+                        <button type="button" disabled={busy || !!modeBlock} onClick={() => void send(input, { ai: true })} className="font-semibold text-accent disabled:opacity-40">
                           AI에게 읽히기 ↗
                         </button>
                         <span className="text-tertiary">사진이 Google AI로 가요 · 30초쯤</span>
@@ -1039,6 +1136,29 @@ export default function Assistant() {
                   </div>
                 )}
                 {photoErr && <p className="mb-1.5 text-[12px] text-down">{photoErr}</p>}
+                <div className="mb-1.5 flex min-w-0 items-center gap-1.5">
+                  <ModePicker
+                    modes={modes}
+                    value={mode}
+                    strategyConfigured={strategyConfigured}
+                    disabled={busy}
+                    onChange={(m) => {
+                      setMode(m);
+                      if (m !== "strategy") setTargetKey("ask");
+                    }}
+                  />
+                  {mode === "strategy" && <TargetPicker choices={targetOptions} value={targetKey} onChange={setTargetKey} disabled={busy} />}
+                </div>
+                {modeBlock && (
+                  <p role="status" className="mb-1.5 flex flex-wrap items-center gap-x-2 text-[12px] text-secondary">
+                    <span>{modeBlock}</span>
+                    {strategyConfigured && photo && (
+                      <button type="button" onClick={() => setMode("quick")} className="font-semibold text-accent">
+                        빠른 검색으로 바꾸기
+                      </button>
+                    )}
+                  </p>
+                )}
                 <form
                   onSubmit={(e) => {
                     e.preventDefault();
@@ -1065,11 +1185,19 @@ export default function Assistant() {
                   <input
                     value={input}
                     onChange={(e) => setInput(e.target.value)}
-                    placeholder={photo ? "예) 마지막 5개" : "예: 기관이 연속으로 판 종목은?"}
+                    placeholder={
+                      photo
+                        ? "예) 마지막 5개"
+                        : mode === "analysis"
+                          ? "예: 삼성전자 추세·수급·위험 분석해줘"
+                          : mode === "strategy"
+                            ? "예: 5일선이 20일선을 넘으면 사서 5일 뒤 팔면?"
+                            : "예: 기관이 연속으로 판 종목은?"
+                    }
                     maxLength={300}
                     className="h-11 min-w-0 flex-1 rounded-xl bg-surface px-3.5 text-[14px] outline-none placeholder:text-tertiary"
                   />
-                  <button type="submit" disabled={busy || loadingPhoto || !!photoQuery?.error || (!input.trim() && !photo)} className="h-11 shrink-0 rounded-xl bg-accent px-4 text-[14px] font-bold text-white disabled:opacity-40">
+                  <button type="submit" disabled={busy || loadingPhoto || !!photoQuery?.error || !!modeBlock || (!input.trim() && !photo)} className="h-11 shrink-0 rounded-xl bg-accent px-4 text-[14px] font-bold text-white disabled:opacity-40">
                     보내기
                   </button>
                 </form>

@@ -1,0 +1,59 @@
+// 데이터 비서·관리자 화면의 순수 도우미 (에이전트 진행 합치기, 전략 대상 고르기, 관리자 거르기·데이터 범위 글)
+import { describe, expect, it } from "vitest";
+import { mergeAgent, runningAgent, type AgentRow } from "@/components/assistant/RunProgress";
+import { strategyChoices } from "@/components/assistant/ModePicker";
+import { modeMatch, sourceText } from "@/components/admin/AssistantTrace";
+import type { QLogEntry } from "./qlog";
+
+const ev = (name: string, status: AgentRow["status"], ms = 0): AgentRow => ({ name, title: name, status, ms });
+
+describe("에이전트 진행 상태 (받은 이벤트만)", () => {
+  it("running은 새 줄, 끝난 상태는 같은 이름의 마지막 running 줄을 바꿈", () => {
+    let rows: AgentRow[] = [];
+    rows = mergeAgent(rows, ev("analysis", "running"));
+    rows = mergeAgent(rows, ev("market", "running"));
+    rows = mergeAgent(rows, ev("market", "ok", 30));
+    rows = mergeAgent(rows, ev("trend", "running"));
+    expect(rows.map((r) => `${r.name}:${r.status}`)).toEqual(["analysis:running", "market:ok", "trend:running"]);
+    expect(runningAgent(rows)?.name).toBe("trend");
+    // 같은 분석이 두 번 돌면 따로
+    rows = mergeAgent(rows, ev("trend", "partial", 40));
+    rows = mergeAgent(rows, ev("trend", "running"));
+    rows = mergeAgent(rows, ev("trend", "ok", 20));
+    expect(rows.filter((r) => r.name === "trend").map((r) => r.status)).toEqual(["partial", "ok"]);
+    // running 없이 온 끝 이벤트도 버리지 않음
+    expect(mergeAgent([], ev("risk", "error", 5))).toEqual([ev("risk", "error", 5)]);
+  });
+});
+
+describe("전략 검증 대상", () => {
+  it("기본은 질문에서, 시장·상위, 보는 종목, 직전 목록은 최대 100종목", () => {
+    const base = strategyChoices(null, null);
+    expect(base[0]).toMatchObject({ key: "ask" });
+    expect(base[0].target).toBeUndefined();
+    expect(base.map((c) => c.target?.universe).filter(Boolean)).toEqual(["all", "KOSPI", "KOSDAQ", "top100", "top300"]);
+    const codes = Array.from({ length: 130 }, (_, i) => String(100000 + i));
+    const all = strategyChoices({ code: "005930", name: "삼성전자" }, { codes, total: 130 });
+    expect(all.find((c) => c.key === "stock:005930")?.target).toEqual({ universe: "codes", codes: ["005930"] });
+    const last = all.find((c) => c.key === "last")!;
+    expect(last.target).toEqual({ universe: "codes", codes: codes.slice(0, 100) });
+    expect(last.label).toContain("100");
+  });
+});
+
+describe("관리자 기록", () => {
+  const e = (routing?: QLogEntry["routing"]): QLogEntry => ({ id: "x", at: 0, who: {}, q: "q", turns: 0, ms: 1, calls: [], notes: [], ...(routing ? { routing } : {}) });
+  it("모드 거르기: 실제 실행 방식 기준, 예전 기록은 '기록 없음'", () => {
+    const a = e({ requested: "auto", resolved: "analysis", reason: "r" });
+    expect(modeMatch(a, "all")).toBe(true);
+    expect(modeMatch(a, "analysis")).toBe(true);
+    expect(modeMatch(a, "quick")).toBe(false);
+    expect(modeMatch(e(), "none")).toBe(true);
+    expect(modeMatch(a, "none")).toBe(false);
+  });
+  it("데이터 범위 글: 응답에 있는 값만", () => {
+    expect(sourceText({ id: "prices", label: "KRX 일봉", from: "20261117", to: "20261215", snapshots: 21 })).toBe("2026.11.17 ~ 2026.12.15 · 21개");
+    expect(sourceText({ id: "flows", label: "KRX 투자자 수급", from: "20261215", to: "20261215", snapshots: 1, version: "v2" })).toBe("2026.12.15 · 1개 · 버전 v2");
+    expect(sourceText({ id: "history", label: "과거 신호 통계" })).toBe("");
+  });
+});

@@ -1,6 +1,6 @@
 // 여러 종목에 같은 전략 → 종목별 결과 + 묶음 요약 (화면 없는 시뮬레이션)
 import { Evaluator, lookback, parse } from "./formula";
-import { simulate, type Rule } from "./sim";
+import { simulate, type Rule, type SimResult } from "./sim";
 import type { Bars } from "./formula";
 import type { StockRef } from "./data";
 
@@ -32,7 +32,7 @@ export interface BulkSummary {
 
 const r2 = (v: number) => Math.round(v * 100) / 100;
 
-export function runBulk(refs: StockRef[], bars: Map<string, Bars>, rule: Rule): { rows: BulkRow[]; summary: BulkSummary; from: string; to: string } {
+export function runBulk(refs: StockRef[], bars: Map<string, Bars>, rule: Rule, onSimulated?: (result: SimResult) => void): { rows: BulkRow[]; summary: BulkSummary; from: string; to: string } {
   const warm = Math.max(lookback(parse(rule.buy)), rule.sell ? lookback(parse(rule.sell, { allowPos: true })) : 0) + 1;
   const rows: BulkRow[] = [];
   let trades = 0;
@@ -44,6 +44,7 @@ export function runBulk(refs: StockRef[], bars: Map<string, Bars>, rule: Rule): 
     const b = bars.get(ref.code);
     if (!b || b.close.length <= warm + 5) continue;
     const r = simulate(b, rule, warm, new Evaluator(b));
+    onSimulated?.(r);
     if (!from || r.from < from) from = r.from;
     if (r.to > to) to = r.to;
     const s = r.stats;

@@ -1,0 +1,236 @@
+"use client";
+// 관리자 '데이터 비서' 기록의 AI 실행 내역 — 질문 기록의 routing·trace (lib/assistant/qlog·trace). 예전 기록엔 없을 수 있음 → 없으면 안 보임
+import { useMemo } from "react";
+import type { QLogEntry } from "@/lib/assistant/qlog";
+import type { Mode } from "@/lib/assistant/modes";
+import type { Source, Trace, TraceEntry } from "@/lib/assistant/trace";
+import { FIELDS } from "@/lib/assistant/methods";
+import { AGENT_STATUS } from "@/components/assistant/RunProgress";
+import { MODE_LABEL } from "@/components/assistant/ModePicker";
+
+const KIND: Record<TraceEntry["kind"], { label: string; cls: string; bar: string }> = {
+  agent: { label: "에이전트", cls: "bg-accent-bg text-accent", bar: "bg-accent" },
+  tool: { label: "도구", cls: "bg-base text-secondary", bar: "bg-tertiary" },
+  model: { label: "AI 모델", cls: "bg-up-bg text-up", bar: "bg-up" },
+};
+const secs = (ms: number) => `${(ms / 1000).toFixed(ms < 10_000 ? 2 : 1)}초`;
+/** "20261215" → "2026.12.15" */
+const day = (s?: string) => (s && /^\d{8}$/.test(s) ? `${s.slice(0, 4)}.${s.slice(4, 6)}.${s.slice(6, 8)}` : (s ?? ""));
+const stamp = (t: number) => {
+  const d = new Date(t + 9 * 3600_000);
+  return `${d.getUTCFullYear()}.${String(d.getUTCMonth() + 1).padStart(2, "0")}.${String(d.getUTCDate()).padStart(2, "0")} ${String(d.getUTCHours()).padStart(2, "0")}:${String(d.getUTCMinutes()).padStart(2, "0")}`;
+};
+
+/** 'KRX 일봉 2026.11.17 ~ 2026.12.15 · 21개 · 버전' — 응답에 있는 값만 */
+export function sourceText(s: Source) {
+  const range = s.from || s.to ? (s.from && s.to && s.from !== s.to ? `${day(s.from)} ~ ${day(s.to)}` : day(s.to ?? s.from)) : "";
+  return [range, s.snapshots != null ? `${s.snapshots}개` : "", s.version ? `버전 ${s.version}` : ""].filter(Boolean).join(" · ");
+}
+
+/** 질문 목록 한 줄에 붙일 것: 고른 방식 → 실제 방식, 에이전트 수 */
+export function RoutingBadge({ e }: { e: QLogEntry }) {
+  const r = e.routing;
+  const agents = e.trace?.entries.filter((x) => x.kind === "agent").length ?? 0;
+  const errors = e.trace?.entries.filter((x) => x.status === "error").length ?? 0;
+  if (!r && !e.trace) return null;
+  return (
+    <span className="inline-flex flex-wrap items-center gap-1 text-[11px]">
+      {r && (
+        <span className="rounded-full bg-accent-bg px-1.5 py-0.5 font-semibold text-accent">
+          {r.requested === "auto" ? `자동→${MODE_LABEL[r.resolved]}` : MODE_LABEL[r.resolved]}
+        </span>
+      )}
+      {agents > 0 && <span className="rounded-full bg-surface px-1.5 py-0.5 text-tertiary">에이전트 {agents}</span>}
+      {e.error ? (
+        <span className="rounded-full bg-down-bg px-1.5 py-0.5 font-semibold text-down">실패</span>
+      ) : errors > 0 ? (
+        <span className="rounded-full bg-down-bg px-1.5 py-0.5 font-semibold text-down">오류 {errors}</span>
+      ) : (
+        <span className="rounded-full bg-surface px-1.5 py-0.5 text-tertiary">성공</span>
+      )}
+    </span>
+  );
+}
+
+function Section({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <div className="mt-2.5 first:mt-0">
+      <div className="text-[11.5px] font-bold text-primary">{title}</div>
+      <div className="mt-1">{children}</div>
+    </div>
+  );
+}
+
+function Timeline({ entries }: { entries: TraceEntry[] }) {
+  const total = Math.max(1, ...entries.map((x) => x.startMs + x.ms));
+  return (
+    <ol className="space-y-1.5">
+      {entries.map((x, i) => {
+        const k = KIND[x.kind];
+        const st = AGENT_STATUS[x.status];
+        return (
+          <li key={i} className="rounded-md bg-base px-2 py-1.5">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className={`rounded px-1.5 py-px text-[10.5px] font-semibold ${k.cls}`}>{k.label}</span>
+              <span className="font-semibold text-primary">{x.title}</span>
+              <span className="text-[11px] text-tertiary">{x.name}</span>
+              <span className={`text-[11px] font-semibold ${st.cls.replace("animate-pulse", "")}`}>
+                {st.mark} {st.text}
+              </span>
+              <span className="tabular ml-auto text-[11px] text-tertiary">
+                +{secs(x.startMs)} · {secs(x.ms)}
+              </span>
+            </div>
+            <div className="relative mt-1 h-1.5 rounded-full bg-surface" aria-hidden>
+              <div className={`absolute top-0 h-full rounded-full ${k.bar}`} style={{ left: `${(x.startMs / total) * 100}%`, width: `${Math.max(0.8, (x.ms / total) * 100)}%` }} />
+            </div>
+            {(x.count != null || x.model || x.codes?.length || x.note) && (
+              <div className="mt-1 space-y-0.5 text-[11.5px] text-secondary">
+                {(x.count != null || x.model) && <div>{[x.count != null ? `결과 ${x.count.toLocaleString("ko-KR")}` : "", x.model ? `모델 ${x.model}` : ""].filter(Boolean).join(" · ")}</div>}
+                {!!x.codes?.length && <div className="break-all text-tertiary">종목 {x.codes.slice(0, 12).join(", ")}{x.codes.length > 12 ? ` 외 ${x.codes.length - 12}` : ""}</div>}
+                {x.note && <div className="text-tertiary">{x.note}</div>}
+              </div>
+            )}
+            {x.sources.length > 0 && (
+              <div className="mt-0.5 text-[11px] text-tertiary">
+                {x.sources.map((s, j) => (
+                  <div key={j}>
+                    {s.label}
+                    {sourceText(s) ? ` · ${sourceText(s)}` : ""}
+                  </div>
+                ))}
+              </div>
+            )}
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
+/** 펼친 질문 기록: 라우팅 · 실행 타임라인 · 사용한 데이터 · 적용한 분석 설정 (routing·trace가 없는 예전 기록은 그 칸만 안 보임) */
+export function TraceDetails({ e }: { e: QLogEntry }) {
+  const r = e.routing;
+  const t: Trace | undefined = e.trace;
+  const sources = useMemo(() => {
+    const seen = new Map<string, Source>();
+    for (const x of t?.entries ?? []) for (const s of x.sources) seen.set(`${s.id}|${s.from ?? ""}|${s.to ?? ""}|${s.snapshots ?? ""}|${s.version ?? ""}`, s);
+    return [...seen.values()];
+  }, [t]);
+  if (!r && !t) return null;
+  return (
+    <div className="mb-2 rounded-md border border-subtle p-2">
+      {r && (
+        <Section title="라우팅">
+          <div>
+            고른 방식 <b className="text-primary">{MODE_LABEL[r.requested]}</b> → 실행 <b className="text-primary">{MODE_LABEL[r.resolved]}</b>
+          </div>
+          {r.reason && <div className="text-tertiary">이유: {r.reason}</div>}
+        </Section>
+      )}
+      {t && t.entries.length > 0 && (
+        <Section title={`실행 내역 · ${t.entries.length}개`}>
+          <Timeline entries={t.entries} />
+        </Section>
+      )}
+      {sources.length > 0 && (
+        <Section title="사용한 데이터">
+          <ul className="space-y-0.5">
+            {sources.map((s, i) => (
+              <li key={i}>
+                <span className="font-semibold text-primary">{s.label}</span>
+                {sourceText(s) && <span className="text-tertiary"> · {sourceText(s)}</span>}
+              </li>
+            ))}
+          </ul>
+        </Section>
+      )}
+      {t && (
+        <Section title="적용한 분석 설정">
+          <div className="text-tertiary">
+            분석 기법 버전 {t.methodVersion}
+            {t.settings ? ` · 설정 버전 ${t.settings.version}${t.settings.updatedAt ? ` (${stamp(t.settings.updatedAt)} 변경)` : " (기본값)"}` : " · 설정 안 씀 (빠른 검색)"}
+          </div>
+          {t.settings && (
+            <div className="mt-1 grid grid-cols-2 gap-x-3 gap-y-0.5">
+              {Object.entries(t.settings.values).map(([k, v]) => {
+                const f = FIELDS[k as keyof typeof FIELDS];
+                return (
+                  <div key={k} className="flex justify-between gap-2">
+                    <span className="min-w-0 leading-snug text-tertiary">{f?.label ?? k}</span>
+                    <span className="tabular shrink-0 text-primary">
+                      {v}
+                      {f?.unit ?? ""}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </Section>
+      )}
+    </div>
+  );
+}
+
+/** 모드 거르기: 전체 / 실제 실행 방식별 / 기록 없음(예전) */
+export type ModeFilter = "all" | Exclude<Mode, "auto"> | "none";
+export const MODE_FILTERS: [ModeFilter, string][] = [
+  ["all", "전체"],
+  ["quick", "빠른 검색"],
+  ["analysis", "종합 분석"],
+  ["strategy", "전략 검증"],
+  ["none", "기록 없음"],
+];
+export const modeMatch = (e: QLogEntry, f: ModeFilter) => (f === "all" ? true : f === "none" ? !e.routing : e.routing?.resolved === f);
+
+/** 에이전트별 호출 수·평균 처리 시간·오류 (보이는 기록 기준) */
+export function AgentStats({ logs }: { logs: QLogEntry[] }) {
+  const rows = useMemo(() => {
+    const m = new Map<string, { title: string; kind: TraceEntry["kind"]; n: number; ms: number; err: number; partial: number }>();
+    for (const e of logs)
+      for (const x of e.trace?.entries ?? []) {
+        if (x.kind !== "agent") continue;
+        const k = m.get(x.name) ?? { title: x.title, kind: x.kind, n: 0, ms: 0, err: 0, partial: 0 };
+        k.n++;
+        k.ms += x.ms;
+        if (x.status === "error") k.err++;
+        if (x.status === "partial") k.partial++;
+        m.set(x.name, k);
+      }
+    return [...m.entries()].sort((a, b) => b[1].n - a[1].n);
+  }, [logs]);
+  const traced = logs.filter((e) => e.trace).length;
+  if (!rows.length) return null;
+  return (
+    <details className="mb-2 rounded-lg bg-surface px-3 py-2">
+      <summary className="cursor-pointer text-[12.5px] font-semibold text-secondary">
+        에이전트 통계 · 실행 기록 있는 질문 {traced}개
+      </summary>
+      <table className="mt-1.5 w-full text-[12px]">
+        <thead>
+          <tr className="text-left text-tertiary">
+            <th className="py-0.5 font-normal">에이전트</th>
+            <th className="py-0.5 text-right font-normal">호출</th>
+            <th className="py-0.5 text-right font-normal">평균</th>
+            <th className="py-0.5 text-right font-normal">오류</th>
+            <th className="py-0.5 text-right font-normal">일부 부족</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map(([name, s]) => (
+            <tr key={name} className="border-t border-subtle">
+              <td className="py-1">
+                <span className="text-primary">{s.title}</span> <span className="text-[11px] text-tertiary">{name}</span>
+              </td>
+              <td className="tabular py-1 text-right">{s.n}</td>
+              <td className="tabular py-1 text-right">{secs(s.ms / s.n)}</td>
+              <td className={`tabular py-1 text-right ${s.err ? "text-down" : "text-tertiary"}`}>{s.err}</td>
+              <td className="tabular py-1 text-right text-tertiary">{s.partial}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </details>
+  );
+}

@@ -1,6 +1,6 @@
 // 실험용 일봉 불러오기 — 한 종목: 야후 5년 일봉 (+필요하면 수급 1년·지수 5년) / 여러 종목: 우리 KRX 1년치 한 번에
 import { fetchChart } from "@/lib/yahoo/chart";
-import { loadCtx } from "@/lib/assistant/tools";
+import { loadCtx, type Ctx } from "@/lib/assistant/tools";
 import { buildSeries } from "@/lib/assistant/historyConds";
 import { isIndividualStock } from "@/lib/krx/movers";
 import type { KrxDailyRow } from "@/lib/krx/openapi";
@@ -116,9 +116,10 @@ export const UNIVERSE_LABEL: Record<Universe, string> = {
 };
 
 /** 여러 종목: KRX 1년치 → 종목별 일봉 (수정주가) */
-export async function loadUniverseBars(universe: Universe, codes: string[] | undefined, vars: Set<string>): Promise<{ refs: (StockRef & { tv: number })[]; bars: Map<string, Bars> }> {
-  const ctx = await loadCtx();
-  const days = ctx.longDays ? await ctx.longDays(260) : ctx.days;
+export async function loadUniverseBars(universe: Universe, codes: string[] | undefined, vars: Set<string>, options?: { ctx: Ctx; historyDays: number }): Promise<{ refs: (StockRef & { tv: number })[]; bars: Map<string, Bars> }> {
+  const ctx = options?.ctx ?? await loadCtx();
+  const count = options?.historyDays ?? 260;
+  const days = ctx.longDays ? await ctx.longDays(count) : ctx.days;
   const last = days.at(-1)?.rows ?? [];
   let pick = last.filter(isIndividualStock);
   if (universe === "KOSPI" || universe === "KOSDAQ") pick = pick.filter((r) => r.market === universe);
@@ -128,14 +129,22 @@ export async function loadUniverseBars(universe: Universe, codes: string[] | und
     pick = last.filter((r) => want.has(r.code));
   }
   const refs = pick.map((r) => ({ code: r.code, name: r.name, market: (r.market === "KOSDAQ" ? "KOSDAQ" : "KOSPI") as StockRef["market"], tv: r.tradeValue ?? 0 }));
-  const series = buildSeries(days, new Set(refs.map((r) => r.code)));
+  // 비서의 전략 검증은 시가 등이 빠진 날을 종가로 채워 체결하지 않는다.
+  // 필요한 값이 전부 있는 최근 연속 구간만 buildSeries에 넘긴다.
+  const history = options ? days.map(d => ({ rows: d.rows.filter(r =>
+    r.close > 0 && Number.isFinite(r.changePct) && r.changePct > -100 &&
+    (!vars.has("open") || (r.open ?? 0) > 0) && (!vars.has("low") || (r.low ?? 0) > 0) &&
+    (!vars.has("high") || (r.high ?? 0) > 0) && (!vars.has("volume") || r.volume != null) &&
+    (!vars.has("value") || r.tradeValue != null)
+  ) })) : days;
+  const series = buildSeries(history, new Set(refs.map((r) => r.code)));
   const allDates = days.map((d) => d.basDd);
 
   let flows: FlowSnapshot[] = [];
-  if ([...vars].some((v) => FLOW_VARS.has(v))) flows = ctx.flowsUntil ? await ctx.flowsUntil(260) : ctx.flows;
+  if ([...vars].some((v) => FLOW_VARS.has(v))) flows = ctx.flowsUntil ? await ctx.flowsUntil(count) : ctx.flows;
   const flowByDay = new Map(flows.map((d) => [d.basDd, new Map(d.rows.map((r) => [r.code, r]))]));
   let idx: IndexSnapshot[] = [];
-  if ([...vars].some((v) => INDEX_VARS.has(v))) idx = ctx.indexDays ? await ctx.indexDays(260) : [];
+  if ([...vars].some((v) => INDEX_VARS.has(v))) idx = ctx.indexDays ? await ctx.indexDays(count) : [];
   const ixOf = (fam: "KOSPI" | "KOSDAQ") => new Map(idx.map((d) => [d.basDd, d.rows.find((r) => r.family === fam && /^(코스피|코스닥)$/.test(r.name.replace(/\s+/g, "")))?.close ?? NaN]));
   const kospi = ixOf("KOSPI");
   const kosdaq = ixOf("KOSDAQ");

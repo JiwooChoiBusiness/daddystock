@@ -10,11 +10,14 @@ import type { PriceAlert } from "@/lib/alerts/price";
 import FeedAdmin, { type FeedAdminData } from "./FeedAdmin";
 import MiniCandles from "@/components/assistant/MiniCandles";
 import { parsePattern } from "@/lib/assistant/candleMatch";
+import { AgentStats, MODE_FILTERS, modeMatch, RoutingBadge, TraceDetails, type ModeFilter } from "./AssistantTrace";
+import AssistantSettings from "./AssistantSettings";
 
 type Q = QLogEntry & { flagged?: boolean; flagNote?: string };
-type Tab = "assistant" | "report" | "lab" | "paper" | "alerts" | "requests" | "storage";
+type Tab = "assistant" | "aiSettings" | "report" | "lab" | "paper" | "alerts" | "requests" | "storage";
 const TABS: [Tab, string][] = [
   ["assistant", "데이터 비서"],
+  ["aiSettings", "AI 분석 설정"],
   ["report", "리포트"],
   ["lab", "실험실"],
   ["paper", "모의 계좌"],
@@ -125,6 +128,7 @@ export default function AdminDashboard() {
   const [months, setMonths] = useState<string[]>([]);
   const [open, setOpen] = useState<string | null>(null);
   const [photoOnly, setPhotoOnly] = useState(false);
+  const [modeFilter, setModeFilter] = useState<ModeFilter>("all");
   const [now] = useState(() => Date.now()); // 화면을 연 때 기준
 
   useEffect(() => {
@@ -183,7 +187,8 @@ export default function AdminDashboard() {
   const fp = pick(p, (e) => e.at, (e) => e.who.name);
   const qFail = fq.filter((e) => e.error).length;
   const qPhoto = fq.filter(isPhoto).length;
-  const shownQ = photoOnly ? fq.filter(isPhoto) : fq;
+  const shownQ = fq.filter((e) => (!photoOnly || isPhoto(e)) && modeMatch(e, modeFilter));
+  const hasRouting = fq.some((e) => e.routing || e.trace);
   const qMid = fq.length ? [...fq].sort((a, b) => a.ms - b.ms)[Math.floor(fq.length / 2)].ms / 1000 : 0;
   const myAlerts = (alerts ?? []).filter((a) => who === "전체" || a.name === who).flatMap((a) => a.items.map((x) => ({ ...x, owner: a.name })));
 
@@ -253,6 +258,16 @@ export default function AdminDashboard() {
                 사진 {qPhoto}
               </button>
             </div>
+            {hasRouting && (
+              <div className="mb-2 flex gap-1.5 overflow-x-auto">
+                {MODE_FILTERS.map(([k, label]) => (
+                  <button key={k} onClick={() => setModeFilter(k)} className={chip(modeFilter === k)}>
+                    {label} {fq.filter((e) => (!photoOnly || isPhoto(e)) && modeMatch(e, k)).length}
+                  </button>
+                ))}
+              </div>
+            )}
+            <AgentStats logs={shownQ} />
             {shownQ.length === 0 && <Empty />}
             <ul className="divide-y divide-[var(--border-subtle)]">
               {shownQ.map((e) => (
@@ -266,6 +281,11 @@ export default function AdminDashboard() {
                       <span className="ml-auto">{Math.round(e.ms / 1000)}초</span>
                     </div>
                     <div className="mt-0.5 text-[14px] font-semibold">{e.q}</div>
+                    {(e.routing || e.trace) && (
+                      <div className="mt-0.5">
+                        <RoutingBadge e={e} />
+                      </div>
+                    )}
                     {e.error ? (
                       <div className="mt-0.5 text-down">실패 — {e.error.replace(/^[A-Z_]+:\s*/, "").slice(0, 80)}</div>
                     ) : (
@@ -278,6 +298,7 @@ export default function AdminDashboard() {
                   {isPhoto(e) && <PhotoInfo e={e} open={open === e.id} />}
                   {open === e.id && (
                     <div className="mt-2 rounded-lg bg-surface p-2.5 text-[12px] text-secondary">
+                      <TraceDetails e={e} />
                       {e.calls.map((c, i) => (
                         <div key={i} className="break-all">
                           조회: {c.name} {JSON.stringify(c.args)}
@@ -293,6 +314,8 @@ export default function AdminDashboard() {
             </ul>
             </>
           ))}
+
+        {tab === "aiSettings" && <AssistantSettings />}
 
         {tab === "report" &&
           (r === null ? (
