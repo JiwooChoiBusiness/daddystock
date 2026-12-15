@@ -31,7 +31,9 @@ export function sourceText(s: Source) {
 export function RoutingBadge({ e }: { e: QLogEntry }) {
   const r = e.routing;
   const agents = e.trace?.entries.filter((x) => x.kind === "agent").length ?? 0;
-  const errors = e.trace?.entries.filter((x) => x.status === "error").length ?? 0;
+  // 모델 오류는 다음 모델로 넘어가 답이 나온 경우가 대부분 → '모델 재시도'로 따로 (에이전트·도구 오류와 섞으면 성공한 답이 오류로 보임)
+  const errors = e.trace?.entries.filter((x) => x.kind !== "model" && x.status === "error").length ?? 0;
+  const retries = e.trace?.entries.filter((x) => x.kind === "model" && x.status === "error").length ?? 0;
   if (!r && !e.trace) return null;
   return (
     <span className="inline-flex flex-wrap items-center gap-1 text-[11px]">
@@ -48,6 +50,7 @@ export function RoutingBadge({ e }: { e: QLogEntry }) {
       ) : (
         <span className="rounded-full bg-surface px-1.5 py-0.5 text-tertiary">성공</span>
       )}
+      {retries > 0 && <span className="rounded-full bg-surface px-1.5 py-0.5 text-tertiary">모델 재시도 {retries}</span>}
     </span>
   );
 }
