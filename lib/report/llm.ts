@@ -17,7 +17,10 @@ class Retry extends Error {
 
 type Part = { text?: string; thought?: boolean; functionCall?: { name: string; args?: Record<string, unknown> } };
 
-const noThinking = new Set<string>();
+/** 생각 설정을 거절한 모델 — 생각 강도(low) 거절 → 강도 없이, 생각 요약 거절 → 요약 없이 (데이터 비서 gemini.ts와 같은 방식).
+ *  예전엔 한 번 거절되면 그 모델은 생각 설정을 통째로 빼서, 생각 요약을 달라고 해도 안 왔음 (2026-12-15 전략 검증 'AI 생각 과정') */
+const noLevel = new Set<string>();
+const noThoughts = new Set<string>();
 
 /** 한 턴에서 실제로 답한 모델들 (기록용) */
 export interface CallMeta {
@@ -52,7 +55,9 @@ async function attempt(model: string, key: string, o: Attempt): Promise<Part[]> 
     idle = setTimeout(() => ctrl.abort(), o.idleMs);
   };
   const t0 = Date.now();
-  const thinking = o.thinkingLow && !noThinking.has(model);
+  const level = !!o.thinkingLow && !noLevel.has(model);
+  const thoughts = !!o.onThought && !noThoughts.has(model);
+  const thinkingConfig = level || thoughts ? { ...(level ? { thinkingLevel: "low" } : {}), ...(thoughts ? { includeThoughts: true } : {}) } : null;
   let thoughtBuf = "";
   const flushThought = () => {
     const t = thoughtBuf.trim();
@@ -74,7 +79,7 @@ async function attempt(model: string, key: string, o: Attempt): Promise<Part[]> 
           systemInstruction: { parts: [{ text: o.system }] },
           contents: [{ role: "user", parts: [...(o.image ? [{ inline_data: { mime_type: o.image.mime, data: o.image.data } }] : []), { text: o.prompt }] }],
           ...(o.tools ? { tools: [{ functionDeclarations: o.tools }] } : {}),
-          generationConfig: { temperature: o.tools ? 0.2 : 0.4, ...(thinking ? { thinkingConfig: { thinkingLevel: "low", ...(o.onThought ? { includeThoughts: true } : {}) } } : {}) },
+          generationConfig: { temperature: o.tools ? 0.2 : 0.4, ...(thinkingConfig ? { thinkingConfig } : {}) },
         }),
         signal: ctrl.signal,
       });
@@ -87,9 +92,14 @@ async function attempt(model: string, key: string, o: Attempt): Promise<Part[]> 
       const body = (await res.json().catch(() => ({}))) as { error?: { message?: string } };
       const msg = body.error?.message ?? "";
       if (res.status === 401 || res.status === 403 || (res.status === 400 && /api key/i.test(msg))) throw new Retry(`key ${res.status}`, "key");
-      if (res.status === 400 && thinking && /think/i.test(msg)) {
-        noThinking.add(model);
-        throw new Retry(`${model} thinking 거절`, "key"); // 같은 모델을 생각 설정 없이 다시 (다음 키로 넘어가며)
+      if (res.status === 400 && thinkingConfig && /think/i.test(msg)) {
+        // 같은 모델·같은 키로 바로 다시 — 강도부터 빼고, 그래도 거절하면 생각 요약도 뺌
+        if (level) noLevel.add(model);
+        else noThoughts.add(model);
+        clearTimeout(hard);
+        clearTimeout(idle);
+        o.signal?.removeEventListener("abort", onAbort);
+        return attempt(model, key, o);
       }
       throw new Retry(`${model} ${res.status} ${msg.slice(0, 120)}`, "model");
     }
