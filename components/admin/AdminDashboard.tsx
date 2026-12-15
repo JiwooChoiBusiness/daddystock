@@ -17,18 +17,21 @@ import MlScorecard from "./MlScorecard";
 
 type Q = QLogEntry & { flagged?: boolean; flagNote?: string };
 type Tab = "assistant" | "aiSettings" | "mlScores" | "ml" | "report" | "lab" | "paper" | "alerts" | "requests" | "storage";
-const TABS: [Tab, string][] = [
-  ["assistant", "데이터 비서"],
-  ["aiSettings", "AI 분석 설정"],
-  ["mlScores", "ML 성적표"],
-  ["ml", "ML 개발"],
-  ["report", "리포트"],
-  ["lab", "실험실"],
-  ["paper", "모의 계좌"],
-  ["alerts", "가격 알림"],
-  ["requests", "요청"],
-  ["storage", "저장소"],
+// 탭 10개를 세 묶음으로 (2026-12-16): 사용 기록(사람·기간을 고르는 것) · ML · 관리. 사용 기록은 요약 카드가 곧 탭
+type Group = "activity" | "ml" | "manage";
+const GROUPS: { key: Group; label: string; tabs: Tab[] }[] = [
+  { key: "activity", label: "사용 기록", tabs: ["assistant", "report", "lab", "paper", "alerts"] },
+  { key: "ml", label: "ML", tabs: ["mlScores", "ml"] },
+  { key: "manage", label: "관리", tabs: ["aiSettings", "requests", "storage"] },
 ];
+const SUB_LABEL: Partial<Record<Tab, string>> = { mlScores: "성적표", ml: "개발", aiSettings: "AI 분석 설정", requests: "인플루언서 요청", storage: "저장소" };
+const groupOf = (t: Tab) => GROUPS.find((g) => g.tabs.includes(t))!.key;
+const ALL_TABS = GROUPS.flatMap((g) => g.tabs);
+/** 주소의 ?tab= (새로고침·뒤로 가기에도 보던 곳 그대로). 서버에선 기본값 - 첫 화면은 권한 확인 중이라 탭과 상관없어 어긋나지 않음 */
+const tabFromUrl = (): Tab => {
+  const t = typeof window === "undefined" ? null : new URLSearchParams(window.location.search).get("tab");
+  return ALL_TABS.includes(t as Tab) ? (t as Tab) : "assistant";
+};
 const PERIODS: [number, string][] = [
   [1, "오늘"],
   [7, "7일"],
@@ -117,7 +120,17 @@ async function getJson<T>(url: string): Promise<T | null> {
 
 export default function AdminDashboard() {
   const [ok, setOk] = useState<boolean | null>(null);
-  const [tab, setTab] = useState<Tab>("assistant");
+  const [tab, setTabState] = useState<Tab>(tabFromUrl);
+  // 묶음마다 마지막에 본 탭 (묶음을 오가도 보던 곳으로)
+  const [lastTab, setLastTab] = useState<Record<Group, Tab>>(() => {
+    const t = tabFromUrl();
+    return { activity: "assistant", ml: "mlScores", manage: "aiSettings", [groupOf(t)]: t };
+  });
+  const setTab = (t: Tab) => {
+    setTabState(t);
+    setLastTab((m) => ({ ...m, [groupOf(t)]: t }));
+    window.history.replaceState(null, "", `?tab=${t}`);
+  };
   const [days, setDays] = useState(1);
   const [who, setWho] = useState<string>("아버지");
   const [q, setQ] = useState<Q[] | null>(null);
@@ -199,9 +212,11 @@ export default function AdminDashboard() {
   if (ok === null) return <p className="px-5 pt-10 text-center text-[14px] text-tertiary">확인하는 중…</p>;
   if (!ok) return <p className="px-5 pt-10 text-center text-[14px] text-secondary">관리자만 볼 수 있어요</p>;
 
+  const group = groupOf(tab);
+  const pendingRequests = feed ? feed.requests.filter((x) => x.status === "pending").length : 0;
   const chip = (on: boolean) => `h-8 shrink-0 rounded-full px-3 text-[13px] font-semibold ${on ? "bg-accent text-white" : "bg-surface text-secondary"}`;
   const card = (label: string, value: string, sub?: string, t?: Tab) => (
-    <button onClick={() => t && setTab(t)} className={`rounded-xl bg-surface p-3 text-left ${tab === t ? "ring-1 ring-[var(--accent)]" : ""}`}>
+    <button onClick={() => t && setTab(t)} aria-pressed={tab === t} className={`rounded-xl bg-surface p-3 text-left ${tab === t ? "ring-2 ring-[var(--accent)]" : ""}`}>
       <div className="text-[12px] text-tertiary">{label}</div>
       <div className="tabular mt-0.5 text-[18px] font-bold">{value}</div>
       {sub && <div className="text-[11.5px] text-tertiary">{sub}</div>}
@@ -210,43 +225,62 @@ export default function AdminDashboard() {
 
   return (
     <div className="px-5 pb-28 pt-4">
-      {/* 누구 · 언제 */}
-      <div className="flex gap-1.5 overflow-x-auto">
-        {people.map((n) => (
-          <button key={n} onClick={() => setWho(n)} className={chip(who === n)}>
-            {n}
-          </button>
-        ))}
-      </div>
-      <div className="mt-2 flex gap-1.5">
-        {PERIODS.map(([d, label]) => (
-          <button key={d} onClick={() => setDays(d)} className={chip(days === d)}>
-            {label}
+      {/* 묶음: 사용 기록 · ML · 관리 */}
+      <div className="grid grid-cols-3 gap-1 rounded-xl bg-surface p-1" role="tablist" aria-label="관리자 메뉴">
+        {GROUPS.map((g) => (
+          <button
+            key={g.key}
+            role="tab"
+            aria-selected={group === g.key}
+            onClick={() => setTab(lastTab[g.key])}
+            className={`h-10 rounded-lg text-[14px] font-semibold ${group === g.key ? "bg-fill text-primary" : "text-tertiary"}`}
+          >
+            {g.label}
           </button>
         ))}
       </div>
 
-      {/* 한눈에 */}
-      <div className="mt-4 grid grid-cols-3 gap-2">
-        {card("데이터 비서", `${fq.length}개`, fq.length ? `실패 ${qFail} · 중간 ${Math.round(qMid)}초${qPhoto ? ` · 사진 ${qPhoto}` : ""}` : undefined, "assistant")}
-        {card("리포트", `${fr.length}번`, undefined, "report")}
-        {card("실험실", `${fl.length}번`, undefined, "lab")}
-        {card("모의 계좌", `${fp.length}건`, undefined, "paper")}
-        {card("가격 알림", `${myAlerts.filter((a) => !a.hitAt).length}개`, `도착 ${myAlerts.filter((a) => a.hitAt).length}`, "alerts")}
-        {card("요청", feed ? `${feed.requests.filter((x) => x.status === "pending").length}개` : "…", "인플루언서", "requests")}
-        {card("저장소", storage ? `${storage.mb}MB` : "보기", storage ? `한도 ${storage.limitMb}MB` : undefined, "storage")}
-        {card("ML 성적표", "비교", "5일 성과", "mlScores")}
-        {card("ML 개발", "기록", "모델별 근거", "ml")}
-      </div>
-
-      {/* 탭 */}
-      <div className="mt-5 flex gap-1 overflow-x-auto border-b border-subtle">
-        {TABS.map(([k, label]) => (
-          <button key={k} onClick={() => setTab(k)} className={`shrink-0 px-3 pb-2 text-[14px] font-semibold ${tab === k ? "border-b-2 border-[var(--accent)] text-primary" : "text-tertiary"}`}>
-            {label}
-          </button>
-        ))}
-      </div>
+      {group === "activity" ? (
+        <>
+          {/* 누구 · 언제 - 사용 기록에만 해당 */}
+          <div className="mt-3 flex gap-1.5 overflow-x-auto">
+            {people.map((n) => (
+              <button key={n} onClick={() => setWho(n)} className={chip(who === n)}>
+                {n}
+              </button>
+            ))}
+          </div>
+          <div className="mt-2 flex gap-1.5">
+            {PERIODS.map(([d, label]) => (
+              <button key={d} onClick={() => setDays(d)} className={chip(days === d)}>
+                {label}
+              </button>
+            ))}
+          </div>
+          {/* 요약 카드 = 탭 */}
+          <div className="mt-3 grid grid-cols-3 gap-2">
+            {card("데이터 비서", `${fq.length}개`, fq.length ? `실패 ${qFail} · 중간 ${Math.round(qMid)}초${qPhoto ? ` · 사진 ${qPhoto}` : ""}` : undefined, "assistant")}
+            {card("리포트", `${fr.length}번`, undefined, "report")}
+            {card("실험실", `${fl.length}번`, undefined, "lab")}
+            {card("모의 계좌", `${fp.length}건`, undefined, "paper")}
+            {card("가격 알림", `${myAlerts.filter((a) => !a.hitAt).length}개`, `도착 ${myAlerts.filter((a) => a.hitAt).length}`, "alerts")}
+          </div>
+        </>
+      ) : (
+        <div className="mt-3 flex gap-1 rounded-xl bg-surface p-1">
+          {GROUPS.find((g) => g.key === group)!.tabs.map((k) => (
+            <button
+              key={k}
+              onClick={() => setTab(k)}
+              aria-pressed={tab === k}
+              className={`h-9 flex-auto whitespace-nowrap rounded-lg px-3 text-[13px] font-semibold ${tab === k ? "bg-fill text-primary" : "text-tertiary"}`}
+            >
+              {SUB_LABEL[k]}
+              {k === "requests" && pendingRequests > 0 && <span className="ml-1 text-accent">{pendingRequests}</span>}
+            </button>
+          ))}
+        </div>
+      )}
 
       <div className="mt-3 text-[13px]">
         {tab === "assistant" &&
