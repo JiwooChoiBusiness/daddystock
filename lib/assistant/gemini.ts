@@ -4,7 +4,7 @@
 // GEMINI_MODELS가 없으면 모델 목록 API로 쓸 수 있는 Flash 계열을 찾아 최신순 체인을 만든다 (모델 이름이 자주 바뀌어서).
 import { describeToolStep, loadCtx, TOOL_DECLS, TOOL_IMPL, TOOL_TITLE, type ToolResult, type ToolStep } from "./tools";
 import { krxTradingDay } from "@/lib/market/krxCalendar";
-import { describePattern, encodePattern, parsePattern } from "./candleMatch";
+import { describePattern, encodePattern, parsePattern, requestedCount } from "./candleMatch";
 import { readCandles, type CandleImage, type CandleRead } from "./candleReader";
 import { parseCandleQuery, refineCandleQuery } from "./candleQuery";
 
@@ -449,6 +449,7 @@ export function composeImageAnswer(read: Pick<CandleRead, "total" | "candles" | 
 export interface PhonePattern {
   pattern: string; // encodePattern
   total: number; // 사진 속 봉 수
+  edited?: boolean; // 사용자가 미리보기에서 직접 고친 봉
 }
 
 /** 차트 사진이 온 질문: 사진에서 봉 읽기(폰에서 픽셀로 읽어 왔으면 그대로, 아니면 AI) → 닮은 종목 찾기 → 정해진 틀로 답 (대화 AI는 안 부름).
@@ -467,7 +468,7 @@ async function askImage(history: ChatTurn[], src: { image?: CandleImage; phone?:
   const phone = src.phone ? parsePattern(src.phone.pattern) : null;
   if (phone) {
     read = { ok: true, total: Math.max(phone.length, Math.round(src.phone!.total) || 0), candles: phone, rangePct: null, ms: 0 };
-    emit({ type: "thought", text: `폰에서 차트 사진의 봉 ${phone.length}개를 읽어 왔어요.` });
+    emit({ type: "thought", text: src.phone!.edited ? `직접 고친 봉 ${phone.length}개로 찾을게요.` : `폰에서 차트 사진의 봉 ${phone.length}개를 읽어 왔어요.` });
   } else if (!src.image) {
     return { text: "차트 사진을 읽지 못했어요. 다시 올려 주세요.", model: "사진 읽기", tokens: 0, steps, elapsedMs: Date.now() - started };
   } else {
@@ -483,7 +484,9 @@ async function askImage(history: ChatTurn[], src: { image?: CandleImage; phone?:
   if (!read.ok) {
     return { text: `사진에서 봉 차트를 찾지 못했어요.${read.note ? ` (${read.note})` : ""}\n나무 앱의 차트 화면(일봉)을 캡처해서 다시 올려 주세요.`, model: "사진 읽기", tokens: 0, steps, elapsedMs: Date.now() - started, calls: [readCall] };
   }
-  if (read.candles.length !== count) {
+  // 폰이 보낸 봉은 그대로(사진 속 봉이 10개보다 적거나 직접 고쳐서 개수가 다를 수 있음). AI 판독은 개수를 안 적었을 때 사진 속 봉이 모자라면 있는 만큼 (2026-12-15)
+  const fewer = !phone && requestedCount(q) == null && read.candles.length >= 2 && read.candles.length < count && read.total <= read.candles.length;
+  if (!phone && !fewer && read.candles.length !== count) {
     return { text: `요청한 ${count}개와 읽은 봉 수(${read.candles.length}개)가 달라 검색하지 않았어요. 차트가 선명하게 보이도록 다시 올리거나 봉 수를 바꿔 주세요.`, model: "사진 읽기", tokens: 0, steps, elapsedMs: Date.now() - started, calls: [readCall] };
   }
   emit({ type: "thought", text: `${describePattern(read.candles)} (${read.candles.length}개)로 읽었어요. 오늘까지 같은 모양인 종목을 찾을게요.` });

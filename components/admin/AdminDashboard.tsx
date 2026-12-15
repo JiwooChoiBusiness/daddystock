@@ -41,7 +41,7 @@ function PhotoInfo({ e, open }: { e: QLogEntry; open: boolean }) {
   const pattern = parsePattern(p?.pattern ?? (e.calls.find((c) => c.name === "match_candles")?.args as { pattern?: string } | undefined)?.pattern);
   const label = !p
     ? "사진 (예전 기록 — 판독 정보 없음)"
-    : [p.via === "phone" ? "폰이 읽음" : "AI가 읽음", p.count ? `${p.count}봉` : "", p.total ? `사진 속 ${p.total}봉` : "", p.confidence ? CONF[p.confidence] : ""].filter(Boolean).join(" · ");
+    : [p.via === "phone" ? (p.edited ? "폰이 읽고 직접 고침" : "폰이 읽음") : "AI가 읽음", p.count ? `${p.count}봉` : "", p.total ? `사진 속 ${p.total}봉` : "", p.confidence ? CONF[p.confidence] : ""].filter(Boolean).join(" · ");
   async function load() {
     setErr(null);
     const r = await fetch(`/api/assistant/logs/photo?id=${e.id}&day=${dayOf(e.at)}`, { cache: "no-store" }).catch(() => null);

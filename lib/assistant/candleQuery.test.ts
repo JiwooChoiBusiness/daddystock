@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { parseCandleQuery, refineCandleQuery } from "./candleQuery";
-import { photoAttachment, type ShrunkImage } from "./shrinkImage";
+import { photoPayload, type ShrunkImage } from "./shrinkImage";
 import { type PixelRead } from "./candlePixels";
 import { parsePattern } from "./candleMatch";
 import { ask } from "./gemini";
@@ -57,36 +57,49 @@ describe("차트 사진과 함께 적은 조건", () => {
 });
 
 describe("차트 사진 전송", () => {
-  it("기기 판독은 패턴만, 판독 실패나 개수 변경 시 매번 확인 후에만 이미지 전송", () => {
-    const confirm = vi.fn(() => false);
-    expect(photoAttachment(photo, read, 3, confirm)).toEqual({ phonePattern: { pattern, total: 12 } });
-    expect(confirm).not.toHaveBeenCalled();
-    expect(photoAttachment(photo, read, 5, confirm)).toBeNull();
-    expect(confirm).toHaveBeenCalledWith(expect.stringContaining("Google AI"));
-    const low = { ...read, confidence: "low" as const, confident: false };
-    expect(photoAttachment(photo, low, 3, confirm)).toBeNull();
-    expect(photoAttachment(photo, low, 3, () => true)).toEqual({ image: { mime: photo.mime, data: photo.data } });
+  it("사진은 'AI에게 읽히기'를 눌렀을 때만, 아니면 폰이 읽은 봉(고쳤으면 고친 봉)만 보냄", () => {
+    expect(photoPayload(photo, read)).toEqual({ phonePattern: { pattern, total: 12 } });
     const review = { ...read, confidence: "review" as const, confident: false };
-    expect(photoAttachment(photo, review, 3, confirm)).toBeNull();
-    expect(photoAttachment(photo, review, 3, () => true)).toEqual({ phonePattern: { pattern, total: 12 } });
+    expect(photoPayload(photo, review)).toEqual({ phonePattern: { pattern, total: 12 } }); // 미리보기에 보이는 봉으로 '보내기' = 확인
+    const low = { ...read, confidence: "low" as const, confident: false };
+    expect(photoPayload(photo, low)).toEqual({ phonePattern: { pattern, total: 12 } });
+    expect(photoPayload(photo, { ...low, ok: false, candles: [] })).toBeNull(); // 읽은 봉이 없으면 보낼 게 없음
+    expect(photoPayload(photo, { ...low, gaps: [1] })).toBeNull(); // 빈 자리가 남으면 안 보냄 (사이를 건너뛴 모양이 되니까)
+    expect(photoPayload(photo, { ...low, gaps: [1] }, { edited: read.candles })?.phonePattern?.edited).toBe(true);
+    expect(photoPayload(photo, low, { ai: true })).toEqual({ image: { mime: photo.mime, data: photo.data } });
+    expect(photoPayload(photo, null)).toBeNull();
+    const edited = read.candles.map((b) => ({ ...b }));
+    const r = photoPayload(photo, low, { edited });
+    expect(r).toEqual({ phonePattern: { pattern, total: 12, edited: true } });
   });
 
-  it("폰·AI 모두 요청 수가 다르면 검색 중단, 일치하면 동일 조건을 검색 엔진에 전달", async () => {
+  it("AI 판독은 적은 개수와 다르면 검색 중단, 폰이 보낸 봉(보여 준·고친 봉)은 그대로, 같은 조건을 검색 엔진에 전달", async () => {
     const ctx = { days: [], ml: null, flows: [] };
     const load = vi.spyOn(tools, "loadCtx").mockResolvedValue(ctx);
     const match = vi.spyOn(tools.TOOL_IMPL, "match_candles").mockResolvedValue({ data: { count: 0 } });
     const ai = vi.spyOn(reader, "readCandles").mockResolvedValue({ ok: true, candles, total: 12, rangePct: 23, ms: 0 });
     const query = (n: number) => [{ role: "user" as const, text: "마지막 " + n + "개, 유사도 90% 이상, 거래대금 100억 이상, 색 0개" }];
+    const want = { pattern, minTradeValueEok: 100, minSimilarity: 90, allowMiss: 0 };
     try {
+      // AI: '마지막 5개'인데 3개만 읽음 → 검색 안 함
+      match.mockClear();
+      expect((await ask(query(5), { image: photo })).text).toContain("검색하지 않았어요");
+      expect(match).not.toHaveBeenCalled();
+      // 폰: 미리보기에 보인(또는 고친) 3개로 보내기를 눌렀으면 그대로 검색 (2026-12-16)
+      await ask(query(5), { phone: { pattern, total: 12 } });
+      expect(match).toHaveBeenCalledWith(ctx, want);
       for (const opts of [{ phone: { pattern, total: 12 } }, { image: photo }]) {
         match.mockClear();
-        expect((await ask(query(5), opts)).text).toContain("검색하지 않았어요");
-        expect(match).not.toHaveBeenCalled();
         const answer = await ask(query(3), opts);
-        expect(match).toHaveBeenCalledWith(ctx, { pattern, minTradeValueEok: 100, minSimilarity: 90, allowMiss: 0 });
+        expect(match).toHaveBeenCalledWith(ctx, want);
         expect(answer.lastQuery).toContain("minSimilarity");
         expect(answer.lastQuery).not.toContain("rangePct");
       }
+      // AI: 개수를 안 적었고 사진 속 봉이 3개뿐이면 있는 만큼 (기본 10개를 못 채워도)
+      ai.mockResolvedValueOnce({ ok: true, candles, total: 3, rangePct: null, ms: 0 });
+      match.mockClear();
+      await ask([{ role: "user", text: "이 차트랑 같은 모양 찾아줘" }], { image: photo });
+      expect(match).toHaveBeenCalledWith(ctx, { pattern });
     } finally {
       load.mockRestore();
       match.mockRestore();

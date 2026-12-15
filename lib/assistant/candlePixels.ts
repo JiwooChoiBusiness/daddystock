@@ -4,7 +4,7 @@
 //    몸통·거래량 막대만 남음 (선이 몸통에 붙어 한 덩어리가 되던 것 — 첫 시험에서 봉이 빠짐)  4) 몸통 폭인 덩어리만, 바닥이 한 줄에 맞춰진 것(거래량) 빼기
 // 5) 같은 자리 덩어리 합치기  6) 간격으로 봉 자리를 정하고, 비어 있는 자리에서 얇은 몸통(도지)을 찾아 채움
 // 7) 몸통 가운데에서 위·아래로 같은 색 꼬리를 따라가 고가·저가.  순수 함수 (브라우저 canvas ImageData 그대로, 시험은 노드에서 그린 배열로)
-import type { Color, PatternBar } from "./candleMatch";
+import { DEFAULT_COUNT, type Color, type PatternBar } from "./candleMatch";
 
 export interface Rgba {
   width: number;
@@ -52,13 +52,15 @@ export interface PixelRead {
   confident: boolean; // 간격이 고르고 충분히 찾았나 (아니면 AI로 다시)
   confidence: "high" | "review" | "low"; // 자동 검색 / 사용자 확인 / 재판독
   reason?: string;
-  debug?: { bodyW: number; k: number; step: number; boxes: number; volume: number; thin: number; xs?: string };
+  gaps?: number[]; // 마지막 n자리 중 봉을 못 찾은 자리 (0 = 가장 오래된 자리) — candles엔 없음. 미리보기에서 '?'로 보여 주고 직접 채우게 (2026-12-16)
+  debug?: { bodyW: number; k: number; step: number; boxes: number; volume: number; thin: number; xs?: string; scale?: number };
   area?: { x0: number; y0: number; x1: number; y1: number }; // 차트 부분 (사진 픽셀 좌표) — 관리자 기록에 이 부분만 작게 잘라 남김 (계좌·잔고 칸은 빠짐)
 }
 
-/** 가로 줄에서 같은 색이 이어진 길이들 중 가장 흔한 것 (3px 이상) = 몸통 폭 */
+/** 가로 줄에서 같은 색이 이어진 길이들 중 가장 흔한 것 (3px 이상, 사진 폭의 1/3까지 — 봉 3~5개로 크게 확대한 차트도) = 몸통 폭 */
 function bodyWidth(cls: Uint8Array, w: number, h: number): number {
   const hist = new Map<number, number>();
+  const spots = new Map<number, Set<number>>(); // 그 폭이 나온 가로 자리들 — 한 자리뿐이면(머리의 현재가 숫자 덩어리 등) 덜 믿음
   for (let y = 0; y < h; y++) {
     let x = 0;
     while (x < w) {
@@ -66,14 +68,20 @@ function bodyWidth(cls: Uint8Array, w: number, h: number): number {
       let e = x;
       while (e + 1 < w && cls[y * w + e + 1] === c) e++;
       const len = e - x + 1;
-      if (c && len >= 3 && len <= w / 6) hist.set(len, (hist.get(len) ?? 0) + 1);
+      if (c && len >= 3 && len <= w / 3) {
+        hist.set(len, (hist.get(len) ?? 0) + 1);
+        (spots.get(len) ?? spots.set(len, new Set()).get(len)!).add(Math.round(x / len));
+      }
       x = e + 1;
     }
   }
   let best = 0, bw = 0;
   for (const [len, c] of hist) {
     const near = c + 0.5 * ((hist.get(len - 1) ?? 0) + (hist.get(len + 1) ?? 0));
-    if (near > best) [best, bw] = [near, len];
+    const at = new Set([...(spots.get(len) ?? []), ...(spots.get(len - 1) ?? []), ...(spots.get(len + 1) ?? [])]).size;
+    // √폭을 곱함: 봉 3개로 확대한 큰 화면(1440px)은 꼬리(3px) 줄 수가 몸통 줄 수보다 많아 몸통 폭을 3으로 읽던 것 (2026-12-15)
+    const score = near * Math.sqrt(len) * (at >= 2 ? 1 : 0.25);
+    if (score > best) [best, bw] = [score, len];
   }
   return bw;
 }
@@ -148,6 +156,32 @@ function background(img: Rgba): [number, number, number] {
   return [((key >> 8) & 15) * 16 + 8, ((key >> 4) & 15) * 16 + 8, (key & 15) * 16 + 8];
 }
 
+/** f배 줄이기 (f×f 칸 평균) — 몸통이 아주 넓은(확대한) 차트를 보통 크기로 */
+function downscale(img: Rgba, f: number): Rgba {
+  const { width: w, height: h, data } = img;
+  const W = Math.floor(w / f), H = Math.floor(h / f);
+  const out = new Uint8ClampedArray(W * H * 4);
+  const n = f * f;
+  for (let Y = 0; Y < H; Y++)
+    for (let X = 0; X < W; X++) {
+      let r = 0, g = 0, b = 0;
+      for (let dy = 0; dy < f; dy++) {
+        let p = ((Y * f + dy) * w + X * f) * 4;
+        for (let dx = 0; dx < f; dx++, p += 4) {
+          r += data[p];
+          g += data[p + 1];
+          b += data[p + 2];
+        }
+      }
+      const q = (Y * W + X) * 4;
+      out[q] = r / n;
+      out[q + 1] = g / n;
+      out[q + 2] = b / n;
+      out[q + 3] = 255;
+    }
+  return { width: W, height: H, data: out };
+}
+
 /** 조정값 (점검으로 고른 기본값 — 바꿔 가며 비교할 때만 넘김) */
 export interface Tune {
   kSmall: number; // 몸통 8px 미만일 때 열기 크기 = 몸통 폭 × 이 값
@@ -155,9 +189,19 @@ export interface Tune {
   wickTint: boolean; // 꼬리를 옅은 색까지 따라감 (줄인 사진의 1px 꼬리)
   coveredMin: number; // 바탕과 이만큼 다르면 '선에 덮임'
   thinNear: boolean; // 빈 자리 후보가 여럿이면 이웃 봉 높이에 가까운 것
+  shrinkTo: number; // 몸통이 25px 넘는 확대 차트는 몸통이 이 폭 안팎이 되게 줄여서 읽음
+  scaled?: number; // (안에서만) 줄인 사진을 읽는 중 — 몇 배 줄였나
 }
 // 2026-12-14 점검(합성 180장 + 실제 나무 화면): kWide 0.5는 '확실한데 틀림'이 1 → 7로 늘어 0.4로. 나머지는 바꿔도 합성 결과가 같고 실제 화면 꼬리·도지에 도움
-export const DEFAULT_TUNE: Tune = { kSmall: 0.4, kWide: 0.4, wickTint: true, coveredMin: 90, thinNear: true };
+export const DEFAULT_TUNE: Tune = { kSmall: 0.4, kWide: 0.4, wickTint: true, coveredMin: 90, thinNear: true, shrinkTo: 20 };
+
+/** 질문에 맞춰 읽기: 개수를 적었으면 그만큼, 안 적었으면 기본 10개 — 사진 속 봉이 10개보다 적으면 전부 (봉 3~9개 확대 차트가 늘 '10개 중 N개만'으로 실패하던 것, 2026-12-15) */
+export function readPhoto(img: Rgba, explicit: number | null, def = DEFAULT_COUNT): { read: PixelRead; count: number } {
+  if (explicit != null) return { read: readCandlePixels(img, explicit), count: explicit };
+  const first = readCandlePixels(img, def);
+  if (first.total >= 2 && first.total < def) return { read: readCandlePixels(img, first.total), count: first.total };
+  return { read: first, count: def };
+}
 
 /** 사진에서 오른쪽 끝 봉 n개 읽기 */
 export function readCandlePixels(img: Rgba, n: number, tuneIn: Partial<Tune> = {}): PixelRead {
@@ -165,24 +209,63 @@ export function readCandlePixels(img: Rgba, n: number, tuneIn: Partial<Tune> = {
   const { width: w, height: h, data } = img;
   const cls = new Uint8Array(w * h);
   const wk = new Uint8Array(w * h); // 꼬리 따라가기용 (옅은 색까지)
-  for (let i = 0, p = 0; i < w * h; i++, p += 4) {
-    cls[i] = classify(data[p], data[p + 1], data[p + 2]);
-    wk[i] = cls[i] || (tune.wickTint ? tint(data[p], data[p + 1], data[p + 2]) : NONE);
-  }
+  for (let i = 0, p = 0; i < w * h; i++, p += 4) cls[i] = classify(data[p], data[p + 1], data[p + 2]);
   const fail = (reason: string): PixelRead => ({ ok: false, candles: [], total: 0, confident: false, confidence: "low", reason });
   const bodyW = bodyWidth(cls, w, h);
   if (bodyW < 3) return fail("빨강·파랑 봉을 찾지 못했어요");
+  // 확대한 차트(봉 3~20개, 몸통 25px 넘음): 몸통이 20px 안팎이 되게 줄여서 다시 (더 줄이면 작은 몸통이 1~2px로 납작해져 도지로 읽힘) — 굵은 이평선·점선이 가늘어져 열기로 지워지고, 계산도 빨라짐 (2026-12-15)
+  if (bodyW > 24) {
+    const f = Math.ceil(bodyW / tune.shrinkTo);
+    const res = readCandlePixels(downscale(img, f), n, { ...tuneIn, scaled: f });
+    const a = res.area;
+    return {
+      ...res,
+      ...(a ? { area: { x0: a.x0 * f, x1: Math.min(w, a.x1 * f), y0: a.y0 * f, y1: Math.min(h, a.y1 * f) } } : {}),
+      ...(res.debug ? { debug: { ...res.debug, scale: f } } : {}),
+    };
+  }
+  // 옅은 꼬리: 바탕색에서 이 사진의 빨강·파랑 쪽으로 기운 색 (바탕과 섞인 1~2px 꼬리). 흰 바탕만 보던 tint()는 어두운 바탕·줄인 사진에서 꼬리를 놓쳐
+  // 봉 3~8개 어두운 차트의 작은 봉을 못 찾던 것 (2026-12-15) → 바탕·실제 봉 색으로 섞인 정도를 잼
+  const bg = background(img);
+  const mean = (c: number): [number, number, number] | null => {
+    let r = 0, g = 0, b = 0, k = 0;
+    for (let i = 0, p = 0; i < w * h; i += 7, p += 28) if (cls[i] === c) [r, g, b, k] = [r + data[p], g + data[p + 1], b + data[p + 2], k + 1];
+    return k >= 20 ? [r / k, g / k, b / k] : null;
+  };
+  const ref = ([RED, BLUE] as const).flatMap((c) => {
+    const m = mean(c);
+    if (!m) return [];
+    const v: [number, number, number] = [m[0] - bg[0], m[1] - bg[1], m[2] - bg[2]];
+    const L2 = v[0] ** 2 + v[1] ** 2 + v[2] ** 2;
+    return L2 >= 3000 ? [{ c, v, L2 }] : [];
+  });
+  const blend = (r: number, g: number, b: number) => {
+    const d = [r - bg[0], g - bg[1], b - bg[2]];
+    const d2 = d[0] ** 2 + d[1] ** 2 + d[2] ** 2;
+    let best = NONE, bestT = 0;
+    for (const { c, v, L2 } of ref) {
+      const t = (d[0] * v[0] + d[1] * v[1] + d[2] * v[2]) / L2;
+      // 섞인 정도 12%~130%, 그 선(바탕→봉 색)에서 봉 색 거리의 30% 안 — 초록·주황·회색 선은 아님
+      if (t >= 0.12 && t <= 1.3 && d2 - t * t * L2 <= 0.09 * L2 && t > bestT) [best, bestT] = [c, t];
+    }
+    return best;
+  };
+  for (let i = 0, p = 0; i < w * h; i++, p += 4) wk[i] = cls[i] || (tune.wickTint ? tint(data[p], data[p + 1], data[p + 2]) || blend(data[p], data[p + 1], data[p + 2]) : NONE);
   // 열기 크기: 몸통 폭의 0.4배(3 이상) — 가는 이평선·꼬리·글자 획이 사라지는 크기. 이보다 낮은 몸통은 아래 '얇은 몸통 찾기'가 채움
-  const k = Math.max(3, Math.min(bodyW - 1, Math.round(bodyW * (bodyW >= 8 ? tune.kWide : tune.kSmall))));
+  // 줄인 사진은 가는 선·꼬리가 이미 흐려져 3이면 충분 — 몸통 폭 기준(8)으로 열면 4~6px짜리 작은 몸통·거래량 막대까지 지워져
+  // 봉 3개 차트에서 거래량 막대를 봉으로 읽던 것 (2026-12-16)
+  const k = tune.scaled ? 3 : Math.max(3, Math.min(bodyW - 1, Math.round(bodyW * (bodyW >= 8 ? tune.kWide : tune.kSmall))));
   const widthOf = (b: Box) => b.x1 - b.x0 + 1;
   const tol = Math.max(1.5, bodyW * 0.3);
   const allBoxes = components(open(cls, w, h, k), w, h);
   // 몸통보다 훨씬 넓은 덩어리(현재가 상자·머리의 버튼 등) — 그 안에 든 몸통 폭 조각(흰 글자 사이 틈)은 봉이 아님
-  const blockers = allBoxes.filter((b) => widthOf(b) > bodyW * 2.5);
+  // 사진 오른쪽 끝에 붙은 덩어리 = 가격 눈금의 현재가 상자 — 확대한 차트에선 몸통 폭과 비슷해 봉으로 읽히던 것 (2026-12-15 봉 5개 차트)
+  const edge = Math.max(2, Math.round(w * 0.01));
+  const blockers = allBoxes.filter((b) => widthOf(b) > bodyW * 2.5 || b.x1 >= w - 1 - edge);
   const inBlocker = (b: { x0: number; x1: number; y0: number; y1: number }) =>
     blockers.some((q) => b.x0 >= q.x0 - 1 && b.x1 <= q.x1 + 1 && b.y0 >= q.y0 - 1 && b.y1 <= q.y1 + 1);
   let boxes = allBoxes.filter((b) => Math.abs(widthOf(b) - bodyW) <= tol && !inBlocker(b));
-  if (boxes.length < 3) return fail("빨강·파랑 봉을 찾지 못했어요");
+  if (boxes.length < 2) return fail("빨강·파랑 봉을 찾지 못했어요");
   // 거래량 막대: 바닥(y1)이 같은 줄에 여럿 — 아래쪽에서 가장 많이 겹치는 바닥 줄
   const bottoms = new Map<number, number>();
   for (const b of boxes) if (b.y1 > h * 0.4) bottoms.set(b.y1, (bottoms.get(b.y1) ?? 0) + 1);
@@ -194,7 +277,12 @@ export function readCandlePixels(img: Rgba, n: number, tuneIn: Partial<Tune> = {
   let volume = 0;
   let volumeXs: number[] = [];
   let floor = h; // 가격 칸 아래 끝 (거래량 칸 위)
-  if (baseN >= Math.max(4, boxes.length * 0.2)) {
+  // 봉이 3~4개뿐인 확대 차트면 거래량 막대도 3~4개 (2026-12-15). 단 거래량 칸은 가격 봉들보다 통째로 아래 —
+  // 거래량 칸이 없는 차트에서 바닥이 우연히 같은 봉 3개를 거래량으로 보고 그 아래 봉을 다 지우던 것
+  const baseGroup = boxes.filter((b) => Math.abs(b.y1 - baseY) <= 1);
+  const baseTop = Math.min(...baseGroup.map((b) => b.y0));
+  const belowAll = boxes.filter((b) => Math.abs(b.y1 - baseY) > 1 && b.y1 >= baseTop).length <= Math.max(0, (boxes.length - baseGroup.length) * 0.1);
+  if (baseN >= Math.max(3, boxes.length * 0.2) && belowAll) {
     const bars = boxes.filter((b) => Math.abs(b.y1 - baseY) <= 1);
     volumeXs = bars.map((b) => (b.x0 + b.x1) / 2).sort((a, b) => a - b);
     floor = Math.min(...bars.map((b) => b.y0));
@@ -234,7 +322,6 @@ export function readCandlePixels(img: Rgba, n: number, tuneIn: Partial<Tune> = {
   const step = aligned && Math.abs(priceStep - 2 * volumeStep) <= volumeStep * 0.3 ? volumeStep : priceStep;
   if (!(step > 0)) return fail("봉 간격을 찾지 못했어요");
   // 꼬리 따라가기 도구: 몸통 가운데 열(±1)에서 같은 색이 이어지는 끝. 다른 색 선이 덮어 끊긴 곳(바탕색이 아닌 곳, 몸통 폭 2배·최소 8px까지)은 건너뜀
-  const bg = background(img);
   const at = (x: number, y: number) => (x >= 0 && x < w && y >= 0 && y < h ? cls[y * w + x] : NONE);
   const atW = (x: number, y: number) => (x >= 0 && x < w && y >= 0 && y < h ? wk[y * w + x] : NONE);
   const same = (x: number, y: number, c: number) => atW(x, y) === c || atW(x - 1, y) === c || atW(x + 1, y) === c;
@@ -259,7 +346,7 @@ export function readCandlePixels(img: Rgba, n: number, tuneIn: Partial<Tune> = {
   };
   // 봉 사슬: 오른쪽 끝 후보에서 시작해 한 칸씩 왼쪽으로, 앞 봉과 위아래로 가장 가까운 덩어리 (가격은 이어지니까 — 머리 글자·눈금 글자가 끼지 않게).
   // 그 자리에 없으면 빈 자리(null)로 두고 3칸 넘게 비면 멈춤
-  const maxJump = h * 0.25;
+  const maxJump = h * 0.4; // 확대한 차트는 이웃 봉끼리도 크게 떨어짐 (2026-12-15: 0.25 → 봉 8개 차트의 첫 봉을 놓침)
   const vdist = (a: Box, b: Box) => Math.max(0, Math.max(a.y0, b.y0) - Math.min(a.y1, b.y1));
   const chainFrom = (start: Box): (Box | null)[] => {
     const out: (Box | null)[] = [start];
@@ -297,10 +384,14 @@ export function readCandlePixels(img: Rgba, n: number, tuneIn: Partial<Tune> = {
   const rowFits = (xi: number, y: number, c: number) => {
     let hit = 0, cov = 0, flank = 0;
     for (let dx = -half; dx <= half; dx++) {
-      if (at(xi + dx, y) === c) hit++;
+      // 줄인 사진에선 도지(원래 1~2px 몸통)가 옅은 색으로만 남음 → 옅은 색도 몸통으로 (2026-12-16 봉 3개 차트의 오늘 도지)
+      if (at(xi + dx, y) === c || (tune.scaled && atW(xi + dx, y) === c)) hit++;
       else if (covered(xi + dx, y)) cov++;
     }
-    for (let d = half + 2; d <= flankTo; d++) flank += (at(xi - d, y) === c ? 1 : 0) + (at(xi + d, y) === c ? 1 : 0);
+    // 옆 틈의 같은 색은 두께가 있을 때만 셈 — 위·아래 3줄 떨어진 곳도 그 색이면 덩어리, 아니면 가는 가로선(현재가 점선)이라 무시.
+    // 오늘 봉이 도지면 현재가 점선 위에 딱 걸쳐 놓치던 것 (2026-12-16)
+    const thick = (x: number) => at(x, y) === c && (at(x, y - 3) === c || at(x, y + 3) === c);
+    for (let d = half + 2; d <= flankTo; d++) flank += (thick(xi - d) ? 1 : 0) + (thick(xi + d) ? 1 : 0);
     return hit >= Math.max(2, bodyW * 0.3) && hit + cov >= bodyW * 0.85 && flank <= 1;
   };
   /** ref: 이웃 봉 높이 — 후보가 여럿이면 그 높이에 가까운 것 (가격 칸의 최저가 표시 글자보다 진짜 봉) */
@@ -339,6 +430,14 @@ export function readCandlePixels(img: Rgba, n: number, tuneIn: Partial<Tune> = {
       chain[i] = t;
       thin++;
     }
+  }
+  // 첫 봉 앞 자리(가장 오래된 쪽)의 얇은 봉 — 열기로 지워진 작은 몸통. 사이·뒤 자리만 찾아서 확대한 봉 8개 차트의 첫 봉을 놓치던 것 (2026-12-15)
+  for (let k2 = 0; k2 < 3; k2++) {
+    const first = chain[0]!;
+    const t = cx(first) - step - half >= 1 ? thinAt(cx(first) - step, first.y0 - margin, first.y1 + margin, first) : null;
+    if (!t) break;
+    chain.unshift(t);
+    thin++;
   }
   const lastBox = chain[chain.length - 1]!;
   const after = thinAt(cx(lastBox) + step, lastBox.y0 - margin, lastBox.y1 + margin, lastBox);
@@ -442,6 +541,7 @@ export function readCandlePixels(img: Rgba, n: number, tuneIn: Partial<Tune> = {
     confident: confidence === "high",
     confidence,
     reason,
+    ...(even ? {} : { gaps: lastSlots.map((b, i) => (b ? -1 : i)).filter((i) => i >= 0) }),
     area,
     debug: { bodyW, k, step: Math.round(step * 10) / 10, boxes: merged.length, volume, thin, xs: chain.map((b) => (b ? `${Math.round(cx(b))}${b.thin ? "t" : ""}${b.cls === RED ? "r" : "b"}${b.y0}-${b.y1}` : "_")).join(" ") },
   };

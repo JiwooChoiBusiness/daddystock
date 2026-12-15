@@ -136,6 +136,40 @@ export function applyColors(p: PatternBar[], colors: unknown): PatternBar[] {
   });
 }
 
+/** 직접 고치기 (2026-12-15): 봉 하나의 색을 바꿈 — 양↔음은 시가·종가를 맞바꾸고, 도지는 몸통을 없애고, 도지에서 양·음으로는 작은 몸통을 만듦 */
+export function recolorBar(b: PatternBar, color: Color): PatternBar {
+  if (color === b.color) return b;
+  const lo = Math.min(b.o, b.c), hi = Math.max(b.o, b.c);
+  if (color === "도") {
+    const mid = Math.round((lo + hi) / 2);
+    return { ...b, color, o: mid, c: mid };
+  }
+  let [bot, top] = [lo, hi];
+  if (top - bot < 4) {
+    const mid = (lo + hi) / 2;
+    bot = Math.max(b.l, Math.round(mid - 4));
+    top = Math.min(b.h, Math.round(mid + 4));
+    if (top <= bot) [bot, top] = [Math.max(0, bot - 2), Math.min(100, top + 2)];
+  }
+  return color === "양" ? { ...b, color, o: bot, c: top } : { ...b, color, o: top, c: bot };
+}
+/** 누를 때마다 양 → 음 → 도 → 양 */
+export const nextColor = (c: Color): Color => (c === "양" ? "음" : c === "음" ? "도" : "양");
+/** 빈 자리('?')를 채울 봉 — 양옆 봉 높이 가운데에 작은 몸통 */
+export function fillBar(prev: PatternBar | null | undefined, next: PatternBar | null | undefined, color: Color = "양"): PatternBar {
+  const mids = [prev, next].filter((b): b is PatternBar => !!b).map((b) => (b.o + b.c) / 2);
+  const mid = mids.length ? Math.round(mids.reduce((s, x) => s + x, 0) / mids.length) : 50;
+  const base: PatternBar = { color: "양", o: Math.max(0, mid - 5), c: Math.min(100, mid + 5), h: Math.min(100, mid + 10), l: Math.max(0, mid - 10) };
+  return recolorBar(base, color);
+}
+
+/** 왼쪽(더 오래된 쪽)에 봉 하나 더 — 첫 봉 옆에 같은 높이의 작은 양봉 (사진에서 빠진 봉을 직접 채울 때) */
+export function olderBar(first: PatternBar | undefined): PatternBar {
+  const mid = first ? Math.round((first.o + first.c) / 2) : 50;
+  const o = Math.max(0, mid - 5), c = Math.min(100, mid + 5);
+  return { color: "양", o, c, h: Math.min(100, c + 5), l: Math.max(0, o - 5) };
+}
+
 /** 사진에서 읽을 봉 수 (기본 10, 최대 20) */
 export const DEFAULT_COUNT = 10;
 export const MAX_COUNT = 20;

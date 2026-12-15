@@ -1,7 +1,7 @@
 // 데이터 비서에 붙이는 차트 사진을 폰에서 줄여 보내기 (2026-12-14 차트 모양 찾기).
 // 긴 변 1600px JPEG(AI로 읽을 때만 보냄) + 대화 기록용 작은 미리보기(240px) + 폰에서 봉을 직접 읽을 픽셀(긴 변 2400px까지, 압축 전)
 import type { PixelRead, Rgba } from "./candlePixels";
-import { encodePattern } from "./candleMatch";
+import { encodePattern, type PatternBar } from "./candleMatch";
 
 export interface ShrunkImage {
   mime: "image/jpeg";
@@ -10,14 +10,15 @@ export interface ShrunkImage {
   pixels: Rgba; // 픽셀로 봉 읽기용 (보내지 않음)
 }
 
-/** 미리보기로 확인한 판독 하나만 사용한다. 외부 전송은 매번 별도 동의를 받는다. */
-export function photoAttachment(img: ShrunkImage, read: PixelRead, count: number, confirm: (message: string) => boolean) {
-  if (read.ok && read.candles.length === count && read.confidence !== "low") {
-    if (!read.confident && !confirm("사진에서 읽은 순서와 마지막 봉이 맞나요? 확인하면 사진 없이 이 모양으로 검색해요.")) return null;
-    return { phonePattern: { pattern: encodePattern(read.candles), total: read.total } };
-  }
-  if (!confirm(`${read.reason ?? "폰에서 봉을 정확히 읽지 못했어요."}\n\n마지막 ${count}개 봉을 읽기 위해 사진 전체를 축소해 Google AI로 보낼까요? 계좌나 잔고가 보이면 취소하고 차트만 잘라 올려 주세요.`)) return null;
-  return { image: { mime: img.mime, data: img.data } };
+/** 보낼 것 고르기 (2026-12-15 직접 고치기):
+ *  - ai: 'AI에게 읽히기'를 눌렀을 때만 사진(1600px)을 보냄 — 버튼 글이 곧 동의 (사진이 Google로 간다고 적혀 있음)
+ *  - 아니면 폰이 읽은 봉(고쳤으면 고친 봉)만 보냄 — 미리보기에 그 봉이 보이고 '보내기'를 누른 것이 확인. 2개 미만이면 보낼 게 없음 */
+export function photoPayload(img: ShrunkImage, read: PixelRead | null, o: { edited?: PatternBar[] | null; ai?: boolean } = {}) {
+  if (o.ai) return { image: { mime: img.mime, data: img.data } };
+  if (!o.edited && read?.gaps?.length) return null; // 못 읽은 자리가 남음 — 사이를 건너뛴 모양으로 찾지 않게 ('?'를 채우거나 AI로)
+  const bars = o.edited ?? (read?.ok ? read.candles : []);
+  if (bars.length < 2) return null;
+  return { phonePattern: { pattern: encodePattern(bars), total: Math.max(read?.total ?? 0, bars.length), ...(o.edited ? { edited: true } : {}) } };
 }
 
 /** 관리자 기록용 미리보기: 차트 부분만 잘라 가로 320px JPEG (base64, 10KB 안팎). 폰이 못 읽었으면 사진 전체를 240px로 (글자는 못 읽을 크기).

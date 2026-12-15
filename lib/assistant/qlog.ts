@@ -35,6 +35,7 @@ export interface PhotoLog {
   reason?: string;
   pattern?: string; // 읽은 모양 ("양:o,h,l,c …")
   img?: boolean; // 미리보기 사진을 따로 남겼나
+  edited?: boolean; // 사용자가 미리보기에서 봉을 직접 고쳐서 보냄 (2026-12-16)
 }
 
 export const PHOTO_DAYS = 30;

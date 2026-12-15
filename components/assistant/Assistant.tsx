@@ -7,9 +7,9 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { getKrxName } from "@/lib/krx/search";
 import { deleteChat, getCurrentChatId, listChats, newChatId, saveChat, setCurrentChat, type StoredChat } from "@/lib/storage/chats";
 import { storageGet, storageSet } from "@/lib/storage/store";
-import { logThumb, photoAttachment, shrinkImage, type ShrunkImage } from "@/lib/assistant/shrinkImage";
-import { readCandlePixels } from "@/lib/assistant/candlePixels";
-import { DEFAULT_COUNT, describePattern, encodePattern } from "@/lib/assistant/candleMatch";
+import { logThumb, photoPayload, shrinkImage, type ShrunkImage } from "@/lib/assistant/shrinkImage";
+import { readCandlePixels, readPhoto } from "@/lib/assistant/candlePixels";
+import { describePattern, encodePattern, fillBar, nextColor, olderBar, recolorBar, requestedCount, type PatternBar as Bar } from "@/lib/assistant/candleMatch";
 import { parseCandleQuery } from "@/lib/assistant/candleQuery";
 
 // 데이터 비서: 우리 데이터(연속·수급·반등 패턴·ML 등급·종목 시세)를 조회해 짧게 답한다. 이어지는 질문 가능.
@@ -304,6 +304,79 @@ function CardList({ cards, onPick }: { cards: Cards; onPick: (c: Card) => void }
 }
 
 /** 지난 대화 목록 (사이드바·서랍 공용) */
+/** 봉 하나 그림 (0~100 → 세로). 양 빨강·음 파랑·도지 회색 가로줄 */
+function BarGlyph({ b }: { b: Bar }) {
+  const y = (v: number) => 100 - v;
+  const top = y(Math.max(b.o, b.c)), bot = y(Math.min(b.o, b.c));
+  const cls = b.color === "양" ? "text-up" : b.color === "음" ? "text-down" : "text-secondary";
+  return (
+    <svg viewBox="0 0 20 100" preserveAspectRatio="none" className={`h-10 w-5 ${cls}`} aria-hidden="true">
+      <line x1="10" x2="10" y1={y(b.h)} y2={y(b.l)} stroke="currentColor" strokeWidth="2" vectorEffect="non-scaling-stroke" />
+      {b.color === "도" ? (
+        <line x1="2" x2="18" y1={top} y2={top} stroke="currentColor" strokeWidth="2" vectorEffect="non-scaling-stroke" />
+      ) : (
+        <rect x="3" width="14" y={top} height={Math.max(4, bot - top)} fill="currentColor" />
+      )}
+    </svg>
+  );
+}
+
+/** 직접 고치기 (2026-12-16): 봉을 누르면 양 → 음 → 도, 못 읽은 자리('?')는 눌러서 채움, 왼쪽 +/−로 오래된 쪽 봉 더하기·빼기. 오른쪽 끝이 오늘 */
+function CandleEditor({ bars, onChange }: { bars: (Bar | null)[]; onChange: (b: (Bar | null)[]) => void }) {
+  const box = "flex h-14 w-9 shrink-0 flex-col items-center justify-center rounded-md";
+  const near = (i: number, d: 1 | -1) => {
+    for (let j = i + d; j >= 0 && j < bars.length; j += d) if (bars[j]) return bars[j];
+    return null;
+  };
+  // 봉이 많아 옆으로 넘치면 처음엔 오른쪽 끝(오늘)부터 보이게 (+로 왼쪽에 더할 땐 그대로)
+  const row = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (row.current) row.current.scrollLeft = row.current.scrollWidth;
+  }, []);
+  return (
+    <div className="mt-2">
+      <div ref={row} className="flex items-stretch gap-1 overflow-x-auto pb-1">
+        <button type="button" onClick={() => onChange([olderBar(bars.find(Boolean) ?? undefined), ...bars])} aria-label="왼쪽(더 오래된 쪽)에 봉 더하기" className={`${box} border border-dashed border-[var(--border-subtle)] text-[18px] text-tertiary`}>
+          +
+        </button>
+        {bars.length > 2 && (
+          <button type="button" onClick={() => onChange(bars.slice(1))} aria-label="맨 왼쪽 봉 빼기" className={`${box} border border-dashed border-[var(--border-subtle)] text-[18px] text-tertiary`}>
+            −
+          </button>
+        )}
+        {bars.map((b, i) => {
+          const day = i === bars.length - 1 ? "오늘" : `${bars.length - i - 1}일 전`;
+          return b ? (
+            <button
+              key={i}
+              type="button"
+              onClick={() => onChange(bars.map((x, j) => (j === i && x ? recolorBar(x, nextColor(x.color)) : x)))}
+              aria-label={`${day} ${b.color === "도" ? "도지" : `${b.color}봉`} — 눌러서 바꾸기`}
+              className={`${box} bg-base`}
+            >
+              <BarGlyph b={b} />
+              <span className={`text-[10px] leading-tight ${i === bars.length - 1 ? "font-semibold text-primary" : "text-tertiary"}`}>{i === bars.length - 1 ? "오늘" : b.color}</span>
+            </button>
+          ) : (
+            <button
+              key={i}
+              type="button"
+              onClick={() => onChange(bars.map((x, j) => (j === i ? fillBar(near(i, -1), near(i, 1)) : x)))}
+              aria-label={`${day} 못 읽은 봉 — 눌러서 채우기`}
+              className={`${box} border-2 border-dashed border-[var(--accent)] text-[16px] font-bold text-accent`}
+            >
+              ?<span className="text-[10px] font-normal leading-tight">{i === bars.length - 1 ? "오늘" : "채우기"}</span>
+            </button>
+          );
+        })}
+      </div>
+      <p className="mt-0.5 text-[11.5px] leading-snug text-tertiary">
+        왼쪽이 오래된 봉, 오른쪽 끝이 오늘이에요. 틀린 봉은 눌러서 양봉 → 음봉 → 도지로 바꿔요.{bars.some((b) => !b) ? " '?'는 폰이 못 읽은 자리예요 — 눌러서 채워요." : ""}
+      </p>
+    </div>
+  );
+}
+
 function ChatList({
   chats,
   currentId,
@@ -369,8 +442,29 @@ export default function Assistant() {
   const photoVersion = useRef(0);
   const [loadingPhoto, setLoadingPhoto] = useState(false);
   const photoQuery = photo ? parseCandleQuery(input) : null;
-  const photoCount = photoQuery && !photoQuery.error ? photoQuery.count : null;
-  const phoneRead = useMemo(() => photo && photoCount ? readCandlePixels(photo.pixels, photoCount) : null, [photo, photoCount]);
+  // 개수를 안 적었으면 기본 10개, 사진 속 봉이 10개보다 적으면 전부 (2026-12-16 봉 3~9개 사진)
+  const explicitCount = photo && photoQuery && !photoQuery.error ? requestedCount(input) : null;
+  const queryOk = !!photo && !!photoQuery && !photoQuery.error;
+  const photoRead = useMemo(() => (photo && queryOk ? readPhoto(photo.pixels, explicitCount) : null), [photo, queryOk, explicitCount]);
+  const phoneRead = photoRead?.read ?? null;
+  const photoCount = photoRead?.count ?? null;
+  // 직접 고친 봉 — 같은 사진·같은 개수일 때만 (사진을 바꾸거나 '마지막 5개'로 바꾸면 다시 읽은 것으로)
+  const [edited, setEdited] = useState<{ photo: ShrunkImage; count: number; bars: (Bar | null)[] } | null>(null);
+  const [editing, setEditing] = useState(false);
+  // 읽은 봉 + 못 읽은 자리(null) — 자리 순서 그대로 ('?'로 보여 줌)
+  const readSlots = useMemo(() => {
+    if (!phoneRead?.ok) return [] as (Bar | null)[];
+    const gaps = new Set(phoneRead.gaps ?? []);
+    const out: (Bar | null)[] = [];
+    for (let i = 0, k = 0; i < phoneRead.candles.length + gaps.size; i++) out.push(gaps.has(i) ? null : phoneRead.candles[k++]);
+    return out;
+  }, [phoneRead]);
+  const userSlots = edited && edited.photo === photo && edited.count === photoCount ? edited.bars : null;
+  const slots = userSlots ?? readSlots;
+  const blanks = slots.filter((b) => !b).length;
+  const shownBars = slots.filter((b): b is Bar => !!b);
+  const fixedBars = userSlots && !blanks ? shownBars : null; // 고친 봉 (빈 자리 없이 다 채웠을 때만 보냄)
+  const editorOpen = queryOk && (editing || !!userSlots || phoneRead?.confidence !== "high");
   const fileRef = useRef<HTMLInputElement>(null);
   const [clock, setClock] = useState<{ startedAt: number; now: number } | null>(null);
   const listRef = useRef<HTMLDivElement>(null); // 스크롤되는 곳은 대화 목록 하나뿐
@@ -384,7 +478,7 @@ export default function Assistant() {
   const { loggedIn, admin } = useMe();
   // 관리자 점검용: 브라우저에서 픽셀 읽기를 바로 시험 (나무 화면처럼 그린 차트로 정확도 재기)
   useEffect(() => {
-    if (admin) (window as unknown as { __candlePixels?: unknown }).__candlePixels = { readCandlePixels, encodePattern };
+    if (admin) (window as unknown as { __candlePixels?: unknown }).__candlePixels = { readCandlePixels, readPhoto, encodePattern };
   }, [admin]);
   const page = pathname === "/" ? "home" : pathname.startsWith("/movers") ? "movers" : pathname.startsWith("/stock/") ? "stock" : pathname.startsWith("/search") ? "search" : pathname.startsWith("/settings") ? "settings" : "other";
   const stockSymbol = page === "stock" ? decodeURIComponent(pathname.slice("/stock/".length)) : null;
@@ -581,6 +675,8 @@ export default function Assistant() {
     setPhoto(null);
     setPhotoErr(null);
     setLoadingPhoto(false);
+    setEdited(null);
+    setEditing(false);
   }
 
   async function pickPhoto(file: File | undefined) {
@@ -598,7 +694,7 @@ export default function Assistant() {
     }
   }
 
-  async function send(text: string) {
+  async function send(text: string, opts: { ai?: boolean } = {}) {
     const img = photo;
     const q = text.trim() || (img ? "이 차트랑 오늘 같은 모양인 종목 찾아줘" : "");
     if (!q || busy || loadingPhoto) return;
@@ -606,16 +702,24 @@ export default function Assistant() {
       setInput(text); // 예시 질문·조건 버튼도 미리보기부터 갱신
       return;
     }
-    const attachment = !img ? {} : phoneRead && photoCount
-      ? photoAttachment(img, phoneRead, photoCount, (message) => window.confirm(message))
-      : null;
-    if (!attachment) return;
+    // 사진: 'AI에게 읽히기'를 눌렀을 때만 사진을 보내고, 아니면 미리보기에 보이는 봉(고쳤으면 고친 봉)만
+    if (img && !opts.ai && blanks) {
+      setPhotoErr("'?' 자리를 눌러 봉을 채우거나 'AI에게 읽히기'를 눌러 주세요.");
+      return;
+    }
+    const attachment = !img ? {} : photoPayload(img, phoneRead, { edited: fixedBars, ai: opts.ai });
+    if (!attachment) {
+      if (img) setPhotoErr("보낼 봉이 없어요. 왼쪽 +로 봉을 만들거나 'AI에게 읽히기'를 눌러 주세요.");
+      return;
+    }
     // 관리자 기록용: 차트 부분만 작게 + 폰 판독 결과 (원본은 안 보냄)
     const photoLog = img
       ? {
           thumb: logThumb(img, phoneRead) ?? undefined,
           count: photoCount ?? undefined,
-          ...(phoneRead ? { total: phoneRead.total, confidence: phoneRead.confidence, reason: phoneRead.reason, ...(phoneRead.candles.length >= 2 ? { pattern: encodePattern(phoneRead.candles) } : {}) } : {}),
+          edited: !!fixedBars && !opts.ai,
+          ...(phoneRead ? { total: phoneRead.total, confidence: phoneRead.confidence, reason: phoneRead.reason } : {}),
+          ...(shownBars.length >= 2 ? { pattern: encodePattern(shownBars) } : {}),
         }
       : undefined;
     touched.current = true;
@@ -872,28 +976,66 @@ export default function Assistant() {
 
               <div className="shrink-0 border-t border-subtle px-4 pb-2 pt-2 md:px-6">
                 {photo && (
-                  <div className="mb-2 flex items-center gap-2.5 rounded-xl bg-surface p-2">
-                    {/* eslint-disable-next-line @next/next/no-img-element -- 방금 고른 사진 미리보기 (data URL) */}
-                    <img src={photo.thumb} alt="고른 차트 사진" className="h-14 w-14 shrink-0 rounded-lg object-cover" />
-                    {photoQuery?.error ? (
-                      <span role="alert" className="min-w-0 flex-1 text-[12px] text-down">{photoQuery.error}</span>
-                    ) : phoneRead && phoneRead.confidence !== "low" ? (
-                      <span className="min-w-0 flex-1 text-[12px] leading-snug text-secondary">
-                        <b className="text-primary">이렇게 읽었어요</b> - {describePattern(phoneRead.candles)}
-                        <span className="block text-tertiary">
-                          {phoneRead.reason} 오른쪽 {phoneRead.candles.length}개 · 개수를 바꾸려면 &ldquo;마지막 5개&rdquo;처럼 적어 주세요. 사진은 폰에서 읽고, 차트 부분만 작게 줄여 기록에 남겨요.
+                  <div className="mb-2 rounded-xl bg-surface p-2">
+                    <div className="flex items-center gap-2.5">
+                      {/* eslint-disable-next-line @next/next/no-img-element -- 방금 고른 사진 미리보기 (data URL) */}
+                      <img src={photo.thumb} alt="고른 차트 사진" className="h-14 w-14 shrink-0 rounded-lg object-cover" />
+                      {photoQuery?.error ? (
+                        <span role="alert" className="min-w-0 flex-1 text-[12px] text-down">{photoQuery.error}</span>
+                      ) : !editorOpen ? (
+                        <span className="min-w-0 flex-1 text-[12px] leading-snug text-secondary">
+                          <b className="text-primary">이렇게 읽었어요</b> - {describePattern(shownBars)}
+                          <span className="block text-tertiary">
+                            사진 속 봉 {phoneRead?.total}개 중 오른쪽 {shownBars.length}개 ·{" "}
+                            <button type="button" onClick={() => setEditing(true)} className="font-semibold text-accent underline-offset-2">
+                              틀렸으면 고치기
+                            </button>
+                          </span>
                         </span>
-                      </span>
-                    ) : (
-                      <span className="min-w-0 flex-1 text-[12px] leading-snug text-secondary">
-                        <b className="text-primary">오른쪽 {photoCount}봉</b> - {phoneRead?.reason}
-                        <span className="block text-tertiary">보내기에서 동의할 때만 사진을 Google AI로 보내요. 봉 수를 줄이거나 사진을 다시 선택할 수도 있어요.</span>
-                      </span>
+                      ) : (
+                        <span className="min-w-0 flex-1 text-[12px] leading-snug text-secondary">
+                          <b className="text-primary">
+                            {blanks ? `못 읽은 봉이 ${blanks}개 있어요` : fixedBars ? "고친 모양으로 찾아요" : shownBars.length < 2 ? "봉을 찾지 못했어요" : phoneRead?.confidence === "high" ? "읽은 모양이에요" : "맞는지 봐 주세요"}
+                          </b>
+                          {!userSlots && !blanks && phoneRead?.reason ? ` - ${phoneRead.reason}` : ""}
+                          <span className="block text-tertiary">
+                            {blanks
+                              ? "아래 '?'를 눌러 채우면 그 모양으로 찾아요. 어려우면 AI에게 읽혀 보세요."
+                              : shownBars.length < 2
+                                ? "차트만 보이게 다시 찍거나, 왼쪽 +로 봉을 만들거나, AI에게 읽혀 보세요."
+                                : "맞으면 그대로 보내기, 틀린 봉은 아래에서 눌러 고쳐요."}
+                          </span>
+                        </span>
+                      )}
+                      {!editorOpen && !photoQuery?.error && shownBars.length >= 2 && <MiniCandles data={shownBars.map((b) => [b.o, b.h, b.l, b.c])} count={shownBars.length} width={Math.min(120, shownBars.length * 10)} height={40} />}
+                      <button type="button" onClick={clearPhoto} aria-label="사진 빼기" className="shrink-0 self-start px-1.5 text-[18px] text-tertiary">
+                        ×
+                      </button>
+                    </div>
+                    {editorOpen && photoCount != null && (
+                      <CandleEditor
+                        key={photoVersion.current}
+                        bars={slots}
+                        onChange={(bars) => {
+                          setPhotoErr(null);
+                          setEdited({ photo, count: photoCount, bars });
+                        }}
+                      />
                     )}
-                    {phoneRead && phoneRead.confidence !== "low" && <MiniCandles data={phoneRead.candles.map((b) => [b.o, b.h, b.l, b.c])} count={phoneRead.candles.length} width={Math.min(120, phoneRead.candles.length * 10)} height={40} />}
-                    <button type="button" onClick={clearPhoto} aria-label="사진 빼기" className="shrink-0 px-1.5 text-[18px] text-tertiary">
-                      ×
-                    </button>
+                    {editorOpen && (
+                      <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px]">
+                        {userSlots && (
+                          <button type="button" onClick={() => setEdited(null)} className="font-semibold text-secondary">
+                            처음 읽은 대로
+                          </button>
+                        )}
+                        <button type="button" disabled={busy} onClick={() => void send(input, { ai: true })} className="font-semibold text-accent disabled:opacity-40">
+                          AI에게 읽히기 ↗
+                        </button>
+                        <span className="text-tertiary">사진이 Google AI로 가요 · 30초쯤</span>
+                      </div>
+                    )}
+                    {!editorOpen && !photoQuery?.error && <p className="mt-1 text-[11.5px] text-tertiary">사진은 폰에서 읽고, 차트 부분만 작게 줄여 기록에 남겨요.</p>}
                   </div>
                 )}
                 {photoErr && <p className="mb-1.5 text-[12px] text-down">{photoErr}</p>}
@@ -923,7 +1065,7 @@ export default function Assistant() {
                   <input
                     value={input}
                     onChange={(e) => setInput(e.target.value)}
-                    placeholder={photo ? `기본 ${DEFAULT_COUNT}봉 · 예) 마지막 5개` : "예: 기관이 연속으로 판 종목은?"}
+                    placeholder={photo ? "예) 마지막 5개" : "예: 기관이 연속으로 판 종목은?"}
                     maxLength={300}
                     className="h-11 min-w-0 flex-1 rounded-xl bg-surface px-3.5 text-[14px] outline-none placeholder:text-tertiary"
                   />

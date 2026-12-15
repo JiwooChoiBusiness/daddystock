@@ -40,7 +40,7 @@ function sanitizeImage(raw: unknown): CandleImage | undefined {
 }
 
 /** 관리자 기록용 사진 정보 (폰이 만듦): 차트 부분만 작게 줄인 JPEG + 폰 판독 결과. 사진은 80KB(base64) 넘으면 버림 */
-function sanitizePhotoLog(raw: unknown): { thumb?: string; count?: number; total?: number; confidence?: PhotoLog["confidence"]; reason?: string; pattern?: string } | undefined {
+function sanitizePhotoLog(raw: unknown): { thumb?: string; count?: number; total?: number; confidence?: PhotoLog["confidence"]; reason?: string; pattern?: string; edited?: boolean } | undefined {
   if (!raw || typeof raw !== "object") return undefined;
   const r = raw as Record<string, unknown>;
   const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= 500 ? Math.round(v) : undefined);
@@ -53,6 +53,7 @@ function sanitizePhotoLog(raw: unknown): { thumb?: string; count?: number; total
     ...(confidence ? { confidence } : {}),
     ...(typeof r.reason === "string" && r.reason ? { reason: r.reason.slice(0, 80) } : {}),
     ...(typeof r.pattern === "string" && r.pattern.length <= 800 ? { pattern: r.pattern } : {}),
+    ...(r.edited === true ? { edited: true } : {}),
   };
 }
 
@@ -75,8 +76,8 @@ export async function POST(req: NextRequest) {
   const context = sanitizeContext(body.context);
   const image = sanitizeImage(body.image);
   // 폰에서 픽셀로 읽은 봉 (사진은 안 옴): { pattern: "음:…", total }
-  const pr = body.phonePattern as { pattern?: unknown; total?: unknown } | undefined;
-  const phone = pr && typeof pr.pattern === "string" && pr.pattern.length <= 800 ? { pattern: pr.pattern, total: Number(pr.total) || 0 } : undefined;
+  const pr = body.phonePattern as { pattern?: unknown; total?: unknown; edited?: unknown } | undefined;
+  const phone = pr && typeof pr.pattern === "string" && pr.pattern.length <= 800 ? { pattern: pr.pattern, total: Number(pr.total) || 0, ...(pr.edited === true ? { edited: true } : {}) } : undefined;
   const photoLog = image || phone ? sanitizePhotoLog(body.photoLog) : undefined;
   const history = sanitize(body.history);
   if (!history) return NextResponse.json({ error: { code: "BAD_REQUEST" } }, { status: 400 });
@@ -134,6 +135,7 @@ export async function POST(req: NextRequest) {
               // 폰이 읽은 모양, AI로 읽었으면 AI가 읽어 찾은 모양
               pattern: phone?.pattern ?? (reply?.calls?.find((c) => c.name === "match_candles")?.args as { pattern?: string } | undefined)?.pattern ?? photoLog?.pattern,
               img: !!photoLog?.thumb,
+              ...(phone?.edited ? { edited: true } : {}),
             } satisfies PhotoLog,
           }
         : {}),
