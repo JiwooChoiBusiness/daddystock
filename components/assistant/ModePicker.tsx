@@ -141,10 +141,7 @@ export function TargetPicker({ choices, value, onChange, disabled }: { choices: 
       disabled={disabled}
       ariaLabel={`검증 대상: ${cur.label} — 바꾸기`}
       label={
-        <span className="truncate">
-          <span className="font-normal text-tertiary">대상 </span>
-          {cur.key === "ask" ? "질문에서" : cur.label}
-        </span>
+        <span className="truncate">{cur.key === "ask" ? "질문에서" : cur.label}</span>
       }
     >
       {(close) => (
