@@ -28,7 +28,7 @@ export function resolveMode(requested: Mode, text: string, previous?: string, ph
   }
   if (!photo && previous?.startsWith("strategy_test ") &&
       ((previous.includes('"pending":"target"') && /^[가-힣0-9A-Za-z&]{2,16}$/.test(q) && !/찾아|얼마|보여/.test(q)) ||
-      /(?:^그대로|^같은조건|^다시검증|[0-9]+일(?:로|간|뒤|후|만)|보유|손절|익절|팔기|팔아|매도조건|바꿔|늘려|줄여|로검증|^코스닥전체$|^코스피전체$)/.test(q))) {
+      /(?:^그대로|^같은조건|^다시검증|[0-9]+일(?:로|간|뒤|후|만)|보유|손절|익절|팔기|팔아|매도조건|바꿔|늘려|줄여|로검증|^코스닥전체$|^코스피전체$|^(?:코스피|코스닥)(?:전체|시장|종목)?(?:으로|로|에서)?(?:해줘|검증해줘)?$)/.test(q))) {
     return route("strategy", "직전 전략의 조건 수정");
   }
   return route("quick", photo ? "차트 모양 검색" : "기본 데이터 조회");

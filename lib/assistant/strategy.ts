@@ -4,7 +4,7 @@ import { loadUniverseBars, UNIVERSE_LABEL, type Universe } from "@/lib/lab/data"
 import { FLOW_VARS, INDEX_VARS, parse, varsOf, type Bars } from "@/lib/lab/formula";
 import { checkRule, COST_PCT, type Rule } from "@/lib/lab/sim";
 import { reportConfigured } from "@/lib/report/llm";
-import type { AskOptions, AssistantReply, ChatTurn, Step } from "./gemini";
+import { koreanThought, type AskOptions, type AssistantReply, type ChatTurn, type Step } from "./gemini";
 import { reference } from "./methods";
 import { observed, source, type Execution } from "./trace";
 import { loadCtx } from "./tools";
@@ -64,6 +64,9 @@ function marketTarget(q: string): StrategyTarget | undefined {
   if (/전\s*종목|전체\s*시장/.test(q)) return { universe: "all" };
   if (/코스피\s*(전체|종목|시장)/.test(q)) return { universe: "KOSPI" };
   if (/코스닥\s*(전체|종목|시장)/.test(q)) return { universe: "KOSDAQ" };
+  // 대상만 짧게 답한 경우 ('코스피', '코스닥으로', '코스피로 해줘') — 종목 이름으로 보고 못 찾던 것 (2026-12-15)
+  const m = /^(코스피|코스닥)(?:전체|시장|종목)?(?:으로|로|만|에서|에)?(?:해줘|해주세요|해|검증해줘|검증)?$/.exec(q.replace(/\s+/g, "").replace(/[.!?~]+$/, ""));
+  if (m) return { universe: m[1] === "코스피" ? "KOSPI" : "KOSDAQ" };
 }
 
 function validBars(b: Bars, vars: Set<string>) {
@@ -101,17 +104,34 @@ export async function verifyStrategy(history: ChatTurn[], opts: AskOptions, run:
     t.codes.length === 1 ? rows.find(r => r.code === t.codes[0])?.name ?? t.codes[0] : "선택한 " + t.codes.length + "종목";
   const instructions = "\n[데이터 비서 전략 검증]\n" + reference("strategy", p) +
     "\n위 연속 일수 정의를 앞의 예시보다 우선해. 사용자가 종목을 명시하면 stock에 정확한 종목명 하나를 넣어. 매매 조건을 빠뜨리거나 임의로 추가하지 마. 지금 전략 그대로 검증하거나 대상만 변경하면 change=false로 두고, 조건이 모호하면 되물어.";
+  // AI 생각 요약: 다른 모드처럼 한국어로 '생각 과정'에 (번역은 질문당 3단락까지, 순서대로)
+  let translated = 0;
+  let thoughts: Promise<void> = Promise.resolve();
+  const onThought = (section: string) => {
+    if (translated++ >= 3) return;
+    const ko = koreanThought(section);
+    thoughts = thoughts
+      .then(async () => {
+        const text = await ko;
+        if (!text) return;
+        const step: Step = { type: "thought", text };
+        steps.push(step);
+        opts.onStep?.(step);
+      })
+      .catch(() => {});
+  };
   const turn = await run.measure("agent", "strategy_rules", "매매 조건 해석", async e => {
     source(e, "prices", ctx.days.slice(-1));
     const out = await strategyTurn({
       name: target ? label(target) : "미지정", versions: [],
       chat: history.slice(0, -1).map(t => ({ role: t.role === "user" ? "user" : "ai", text: t.text, at: 0 })),
-    }, q, null, AbortSignal.timeout(40_000), last.rule, meta, instructions);
+    }, q, null, AbortSignal.timeout(40_000), last.rule, meta, instructions, onThought);
+    await thoughts;
     e.model = meta.models.at(-1);
     if (!out.rule && !last.rule) e.status = "clarify";
     return out;
   });
-  if (!selected && turn.stock) {
+  if (!selected && turn.stock && !marketTarget(q)) { // 시장을 말했는데 AI가 '코스피'를 종목 칸에 넣은 경우는 시장으로
     const query = turn.stock.replace(/\s/g, "").toUpperCase();
     const hits = rows.filter(r => r.code === query || r.name.replace(/\s/g, "").toUpperCase() === query);
     if (hits.length !== 1) return reply("검증할 종목을 확인하지 못했어요. 종목명이나 6자리 코드를 알려 주세요.", prefix + JSON.stringify({ rule: turn.rule ?? last.rule, pending: "target" }));

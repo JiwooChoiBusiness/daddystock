@@ -10,37 +10,6 @@ export const FALLBACK_MODES: ModeOption[] = MODES.map((m) => ({ id: m.id, label:
 
 export const MODE_LABEL: Record<Mode, string> = { auto: "자동", quick: "빠른 검색", analysis: "종합 분석", strategy: "전략 검증" };
 
-/** 모드 아이콘 (선 아이콘, 글자색을 따름) */
-export function ModeIcon({ id, className = "h-[18px] w-[18px]" }: { id: Mode; className?: string }) {
-  const p = { width: 24, height: 24, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 1.8, strokeLinecap: "round" as const, strokeLinejoin: "round" as const, className, "aria-hidden": true };
-  if (id === "quick")
-    return (
-      <svg {...p}>
-        <circle cx="11" cy="11" r="6" />
-        <path d="m20 20-4.2-4.2" />
-      </svg>
-    );
-  if (id === "analysis")
-    return (
-      <svg {...p}>
-        <path d="M4 20V10M10 20V4M16 20v-7M22 20H2" />
-      </svg>
-    );
-  if (id === "strategy")
-    return (
-      <svg {...p}>
-        <path d="M9 3h6M10 3v6l-5 9a2 2 0 0 0 1.7 3h10.6A2 2 0 0 0 19 18l-5-9V3" />
-        <path d="M7.5 15h9" />
-      </svg>
-    );
-  return (
-    <svg {...p}>
-      <path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z" />
-      <path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z" />
-    </svg>
-  );
-}
-
 /** 바깥을 누르거나 Esc면 닫힘. 아래쪽 입력창 위로 펼침 */
 function Dropdown({ label, ariaLabel, children, disabled }: { label: ReactNode; ariaLabel: string; children: (close: () => void) => ReactNode; disabled?: boolean }) {
   const [open, setOpen] = useState(false);
@@ -85,7 +54,7 @@ function Dropdown({ label, ariaLabel, children, disabled }: { label: ReactNode; 
   );
 }
 
-function Item({ checked, disabled, onPick, icon, title, sub }: { checked: boolean; disabled?: boolean; onPick: () => void; icon?: ReactNode; title: string; sub?: string }) {
+function Item({ checked, disabled, onPick, title, sub }: { checked: boolean; disabled?: boolean; onPick: () => void; title: string; sub?: string }) {
   return (
     <button
       type="button"
@@ -95,7 +64,6 @@ function Item({ checked, disabled, onPick, icon, title, sub }: { checked: boolea
       onClick={onPick}
       className={`flex min-h-[52px] w-full items-center gap-3 rounded-xl px-3 py-2 text-left disabled:opacity-45 ${checked ? "bg-base" : "active:bg-base"}`}
     >
-      {icon && <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${checked ? "bg-accent-bg text-accent" : "bg-base text-secondary"}`}>{icon}</span>}
       <span className="min-w-0 flex-1">
         <span className="block text-[14px] font-semibold text-primary">{title}</span>
         {sub && <span className="block text-[12px] leading-snug text-tertiary">{sub}</span>}
@@ -114,12 +82,7 @@ export function ModePicker({ modes, value, onChange, strategyConfigured, disable
     <Dropdown
       disabled={disabled}
       ariaLabel={`분석 방식: ${cur?.label ?? "자동"} — 바꾸기`}
-      label={
-        <>
-          <ModeIcon id={cur?.id ?? "auto"} className="h-4 w-4 shrink-0 text-accent" />
-          <span className="truncate">{cur?.label ?? "자동"}</span>
-        </>
-      }
+      label={<span className="truncate">{cur?.label ?? "자동"}</span>}
     >
       {(close) => (
         <>
@@ -131,7 +94,6 @@ export function ModePicker({ modes, value, onChange, strategyConfigured, disable
                 key={m.id}
                 checked={m.id === value}
                 disabled={off}
-                icon={<ModeIcon id={m.id} />}
                 title={m.label}
                 sub={off ? "실험실 AI 설정이 필요해요 (관리자)" : m.description}
                 onPick={() => {

@@ -34,6 +34,8 @@ interface Attempt {
   lightFirst?: boolean; // 가벼운 모델부터 (짧은 요약처럼 빨라야 하는 일 — 인플루언서 영상 요약)
   image?: { mime: string; data: string }; // 사진 한 장 (base64) — 차트 캡처 읽기
   onText?: (delta: string) => void;
+  /** 생각 요약 단락(**소제목** 단위) — 줄 때만 생각 요약을 받음 (데이터 비서 전략 검증의 'AI 생각 과정', 2026-12-15) */
+  onThought?: (section: string) => void;
   signal?: AbortSignal;
   meta?: CallMeta;
 }
@@ -51,6 +53,12 @@ async function attempt(model: string, key: string, o: Attempt): Promise<Part[]> 
   };
   const t0 = Date.now();
   const thinking = o.thinkingLow && !noThinking.has(model);
+  let thoughtBuf = "";
+  const flushThought = () => {
+    const t = thoughtBuf.trim();
+    thoughtBuf = "";
+    if (t) o.onThought?.(t);
+  };
   const fail = (e: unknown): never => {
     if (o.signal?.aborted) throw new Cancelled("취소");
     if ((e as Error).name === "AbortError" || (e as Error).name === "TimeoutError") throw new Retry(`${model} timeout ${Date.now() - t0}ms`, "model");
@@ -66,7 +74,7 @@ async function attempt(model: string, key: string, o: Attempt): Promise<Part[]> 
           systemInstruction: { parts: [{ text: o.system }] },
           contents: [{ role: "user", parts: [...(o.image ? [{ inline_data: { mime_type: o.image.mime, data: o.image.data } }] : []), { text: o.prompt }] }],
           ...(o.tools ? { tools: [{ functionDeclarations: o.tools }] } : {}),
-          generationConfig: { temperature: o.tools ? 0.2 : 0.4, ...(thinking ? { thinkingConfig: { thinkingLevel: "low" } } : {}) },
+          generationConfig: { temperature: o.tools ? 0.2 : 0.4, ...(thinking ? { thinkingConfig: { thinkingLevel: "low", ...(o.onThought ? { includeThoughts: true } : {}) } } : {}) },
         }),
         signal: ctrl.signal,
       });
@@ -93,7 +101,14 @@ async function attempt(model: string, key: string, o: Attempt): Promise<Part[]> 
       const chunk = JSON.parse(json) as { candidates?: { content?: { parts?: Part[] } }[]; error?: { code?: number } };
       if (chunk.error) throw new Retry(`${model} ${chunk.error.code ?? 500} stream`, chunk.error.code === 429 ? "key" : "model");
       for (const p of chunk.candidates?.[0]?.content?.parts ?? []) {
-        if (p.thought) continue;
+        if (p.thought) {
+          if (o.onThought && p.text) {
+            if (thoughtBuf.trim() && /^\s*\*\*/.test(p.text)) flushThought(); // 새 소제목 → 앞 단락 내보냄
+            thoughtBuf += p.text;
+          }
+          continue;
+        }
+        flushThought();
         if (p.functionCall) parts.push({ functionCall: p.functionCall });
         else if (p.text) {
           o.onText?.(p.text);
@@ -119,6 +134,7 @@ async function attempt(model: string, key: string, o: Attempt): Promise<Part[]> 
         if (done) break;
       }
       if (buf.trim().startsWith("data:")) handle(buf.trim().slice(5).trim());
+      flushThought();
     } catch (e) {
       return fail(e);
     }
@@ -175,9 +191,9 @@ export async function generateCalls(
   tools: unknown[],
   signal?: AbortSignal,
   meta?: CallMeta,
-  quick?: { lightFirst?: boolean; idleMs?: number; hardMs?: number; image?: { mime: string; data: string }; thinkingLow?: boolean },
+  quick?: { lightFirst?: boolean; idleMs?: number; hardMs?: number; image?: { mime: string; data: string }; thinkingLow?: boolean; onThought?: (section: string) => void },
 ) {
-  const parts = await rotate({ system, prompt, tools, idleMs: quick?.idleMs ?? 30_000, hardMs: quick?.hardMs ?? 60_000, thinkingLow: quick?.thinkingLow ?? true, signal, meta, lightFirst: quick?.lightFirst, image: quick?.image });
+  const parts = await rotate({ system, prompt, tools, idleMs: quick?.idleMs ?? 30_000, hardMs: quick?.hardMs ?? 60_000, thinkingLow: quick?.thinkingLow ?? true, signal, meta, lightFirst: quick?.lightFirst, image: quick?.image, onThought: quick?.onThought });
   return {
     text: parts.filter((p) => p.text).map((p) => p.text).join("").trim(),
     calls: parts.filter((p) => p.functionCall).map((p) => ({ name: p.functionCall!.name, args: p.functionCall!.args ?? {} })),

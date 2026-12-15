@@ -184,6 +184,39 @@ describe("전략 검증", () => {
     expect(result.strategy.rule.maxHoldDays).toBe(5);
     expect(result.strategy.target.codes).toEqual([stock.code]);
   });
+  it("대상을 '코스피'라고만 답해도 시장 전체로 (AI가 종목 칸에 '코스피'를 넣어도)", async () => {
+    vi.spyOn(llm, "generateCalls")
+      .mockResolvedValueOnce({ text: "", calls: [{ name: "set_strategy", args: { reply: "규칙 완성", change: true, buy: "close > 0", maxHoldDays: 5 } }] })
+      .mockResolvedValueOnce({ text: "", calls: [{ name: "set_strategy", args: { reply: "대상 변경", change: false, stock: "코스피" } }] });
+    const first = history("매일 5일 보유하는 전략 검증");
+    const reply = await (await ask({ history: first })).json();
+    expect(reply.text).toContain("어떤 종목");
+    const result = await (await ask({ history: [...first, { role: "assistant", text: reply.text, lastQuery: reply.lastQuery }, ...history("코스피")] })).json();
+    expect(result.routing.resolved).toBe("strategy");
+    expect(result.text).not.toContain("확인하지 못했어요");
+    expect(result.strategy.target).toEqual({ universe: "KOSPI" });
+    expect(result.strategy.rule.maxHoldDays).toBe(5);
+  });
+  it("직전 전략 뒤 '코스닥으로'·'코스피 전체로 해줘'도 전략 검증으로", () => {
+    const prev = 'strategy_test {"target":{"universe":"codes","codes":["005930"]},"rule":{}}';
+    for (const q of ["코스닥으로", "코스피", "코스피 전체로 해줘"]) expect(resolveMode("auto", q, prev).resolved).toBe("strategy");
+    expect(resolveMode("auto", "코스닥으로", undefined).resolved).toBe("quick"); // 앞이 전략이 아니면 그대로
+  });
+  it("매매 조건을 해석하는 AI 생각도 '생각 과정'에 (다른 모드처럼)", async () => {
+    vi.spyOn(llm, "generateCalls").mockImplementation(async (_s, _p, _t, _sig, _meta, quick) => {
+      quick?.onThought?.("**조건 정리**\n종가가 0보다 크면 매수하고 3일 보유하는 규칙으로 정리해요.");
+      return { text: "", calls: [{ name: "set_strategy", args: { reply: "확인", stock: stock.name, buy: "close > 0", change: true, maxHoldDays: 3 } }] };
+    });
+    const steps: unknown[] = [];
+    const res = await POST(req({ history: history("삼성전자 3일 보유 전략 검증"), mode: "strategy", stream: true }));
+    for (const line of (await res.text()).trim().split("\n")) {
+      const e = JSON.parse(line);
+      if (e.type === "step") steps.push(e.step);
+    }
+    const thought = steps.find((x) => (x as { type: string }).type === "thought") as { text: string } | undefined;
+    expect(thought?.text).toContain("3일 보유");
+    expect(steps.findIndex((x) => (x as { type: string }).type === "thought")).toBeLessThan(steps.findIndex((x) => (x as { title?: string }).title === "매매 조건 해석"));
+  });
   it("시가 없는 일봉을 종가로 대신 체결하지 않음", async () => {
     strategy("close > 0");
     vi.mocked(tools.loadCtx).mockResolvedValue({ ...ctx, longDays: async () => bars.map(d => ({

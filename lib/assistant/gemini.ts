@@ -367,6 +367,18 @@ const failNote = (e: unknown) => {
 const HANGUL = /[가-힣]/g;
 
 /** 생각 요약(대개 영어)을 한국어로 — 도구 이름은 우리말로 먼저 바꾸고, 번역 모델들을 차례로 시도, 다 실패하면 null(영어는 안 보여줌) */
+/** 다른 곳(전략 검증)의 생각 단락을 데이터 비서와 같은 방식으로 한국어로 — 가벼운 모델 먼저. 실패하면 null */
+export async function koreanThought(text: string): Promise<string | null> {
+  const key = apiKeys()[0];
+  if (!key) return null;
+  try {
+    const models = await modelChain();
+    return await toKorean(text, [...new Set([models[models.length - 1], models[0]])], key);
+  } catch {
+    return null;
+  }
+}
+
 async function toKorean(text: string, models: string[], key: string): Promise<string | null> {
   let t = text
     .split("\n")

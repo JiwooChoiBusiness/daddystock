@@ -2,7 +2,7 @@
 // 데이터 비서 진행 상황 — 서버가 보낸 routing·agent 이벤트만 그대로 (안 돌린 에이전트는 만들지 않음)
 import type { Mode, Routing } from "@/lib/assistant/modes";
 import type { AgentProgress } from "@/lib/assistant/trace";
-import { MODE_LABEL, ModeIcon } from "./ModePicker";
+import { MODE_LABEL } from "./ModePicker";
 
 export type AgentRow = AgentProgress;
 
@@ -34,8 +34,7 @@ export function RoutingLabel({ routing, pendingMode }: { routing?: Routing; pend
   const resolved = routing?.resolved;
   const requested = routing?.requested ?? pendingMode!;
   return (
-    <div className="mb-1 flex items-center gap-1 pl-1 text-[11.5px] font-semibold text-secondary">
-      <ModeIcon id={resolved ?? requested} className="h-3.5 w-3.5 text-accent" />
+    <div className="mb-1 pl-1 text-[11.5px] font-semibold text-secondary">
       {requested === "auto" ? (
         <span>
           자동 <span className="text-tertiary">→</span> {resolved ? MODE_LABEL[resolved] : <span className="text-tertiary">고르는 중…</span>}
