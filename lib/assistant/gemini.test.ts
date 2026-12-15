@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { __test, addDataNote, dataDateInfo, fixDateHeader, fixFoundLine, needsLookup, stripUnaskedTradeValue, tidyAnswer, timeoutText, tradeQuestion } from "./gemini";
+import { __test, addDataNote, dataDateInfo, fillInvestorSide, fixDateHeader, fixFoundLine, needsLookup, stripUnaskedTradeValue, tidyAnswer, timeoutText, tradeQuestion } from "./gemini";
 
 describe("Gemini 모델 자동 선택", () => {
   it("정식 Flash·Flash-Lite만 고르고 미리보기·특수 모델은 뺀다", () => {
@@ -124,5 +124,24 @@ describe("2026-12-14 아버지 기록", () => {
     expect(dataDateInfo("20261214", new Date("2026-12-14T20:00:00+09:00"), true)).toBeNull();
     expect(dataDateInfo("20261211", new Date("2026-12-14T21:00:00+09:00"), true)?.note).toContain("아직 안 들어왔어요");
     expect(addDataNote("헤더 없는 되묻기?", info)).toBe("헤더 없는 되묻기?");
+  });
+});
+
+describe("수급 방향 채우기 (2026-12-15: 가벼운 모델이 investorSide를 빼 조건이 빠지던 것)", () => {
+  const a = { investor: "foreignInst", investorDays: 2, priceDays: 2, priceDirection: "up" };
+  it("방향이 없으면 질문 말로: 매도·팔았·판 → 순매도, 아니면 순매수", () => {
+    expect(fillInvestorSide("screen_stocks", a, "2일 연속 상승 하고 외국인과 기관이 2일 연속 순매수").investorSide).toBe("buy");
+    expect(fillInvestorSide("screen_stocks", a, "외국인과 기관이 같이 매수한 종목").investorSide).toBe("buy");
+    expect(fillInvestorSide("screen_stocks", a, "기관이 5일 연속 판 코스피 종목").investorSide).toBe("sell");
+    expect(fillInvestorSide("screen_stocks", a, "외국인이 3일 연속 매도").investorSide).toBe("sell");
+    expect(fillInvestorSide("screen_stocks", a, "외국인이 팔았는데 오른 종목").investorSide).toBe("sell");
+    expect(fillInvestorSide("screen_stocks", a, "판단해 줘 외국인 산 종목").investorSide).toBe("buy"); // '판단'은 매도가 아님
+  });
+  it("방향이 이미 있거나 수급 조건이 없거나 다른 도구면 그대로", () => {
+    const sell = { ...a, investorSide: "sell" };
+    expect(fillInvestorSide("screen_stocks", sell, "순매수")).toBe(sell);
+    const noInv = { priceDays: 2 };
+    expect(fillInvestorSide("screen_stocks", noInv, "매도")).toBe(noInv);
+    expect(fillInvestorSide("get_stock", a, "매도")).toBe(a);
   });
 });

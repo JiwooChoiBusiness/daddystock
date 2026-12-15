@@ -443,7 +443,9 @@ async function screen(ctx: Ctx, input: Record<string, unknown>): Promise<ToolRes
   let invSum: Map<string, number> | null = null;
   let invLabel = "";
   let invFromFlows = false; // 수급 금액 조건에서 온 정렬값 (표에는 이미 외국인·기관 칸이 있어 따로 안 붙임)
-  if (a.investor && a.investorSide && a.investorDays) {
+  // 방향·일수가 빠져도 조건을 버리지 않음 — 기본 순매수·2일 (설명대로). 예전엔 조용히 빠져 답 글만 '순매수'라 함
+  // (2026-12-15: 가벼운 모델이 investorSide를 빼 '2일 연속 상승 + 외국인·기관 2일 연속 순매수'가 6개 → 600개)
+  if (a.investor) {
     const lastF = ctx.flows.at(-1)?.basDd;
     if (lastF !== latest(ctx)) return { data: { basDd: latest(ctx), error: `수급 자료가 ${lastF ? `${Number(lastF.slice(4, 6))}/${Number(lastF.slice(6, 8))}까지만 있어서` : "없어서"} 오늘 기준 연속 순매수를 계산할 수 없어요 (보통 그날 밤에 들어와요)` } };
     const n = clampDays(a.investorDays);

@@ -38,6 +38,17 @@ describe("데이터 비서 도구", () => {
     expect(r.top.rows.map((x) => x[0])).toEqual(["삼성전자"]);
   });
 
+  it("수급 방향이 빠져도 조건을 버리지 않음 — 기본 순매수 (2026-12-15: 6개 → 600개로 조건이 빠지던 것)", async () => {
+    const withSide = (await TOOL_IMPL.screen_stocks(ctx, { priceDirection: "up", priceDays: 3, investor: "foreign", investorSide: "buy", investorDays: 3 })).data as Data & { conditions: string[] };
+    const noSide = (await TOOL_IMPL.screen_stocks(ctx, { priceDirection: "up", priceDays: 3, investor: "foreign", investorDays: 3 })).data as Data & { conditions: string[] };
+    expect(noSide.top.rows.map((x) => x[0])).toEqual(withSide.top.rows.map((x) => x[0]));
+    expect(noSide.conditions.join(" ")).toContain("3일 연속 순매수");
+    const sell = (await TOOL_IMPL.screen_stocks(ctx, { investor: "foreign", investorSide: "sell", investorDays: 3 })).data as Data & { conditions: string[] };
+    expect(sell.conditions.join(" ")).toContain("순매도");
+    const noDays = (await TOOL_IMPL.screen_stocks(ctx, { investor: "foreign" })).data as Data & { conditions: string[] };
+    expect(noDays.conditions.join(" ")).toContain("2일 연속 순매수"); // 일수도 빠지면 2일
+  });
+
   it("종목 깊이 보기: 이름 일부로 찾고 연속일수·수급 표를 준다", async () => {
     const d = (await TOOL_IMPL.get_stock(ctx, { query: "하이닉스" })).data as { name: string; priceStreak: number; investorStreak: Record<string, number> };
     expect(d.name).toBe("SK하이닉스");

@@ -631,7 +631,7 @@ export async function ask(history: ChatTurn[], opts: { model?: string; onStep?: 
           const { name, args: rawArgs = {} } = p.functionCall!;
           const chart = name === "match_candles" ? refineCandleQuery(lastQ, history.at(-2)?.lastQuery, rawArgs) : null;
           if (chart?.error) return { text: chart.error, lastQuery: history.at(-2)?.lastQuery, model, tokens, steps, elapsedMs: Date.now() - started, calls: callLog };
-          let args = chart?.args ?? stripUnaskedTradeValue(name, rawArgs, tradeQ);
+          let args = chart?.args ?? fillInvestorSide(name, stripUnaskedTradeValue(name, rawArgs, tradeQ), lastQ);
           const impl = TOOL_IMPL[name];
           const sig = `${name} ${JSON.stringify(args, Object.keys(args).sort())}`;
           const again = results.get(sig);
@@ -789,6 +789,13 @@ export function addDataNote(text: string, info: { dd: string; note: string | nul
 
 /** 질문에 거래대금 말이 없는데 AI가 붙인 거래대금 조건은 뺌 (2026-12-12: 평가 8건 중 4건, 아버지 질문에도 앞 질문의 '50억'이 계속 붙음).
  *  '그중·여기서'처럼 앞 결과를 좁히는 질문은 앞 조건을 이어 쓰는 거라 그대로 둠. 기간 순위의 기본 10억은 도구 안 기본값이라 여기서 안 건드림 */
+const SELL_WORDS = /매도|팔았|팔고|팔아|팔던|팔린|(?:^|\s)판(?:\s|$)|던진|던지/; // '판단·판매'는 아님
+/** 수급 조건에 매수·매도 방향이 빠졌으면 질문 말로 채움 — '팔았·판 종목·매도'면 순매도, 아니면 순매수 (도구 기본값도 순매수) */
+export function fillInvestorSide(name: string, args: Record<string, unknown>, question: string): Record<string, unknown> {
+  if (name !== "screen_stocks" || !args.investor || args.investorSide) return args;
+  return { ...args, investorSide: SELL_WORDS.test(question) ? "sell" : "buy" };
+}
+
 export function stripUnaskedTradeValue(name: string, args: Record<string, unknown>, question: string): Record<string, unknown> {
   if (name !== "screen_stocks" && name !== "rank_period_returns") return args;
   if (TRADE_WORDS.test(question) || NARROW_WORDS.test(question)) return args;
