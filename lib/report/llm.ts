@@ -25,6 +25,8 @@ const noThoughts = new Set<string>();
 /** 한 턴에서 실제로 답한 모델들 (기록용) */
 export interface CallMeta {
   models: string[];
+  /** 생각 요약을 달라고 한 호출: 시도마다 모델·생각 설정·받은 생각 조각 수 (관리자 기록 확인용) */
+  thinking?: string[];
 }
 
 interface Attempt {
@@ -59,6 +61,7 @@ async function attempt(model: string, key: string, o: Attempt): Promise<Part[]> 
   const thoughts = !!o.onThought && !noThoughts.has(model);
   const thinkingConfig = level || thoughts ? { ...(level ? { thinkingLevel: "low" } : {}), ...(thoughts ? { includeThoughts: true } : {}) } : null;
   let thoughtBuf = "";
+  let thoughtParts = 0;
   const flushThought = () => {
     const t = thoughtBuf.trim();
     thoughtBuf = "";
@@ -112,6 +115,7 @@ async function attempt(model: string, key: string, o: Attempt): Promise<Part[]> 
       if (chunk.error) throw new Retry(`${model} ${chunk.error.code ?? 500} stream`, chunk.error.code === 429 ? "key" : "model");
       for (const p of chunk.candidates?.[0]?.content?.parts ?? []) {
         if (p.thought) {
+          thoughtParts++;
           if (o.onThought && p.text) {
             if (thoughtBuf.trim() && /^\s*\*\*/.test(p.text)) flushThought(); // 새 소제목 → 앞 단락 내보냄
             thoughtBuf += p.text;
@@ -148,6 +152,7 @@ async function attempt(model: string, key: string, o: Attempt): Promise<Part[]> 
     } catch (e) {
       return fail(e);
     }
+    if (o.onThought) o.meta?.thinking?.push(`${model} ${JSON.stringify(thinkingConfig)} 생각조각 ${thoughtParts}`);
     console.info(`[report-llm] ${model} 200 ${Date.now() - t0}ms`);
     return parts;
   } finally {

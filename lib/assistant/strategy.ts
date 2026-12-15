@@ -83,7 +83,7 @@ export async function verifyStrategy(history: ChatTurn[], opts: AskOptions, run:
   const q = history.at(-1)!.text;
   const last = prior(history.at(-2)?.lastQuery);
   const steps: Step[] = [], calls: NonNullable<AssistantReply["calls"]> = [];
-  const meta = { models: [] as string[] };
+  const meta = { models: [] as string[], thinking: [] as string[] };
   const progress = (title: string, result: string) => {
     const step: Step = { type: "tool", title, detail: "", result };
     steps.push(step);
@@ -130,7 +130,7 @@ export async function verifyStrategy(history: ChatTurn[], opts: AskOptions, run:
     }, q, null, AbortSignal.timeout(40_000), last.rule, meta, instructions, onThought);
     await thoughts;
     e.model = meta.models.at(-1);
-    e.note = `생각 요약 ${received}단락 · 표시 ${shown}`; // 관리자 기록: 요약이 안 왔는지, 번역이 안 됐는지 구분
+    e.note = `생각 요약 ${received}단락 · 표시 ${shown}${meta.thinking.length ? ` · ${meta.thinking.join(" / ")}` : ""}`.slice(0, 300); // 관리자 기록: 요약이 안 왔는지, 번역이 안 됐는지 구분
     if (!out.rule && !last.rule) e.status = "clarify";
     return out;
   });
