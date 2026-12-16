@@ -1,7 +1,8 @@
 "use client";
 // 관리자 화면 (2026-12-12) - 설정 '기록' 칸을 대신함. 사람·기간을 골라 무엇을 했는지 읽기 쉬운 목록으로.
 // 데이터 비서 / 리포트 / 실험실 / 모의 계좌 / 가격 알림 / 요청(인플루언서) / 저장소. 원본은 각 기록 API (관리자만)
-import { useEffect, useMemo, useState } from "react";
+import { Suspense, useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import type { QLogEntry } from "@/lib/assistant/qlog";
 import type { RLogEntry } from "@/lib/report/rlog";
 import { LLOG_KIND, llogLines, type LLogEntry } from "@/lib/lab/llogText";
@@ -27,11 +28,8 @@ const GROUPS: { key: Group; label: string; tabs: Tab[] }[] = [
 const SUB_LABEL: Partial<Record<Tab, string>> = { mlScores: "성적표", ml: "개발", aiSettings: "AI 분석 설정", requests: "인플루언서 요청", storage: "저장소" };
 const groupOf = (t: Tab) => GROUPS.find((g) => g.tabs.includes(t))!.key;
 const ALL_TABS = GROUPS.flatMap((g) => g.tabs);
-/** 주소의 ?tab= (새로고침·뒤로 가기에도 보던 곳 그대로). 서버에선 기본값 - 첫 화면은 권한 확인 중이라 탭과 상관없어 어긋나지 않음 */
-const tabFromUrl = (): Tab => {
-  const t = typeof window === "undefined" ? null : new URLSearchParams(window.location.search).get("tab");
-  return ALL_TABS.includes(t as Tab) ? (t as Tab) : "assistant";
-};
+/** 주소의 ?tab= → 탭 (없거나 모르는 값이면 데이터 비서) */
+const asTab = (t: string | null): Tab => (ALL_TABS.includes(t as Tab) ? (t as Tab) : "assistant");
 const PERIODS: [number, string][] = [
   [1, "오늘"],
   [7, "7일"],
@@ -118,18 +116,24 @@ async function getJson<T>(url: string): Promise<T | null> {
   return r?.ok ? ((await r.json()) as T) : null;
 }
 
+// 탭은 주소(?tab=)가 기준 - 앱 안 이동·새로고침·뒤로 가기 어느 쪽이든 주소와 화면이 같게 (2026-12-16: 처음엔 첫 화면 때만 주소를 읽어,
+// 앱 안에서 /admin?tab=ml로 오면 주소는 ml인데 화면은 데이터 비서였음). useSearchParams는 Suspense 안에서 (미리 그릴 땐 '확인하는 중')
 export default function AdminDashboard() {
+  return (
+    <Suspense fallback={<p className="px-5 pt-10 text-center text-[14px] text-tertiary">확인하는 중…</p>}>
+      <Dashboard />
+    </Suspense>
+  );
+}
+
+function Dashboard() {
   const [ok, setOk] = useState<boolean | null>(null);
-  const [tab, setTabState] = useState<Tab>(tabFromUrl);
-  // 묶음마다 마지막에 본 탭 (묶음을 오가도 보던 곳으로)
-  const [lastTab, setLastTab] = useState<Record<Group, Tab>>(() => {
-    const t = tabFromUrl();
-    return { activity: "assistant", ml: "mlScores", manage: "aiSettings", [groupOf(t)]: t };
-  });
+  const tab = asTab(useSearchParams().get("tab"));
+  // 묶음마다 마지막에 본 탭 (묶음을 오가도 보던 곳으로). 지금 묶음은 늘 지금 탭
+  const [lastTab, setLastTab] = useState<Record<Group, Tab>>({ activity: "assistant", ml: "mlScores", manage: "aiSettings" });
   const setTab = (t: Tab) => {
-    setTabState(t);
-    setLastTab((m) => ({ ...m, [groupOf(t)]: t }));
-    window.history.replaceState(null, "", `?tab=${t}`);
+    setLastTab((m) => ({ ...m, [groupOf(tab)]: tab, [groupOf(t)]: t }));
+    window.history.replaceState(null, "", `?tab=${t}`); // Next 라우터와 이어져 useSearchParams가 따라 바뀜
   };
   const [days, setDays] = useState(1);
   const [who, setWho] = useState<string>("아버지");
@@ -232,7 +236,7 @@ export default function AdminDashboard() {
             key={g.key}
             role="tab"
             aria-selected={group === g.key}
-            onClick={() => setTab(lastTab[g.key])}
+            onClick={() => setTab(g.key === group ? tab : lastTab[g.key])}
             className={`h-10 rounded-lg text-[14px] font-semibold ${group === g.key ? "bg-fill text-primary" : "text-tertiary"}`}
           >
             {g.label}
