@@ -1,8 +1,11 @@
 // 데이터 비서·관리자 화면의 순수 도우미 (에이전트 진행 합치기, 전략 대상 고르기, 관리자 거르기·데이터 범위 글)
 import { describe, expect, it } from "vitest";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import AnalysisCard from "@/components/assistant/AnalysisCard";
 import { mergeAgent, runningAgent, type AgentRow } from "@/components/assistant/RunProgress";
 import { strategyChoices } from "@/components/assistant/ModePicker";
-import { modeMatch, sourceText } from "@/components/admin/AssistantTrace";
+import { modeMatch, sourceText, TraceDetails } from "@/components/admin/AssistantTrace";
 import type { QLogEntry } from "./qlog";
 
 const ev = (name: string, status: AgentRow["status"], ms = 0): AgentRow => ({ name, title: name, status, ms });
@@ -43,6 +46,27 @@ describe("전략 검증 대상", () => {
 
 describe("관리자 기록", () => {
   const e = (routing?: QLogEntry["routing"]): QLogEntry => ({ id: "x", at: 0, who: {}, q: "q", turns: 0, ms: 1, calls: [], notes: [], ...(routing ? { routing } : {}) });
+  it("관리자만 계획과 토큰 집계 범위를 보고 고객 카드에는 선택한 지표와 비교 근거만 표시", () => {
+    const admin = renderToStaticMarkup(createElement(TraceDetails, { e: {
+      ...e(), trace: {
+        methodVersion: 4, entries: [],
+        usage: { calls: 3, limit: 4, tokens: 1234, reported: 2 },
+        plans: [{ tool: "get_stock", basDd: "20261201", intent: "종목 분석", selection: "수급", reason: "이 항목만 요청", checks: ["판단 근거"] }],
+      },
+    } }));
+    expect(admin).toContain("3 / 4회");
+    expect(admin).toContain("1,234 토큰");
+    expect(admin).toContain("2회 집계");
+    expect(admin).toContain("이 항목만 요청");
+    const html = renderToStaticMarkup(createElement(AnalysisCard, { a: {
+      basDd: "20261201", windows: { trendDays: 20, riskDays: 20, flowDays: 5 }, market: [], warnings: [], candidates: 1,
+      agents: ["flow"], checks: ["판단 근거"], items: [{ name: "삼성전자", code: "005930", trend: null, risk: null,
+        flow: { foreignEok: 3, institutionEok: -4 } }],
+    } }));
+    expect(html).toContain("판단 근거");
+    expect(html).toContain("외국인");
+    expect(html).not.toMatch(/자료 부족|최대 낙폭|추세|토큰/);
+  });
   it("모드 거르기: 실제 실행 방식 기준, 예전 기록은 '기록 없음'", () => {
     const a = e({ requested: "auto", resolved: "analysis", reason: "r" });
     expect(modeMatch(a, "all")).toBe(true);

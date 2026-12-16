@@ -1,6 +1,7 @@
 import { METHOD_VERSION, type Settings } from "./methods";
 import type { Ctx, ToolResult } from "./tools";
 import type { orchestrate } from "@/lib/ml/orchestrator";
+import type { PlanRecord } from "./planner";
 
 const SOURCES = {
   prices: "KRX 일봉", flows: "KRX 투자자 수급", index: "KRX 지수", derived: "계산 지표",
@@ -27,6 +28,7 @@ export interface TraceEntry {
   codes?: string[];
   note?: string;
   model?: string;
+  tokens?: number;
   /** 관리자 기록에만 보존한다. AgentProgress 및 대화 모델 입력에는 포함하지 않는다. */
   mlReview?: ReturnType<typeof orchestrate>;
 }
@@ -34,6 +36,8 @@ export interface Trace {
   methodVersion: number;
   settings?: Settings;
   entries: TraceEntry[];
+  plans?: PlanRecord[];
+  usage?: { calls: number; limit: number; tokens: number; reported: number; fallback?: string };
 }
 export interface AgentProgress {
   name: string;

@@ -24,7 +24,7 @@ export function validParameters(raw: unknown): raw is Parameters {
   });
 }
 
-export const METHOD_VERSION = 3;
+export const METHOD_VERSION = 4;
 export const METHODS = [
   {
     id: "market", mode: "analysis", title: "시장 확산도", fields: [],

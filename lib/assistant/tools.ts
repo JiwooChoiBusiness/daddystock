@@ -293,9 +293,15 @@ const signStreak = (vals: number[]) => {
   return s * n;
 };
 
-async function stock(ctx: Ctx, a: Record<string, unknown>): Promise<ToolResult> {
+async function stock(ctx: Ctx, a: Record<string, unknown>, compact?: boolean): Promise<ToolResult> {
   const row = findRow(ctx.days.at(-1)?.rows ?? [], String(a.query ?? ""));
   if (!row) return { data: { error: "종목을 찾지 못했어요 (이름이나 6자리 코드로 다시)" } };
+  const cards = { title: row.name, items: [{ code: row.code, name: row.name, market: row.market, sub: `${row.close.toLocaleString("ko-KR")}원 ${pct(row.changePct, 2)}` }] };
+  // 종합 분석의 일봉·수급·ML 계산은 선택된 에이전트가 기준일을 검증한 뒤 담당한다.
+  if (compact) return { cards, data: {
+    basDd: latest(ctx), name: row.name, market: row.market,
+    today: { close: row.close, changePct: row.changePct, tradeValueEok: row.tradeValue == null ? null : eokNum(row.tradeValue) },
+  } };
   const long = ctx.longDays ? await ctx.longDays() : ctx.days;
   const series = long.map((d) => ({ dd: d.basDd, r: d.rows.find((x) => x.code === row.code) })).filter((e) => e.r) as { dd: string; r: KrxDailyRow }[];
   const rets = series.map((e) => e.r.changePct);
@@ -365,7 +371,7 @@ async function stock(ctx: Ctx, a: Record<string, unknown>): Promise<ToolResult> 
       reversalPattern3: reversal,
       mlGrade: gradeOf(ctx, row.code) ?? "등급 없음(보통이거나 거래대금 10억 미만)",
     },
-    cards: { title: row.name, items: [{ code: row.code, name: row.name, market: row.market, sub: `${row.close.toLocaleString("ko-KR")}원 ${pct(row.changePct, 2)}` }] },
+    cards,
   };
 }
 
@@ -1103,7 +1109,7 @@ async function periodReturns(ctx: Ctx, a: Record<string, unknown>): Promise<Tool
   };
 }
 
-type Impl = (ctx: Ctx, args: Record<string, unknown>) => ToolResult | Promise<ToolResult>;
+type Impl = (ctx: Ctx, args: Record<string, unknown>, compact?: boolean) => ToolResult | Promise<ToolResult>;
 /** ML 조건을 걸었는데 오늘 ML 등급이 아직 없으면(보통 저녁 8시쯤 계산) 0개라고 하지 않고 그렇게 알림 (2026-12-12 검토: 데이터 부족을 0개로 말하던 것) */
 export function mlNotReady(ctx: Ctx, ml: unknown): string | null {
   if (ml !== "top" && ml !== "caution") return null;

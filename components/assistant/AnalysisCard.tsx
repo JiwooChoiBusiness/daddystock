@@ -28,15 +28,21 @@ function Metric({ label, sub, children }: { label: string; sub: string; children
   );
 }
 
-function StockRow({ it, w, onOpen }: { it: Item; w: Analysis["windows"]; onOpen?: () => void }) {
+function StockRow({ it, w, agents, onOpen }: { it: Item; w: Analysis["windows"]; agents?: Analysis["agents"]; onOpen?: () => void }) {
+  const showTrend = !agents || agents.includes("trend");
+  const showFlow = !agents || agents.includes("flow");
+  const showRisk = !agents || agents.includes("risk");
   const [open, setOpen] = useState(false);
   return (
     <li className="py-2">
       <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} className="flex w-full items-center gap-2 text-left">
         <span className="min-w-0 flex-1">
           <span className="block truncate text-[14px] font-semibold text-primary">{it.name}</span>
-          <span className="block text-[12px] text-tertiary">
-            {w.trendDays}거래일 <Num v={it.trend?.returnPct} unit="%" /> · 최대 낙폭 <Num v={it.risk?.maxDrawdownPct} unit="%" />
+          <span className="flex flex-wrap gap-x-2 text-[12px] text-tertiary">
+            {showTrend && <span>{w.trendDays}거래일 <Num v={it.trend?.returnPct} unit="%" /></span>}
+            {showRisk && <span>최대 낙폭 <Num v={it.risk?.maxDrawdownPct} unit="%" /></span>}
+            {!showTrend && !showRisk && showFlow && <span>외국인 <Num v={it.flow?.foreignEok} unit="억" /></span>}
+            {it.ml && <span>공개 {it.ml.model} · {it.ml.grade}</span>}
           </span>
         </span>
         <span className={`shrink-0 text-[15px] text-tertiary transition-transform ${open ? "rotate-90" : ""}`} aria-hidden>
@@ -46,25 +52,31 @@ function StockRow({ it, w, onOpen }: { it: Item; w: Analysis["windows"]; onOpen?
       {open && (
         <div className="mt-2">
           <div className="grid grid-cols-2 gap-1.5">
-            <Metric label="기간 수익률" sub={`${w.trendDays}거래일`}>
+            {showTrend && <Metric label="기간 수익률" sub={`${w.trendDays}거래일`}>
               <Num v={it.trend?.returnPct} unit="%" />
-            </Metric>
-            <Metric label="이동평균 이격률" sub={`${w.trendDays}일 평균 대비`}>
+            </Metric>}
+            {showTrend && <Metric label="이동평균 이격률" sub={`${w.trendDays}일 평균 대비`}>
               <Num v={it.trend?.vsMaPct} unit="%" />
-            </Metric>
-            <Metric label="외국인 누적 순매수" sub={`${w.flowDays}거래일`}>
+            </Metric>}
+            {showFlow && <Metric label="외국인 누적 순매수" sub={`${w.flowDays}거래일`}>
               <Num v={it.flow?.foreignEok} unit="억" />
-            </Metric>
-            <Metric label="기관 누적 순매수" sub={`${w.flowDays}거래일`}>
+            </Metric>}
+            {showFlow && <Metric label="기관 누적 순매수" sub={`${w.flowDays}거래일`}>
               <Num v={it.flow?.institutionEok} unit="억" />
-            </Metric>
-            <Metric label="일간 변동성" sub={`${w.riskDays}거래일`}>
+            </Metric>}
+            {showRisk && <Metric label="일간 변동성" sub={`${w.riskDays}거래일`}>
               <Num v={it.risk?.dailyVolPct} unit="%" plain />
-            </Metric>
-            <Metric label="최대 낙폭" sub={`${w.riskDays}거래일`}>
+            </Metric>}
+            {showRisk && <Metric label="최대 낙폭" sub={`${w.riskDays}거래일`}>
               <Num v={it.risk?.maxDrawdownPct} unit="%" />
-            </Metric>
+            </Metric>}
           </div>
+          {it.ml && (
+            <div className="mt-2 space-y-1 text-[12.5px] leading-snug text-secondary">
+              {it.ml.reason && <p>{it.ml.reason}</p>}
+              {it.ml.review && <p>{it.ml.review}</p>}
+            </div>
+          )}
           {onOpen && (
             <button type="button" onClick={onOpen} className="mt-1.5 text-[12.5px] font-semibold text-accent">
               {it.name} 차트 보기 ›
@@ -126,13 +138,19 @@ export default function AnalysisCard({ a, onOpen }: { a: Analysis; onOpen?: (cod
           </div>
           <ul className="divide-y divide-[var(--border-subtle)]">
             {a.items.map((it) => (
-              <StockRow key={it.code} it={it} w={w} onOpen={onOpen?.(it.code)} />
+              <StockRow key={it.code} it={it} w={w} agents={a.agents} onOpen={onOpen?.(it.code)} />
             ))}
           </ul>
         </div>
       )}
       {a.items.length === 0 && a.candidates === 0 && a.market.length === 0 && <p className="mt-2 text-[12.5px] text-tertiary">분석할 종목이 없었어요.</p>}
 
+      {!!a.checks?.length && (
+        <div className="mt-2 space-y-1 border-t border-subtle pt-2 text-[12.5px] leading-snug text-secondary">
+          <h4 className="font-semibold text-primary">근거 교차 검증</h4>
+          {a.checks.map((note, i) => <p key={i}>{note}</p>)}
+        </div>
+      )}
       {a.warnings.length > 0 && (
         <ul className="mt-2 space-y-0.5">
           {a.warnings.map((x, i) => (
@@ -143,7 +161,12 @@ export default function AnalysisCard({ a, onOpen }: { a: Analysis; onOpen?: (cod
         </ul>
       )}
       <p className="mt-2 text-[11px] leading-snug text-tertiary">
-        기간: 추세 {w.trendDays}거래일 · 수급 {w.flowDays}거래일 · 위험 {w.riskDays}거래일. 과거 수치이고, 앞으로의 결과를 뜻하지 않아요.
+        {[
+          (!a.agents || a.agents.includes("trend")) && `추세 ${w.trendDays}거래일`,
+          (!a.agents || a.agents.includes("flow")) && `수급 ${w.flowDays}거래일`,
+          (!a.agents || a.agents.includes("risk")) && `위험 ${w.riskDays}거래일`,
+        ].filter(Boolean).join(" · ")}
+        <span className="block">과거 자료만으로 앞으로의 결과를 알 수는 없어요.</span>
       </p>
     </section>
   );

@@ -4,12 +4,14 @@ import { describeSrc, FormulaError } from "./formula";
 import { checkRule, DEFAULT_RULE, type Rule } from "./sim";
 import type { Strategy } from "./store";
 
-const SYSTEM = `너는 주식 전략 실험실의 도우미다. 사용자의 말을 '살 때 식'과 '팔 때 식'으로 바꿔 실험할 수 있게 한다. 항상 set_strategy 도구 한 번으로만 답한다.
-
-[식 문법] 숫자, 이름, 함수, + - * /, > >= < <= == !=, and or not, 괄호.
+export const RULE_GRAMMAR = `[식 문법] 숫자, 이름, 함수, + - * /, > >= < <= == !=, and or not, 괄호.
 [일봉 이름] open high low close volume, value(거래대금 억원), change(그날 등락률 %), foreign inst indiv(외국인·기관·개인 순매수 억원, 최근 1년만 있음), kospi kosdaq(지수), kospi_change kosdaq_change(지수 등락률 %), month, day, weekday(1=월~5=금), first_day_of_month, last_day_of_month(그 달 첫·마지막 거래일이면 참)
 [팔 때 식에서만] profit_pct(산 뒤 수익률 %), held_days(보유 일수, 산 날=1), peak(산 뒤 최고 종가), entry_price(산 가격)
-[함수] ma(n) 또는 ma(x,n) 이동평균(x 없으면 종가) · ema(n) · rsi(n) (기본 14) · highest(x,n) lowest(x,n) 최근 n일(오늘 포함) 최고·최저 · prev(x,k) k일 전 값(기본 1) · sum(x,n) · std(x,n) · roc(n) n일 등락률% · streak(조건) 조건이 오늘까지 연속된 날 수 · count(조건,n) 최근 n일 중 조건이 맞은 날 수 · cross_up(a,b) 오늘 a가 b를 위로 돌파 · cross_down(a,b) · abs min max · bb_upper(n,k) bb_lower(n,k) 볼린저(k 기본 2) · macd() macd_signal() · atr(n)
+[함수] ma(n) 또는 ma(x,n) 이동평균(x 없으면 종가) · ema(n) · rsi(n) (기본 14) · highest(x,n) lowest(x,n) 최근 n일(오늘 포함) 최고·최저 · prev(x,k) k일 전 값(기본 1) · sum(x,n) · std(x,n) · roc(n) n일 등락률% · streak(조건) 조건이 오늘까지 연속된 날 수 · count(조건,n) 최근 n일 중 조건이 맞은 날 수 · cross_up(a,b) 오늘 a가 b를 위로 돌파 · cross_down(a,b) · abs min max · bb_upper(n,k) bb_lower(n,k) 볼린저(k 기본 2) · macd() macd_signal() · atr(n)`;
+
+const SYSTEM = `너는 주식 전략 실험실의 도우미다. 사용자의 말을 '살 때 식'과 '팔 때 식'으로 바꿔 실험할 수 있게 한다. 항상 set_strategy 도구 한 번으로만 답한다.
+
+${RULE_GRAMMAR}
 
 [말 → 식 예]
 - 골든크로스 → cross_up(ma(5), ma(20)) / 데드크로스 → cross_down(ma(5), ma(20)) (기간을 말하면 그 기간)
@@ -67,6 +69,9 @@ const DECL = {
     required: ["reply", "change"],
   },
 };
+
+const { buy, sell, entry, exit, stopLossPct, takeProfitPct, maxHoldDays } = DECL.parameters.properties;
+export const RULE_FIELDS = { buy, sell, entry, exit, stopLossPct, takeProfitPct, maxHoldDays };
 
 export interface TurnOut {
   reply: string;

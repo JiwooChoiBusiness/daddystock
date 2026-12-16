@@ -1,35 +1,13 @@
 import { strategyTurn, ruleText } from "@/lib/lab/ai";
-import { runBulk } from "@/lib/lab/bulk";
-import { loadUniverseBars, UNIVERSE_LABEL, type Universe } from "@/lib/lab/data";
-import { FLOW_VARS, INDEX_VARS, parse, varsOf, type Bars } from "@/lib/lab/formula";
+import { UNIVERSE_LABEL } from "@/lib/lab/data";
 import { checkRule, COST_PCT, type Rule } from "@/lib/lab/sim";
+import { evaluateStrategy, type StrategyTarget, type StrategyReport } from "./backtest";
+export type { StrategyTarget, StrategyReport } from "./backtest";
 import { reportConfigured } from "@/lib/report/llm";
 import { koreanThought, type AskOptions, type AssistantReply, type ChatTurn, type Step } from "./gemini";
 import { reference } from "./methods";
-import { observed, source, type Execution } from "./trace";
+import { source, type Execution } from "./trace";
 import { loadCtx } from "./tools";
-import { completeDates } from "./analysis";
-
-export type StrategyTarget = { universe: Exclude<Universe, "codes"> } | { universe: "codes"; codes: string[] };
-export interface StrategyReport {
-  target: StrategyTarget;
-  rule: Rule;
-  ruleText: string;
-  from: string;
-  to: string;
-  stocks: number;
-  excluded: number;
-  trades: number;
-  wins: number;
-  entryDates: number;
-  winRate: number | null;
-  avgReturnPct: number | null;
-  medianReturnPct: number | null;
-  worstReturnPct: number | null;
-  roundTripCostPct: number;
-  minTrades: number;
-  warnings: string[];
-}
 
 export function isTarget(raw: unknown): raw is StrategyTarget {
   if (!raw || typeof raw !== "object") return false;
@@ -67,15 +45,6 @@ function marketTarget(q: string): StrategyTarget | undefined {
   // 대상만 짧게 답한 경우 ('코스피', '코스닥으로', '코스피로 해줘') — 종목 이름으로 보고 못 찾던 것 (2026-12-15)
   const m = /^(코스피|코스닥)(?:전체|시장|종목)?(?:으로|로|만|에서|에)?(?:해줘|해주세요|해|검증해줘|검증)?$/.exec(q.replace(/\s+/g, "").replace(/[.!?~]+$/, ""));
   if (m) return { universe: m[1] === "코스피" ? "KOSPI" : "KOSDAQ" };
-}
-
-function validBars(b: Bars, vars: Set<string>) {
-  for (const key of vars) {
-    if (!FLOW_VARS.has(key) && !INDEX_VARS.has(key)) continue;
-    const values = b[key.replace("_change", "") as keyof Bars];
-    if (!values?.length || !values.every(Number.isFinite)) return false;
-  }
-  return b.close.every(c => Number.isFinite(c) && c > 0);
 }
 
 export async function verifyStrategy(history: ChatTurn[], opts: AskOptions, run: Execution, selected?: StrategyTarget): Promise<AssistantReply & { strategy?: StrategyReport }> {
@@ -116,7 +85,7 @@ export async function verifyStrategy(history: ChatTurn[], opts: AskOptions, run:
         const text = await ko;
         if (!text) return;
         shown++;
-        const step: Step = { type: "thought", text };
+        const step: Step = { type: "thought", source: "model", text };
         steps.push(step);
         opts.onStep?.(step);
       })
@@ -148,75 +117,17 @@ export async function verifyStrategy(history: ChatTurn[], opts: AskOptions, run:
     return reply([turn.reply, ...(turn.options ?? [])].join("\n"), lastQuery);
   }
   if (!target) return reply("어떤 종목에 적용할까요? 종목명이나 코스피 전체, 코스닥 전체처럼 대상을 알려 주세요.", lastQuery);
-  checkRule(rule);
-  const vars = varsOf(parse(rule.buy));
-  if (rule.sell) varsOf(parse(rule.sell, { allowPos: true }), vars);
-  if (rule.entry === "nextOpen" || (rule.sell && rule.exit === "nextOpen")) vars.add("open");
-  if (rule.stopLossPct || rule.takeProfitPct || /\batr\s*\(/.test(rule.buy + " " + rule.sell)) {
-    vars.add("open").add("low").add("high");
-  }
-  const scope = target;
-  const codes = scope.universe === "codes" ? scope.codes : undefined;
   const human = ruleText(rule);
   progress("매매 조건 해석", human);
   calls.push({ name: "strategy_test", args: { target, rule, historyDays: p.historyDays } });
-  const { refs, bars } = await run.measure("tool", "load_universe", "검증용 일봉 불러오기", async e => {
-    const loaded = await loadUniverseBars(scope.universe, codes, vars, { ctx: observed(ctx, e), historyDays: p.historyDays });
-    const end = ctx.days.at(-1)!.basDd;
-    const validWindows = new Map<number, boolean>();
-    for (const [code, b] of loaded.bars) {
-      // 모든 시계열은 같은 일봉 목록의 오른쪽 끝에 맞춰져 있다.
-      const len = b.dates.length;
-      if (!validWindows.has(len)) validWindows.set(len, completeDates(b.dates.map(basDd => ({ basDd })), len, end));
-      if (!validWindows.get(len) || !validBars(b, vars)) loaded.bars.delete(code);
-    }
-    e.count = loaded.bars.size;
-    if (!e.count) e.status = "empty";
-    else if (e.count < (codes?.length ?? loaded.refs.length)) e.status = "partial";
-    return loaded;
-  });
-  const returns: number[] = [];
-  const entries = new Set<string>();
-  const result = await run.measure("agent", "backtest", "과거 매매 검증", e => {
-    const r = runBulk(refs, bars, rule, sim => {
-      for (const t of sim.trades) if (t.exitDd) {
-        returns.push(t.retPct);
-        entries.add(t.entryDd);
-      }
-    });
-    e.count = r.rows.length;
-    e.codes = codes;
-    if (!r.rows.length) e.status = "empty";
-    return r;
-  });
-  if (!result.rows.length) return reply(human + "\n\n검증에 필요한 연속 일봉이나 수급·지수 자료가 부족해요. 대상과 기간을 확인해 주세요.", lastQuery);
-  const { summary: s, from, to } = result;
-  const strategy = await run.measure("agent", "statistics", "종료 거래 통계 검증", e => {
-    source(e, "trades");
-    e.count = returns.length;
-    const excluded = (codes?.length ?? refs.length) - s.stocks;
-    const warnings = ["기준일에 선택한 종목의 과거 결과예요. 미래 수익이나 독립적인 시행 횟수를 뜻하지 않아요."];
-    if (excluded) warnings.push("자료 부족 등으로 " + excluded + "종목을 제외했어요.");
-    if (returns.length < p.minTrades) {
-      e.status = returns.length ? "partial" : "empty";
-      e.note = "종료 거래가 설정 기준 " + p.minTrades + "건보다 적어 해석에 주의하세요.";
-      warnings.unshift(e.note);
-    }
-    returns.sort((a, b) => a - b);
-    const n = returns.length;
-    return {
-      target: scope, rule, ruleText: human, from, to, stocks: s.stocks, excluded, trades: n,
-      entryDates: entries.size, wins: returns.filter(r => r > 0).length,
-      winRate: n ? s.winRate : null, avgReturnPct: n ? s.avgTrade : null,
-      medianReturnPct: n ? Number(((returns[Math.floor((n - 1) / 2)] + returns[Math.floor(n / 2)]) / 2).toFixed(2)) : null,
-      worstReturnPct: returns[0] ?? null, minTrades: p.minTrades, roundTripCostPct: COST_PCT, warnings,
-    };
-  });
-  progress("전략 검증", s.stocks + "종목 · 종료 거래 " + s.trades + "건");
+  const strategy = await evaluateStrategy(ctx, target, rule, p, run);
+  if (!strategy) return reply(human + "\n\n검증에 필요한 연속 일봉이나 수급·지수 자료가 부족해요. 대상과 기간을 확인해 주세요.", lastQuery);
+  const { from, to, stocks, trades, entryDates, winRate, avgReturnPct } = strategy;
+  progress("전략 검증", stocks + "종목 · 종료 거래 " + trades + "건");
   const text = [
-    label(scope) + " · " + from + " ~ " + to + " · " + s.stocks + "종목", human,
+    label(target) + " · " + from + " ~ " + to + " · " + stocks + "종목", human,
     "왕복 비용 " + COST_PCT + "% 반영 · 보유 중 거래 제외",
-    s.trades ? "종료 " + s.trades + "건 · 진입일 " + entries.size + "개 · 승률 " + s.winRate + "%\n거래당 평균 " + s.avgTrade + "% · 중앙값 " + strategy.medianReturnPct + "% · 최저 " + strategy.worstReturnPct + "%" : "종료된 거래가 없어 승률과 수익률을 표시할 수 없어요.",
+    trades ? "종료 " + trades + "건 · 진입일 " + entryDates + "개 · 승률 " + winRate + "%\n거래당 평균 " + avgReturnPct + "% · 중앙값 " + strategy.medianReturnPct + "% · 최저 " + strategy.worstReturnPct + "%" : "종료된 거래가 없어 승률과 수익률을 표시할 수 없어요.",
     ...strategy.warnings,
   ].join("\n");
   return { ...reply(text, lastQuery), strategy, basDd: to };

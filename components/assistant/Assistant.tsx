@@ -28,7 +28,8 @@ type PatternBar = { color: string; o: number; h: number; l: number; c: number };
 type Cards = { title: string; items: Card[]; pattern?: PatternBar[] };
 type Step =
   | { type: "model"; model: string; note?: string }
-  | { type: "thought"; text: string }
+  | { type: "thought"; text: string; source?: "model" }
+  | { type: "analysis"; title: string; result: string }
   | { type: "tool"; title: string; detail: string; result: string }
   | { type: "result"; cards: Cards; conditions: string[]; basDd?: string };
 type Msg = {
@@ -130,8 +131,13 @@ function StepsView({ steps }: { steps: Step[] }) {
           </li>
         ) : st.type === "thought" ? (
           <li key={i} className="text-[12.5px] leading-relaxed text-tertiary">
-            <div className="mb-0.5 text-[11px] font-semibold">AI 생각</div>
+            <div className="mb-0.5 text-[11px] font-semibold">{st.source === "model" ? "AI 생각 요약" : "진행 내용"}</div>
             <RichText text={st.text} />
+          </li>
+        ) : st.type === "analysis" ? (
+          <li key={i} className="text-[12.5px] leading-relaxed text-secondary">
+            <div className="mb-0.5 font-semibold text-accent">{st.title}</div>
+            <div className="whitespace-pre-line">{st.result}</div>
           </li>
         ) : st.type === "result" ? null : (
           <li key={i} className="text-[12.5px] leading-relaxed text-tertiary">
@@ -841,8 +847,9 @@ export default function Assistant() {
             agents = mergeAgent(agents, ev.agent);
             patchLast({ agents });
           } else if (ev.type === "step" && ev.step?.type === "result") {
-            // 결과 먼저: 조회가 끝나면 AI 설명을 기다리지 않고 종목 목록·조건부터 (생각 과정은 접음)
-            patchLast({ cards: ev.step.cards, conditions: ev.step.conditions, basDd: ev.step.basDd, open: false });
+            // 종합 분석 중에는 목록이 도착해도 뒤따르는 검증과 모델 요약을 계속 보여 준다.
+            patchLast({ cards: ev.step.cards, conditions: ev.step.conditions, basDd: ev.step.basDd,
+              open: agents.some(a => a.name === "analysis" && a.status === "running") });
           } else if (ev.type === "step" && ev.step) {
             steps.push(ev.step);
             patchLast({ steps: [...steps] });
@@ -1009,7 +1016,7 @@ export default function Assistant() {
                             </div>
                           ) : (
                             <button onClick={() => toggle(i)} className="pl-1 text-[12px] font-semibold text-secondary">
-                              {m.agents?.length ? (m.open ? "▾ 분석 과정 접기" : "▸ 분석 과정 보기") : m.open ? "▾ AI 생각 과정 접기" : "▸ AI 생각 과정 보기"} ·{" "}
+                              {m.open ? "▾ 생각 과정 접기" : "▸ 생각 과정 보기"} ·{" "}
                               {[m.agents?.length ? `에이전트 ${m.agents.length}` : "", `${(m.steps ?? []).filter((x) => x.type !== "model").length}단계`].filter(Boolean).join(" · ")}
                             </button>
                           )}

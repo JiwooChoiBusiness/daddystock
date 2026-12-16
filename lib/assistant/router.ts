@@ -24,8 +24,9 @@ export async function runAssistant(history: ChatTurn[], routing: Routing, run: E
     if (mode === "strategy" && !("strategy" in reply)) e.status = "clarify";
     if (mode === "analysis" && !reply.analysis) e.status = e.count === 0 ? "empty" : "skipped";
     if (mode === "analysis" && reply.analysis?.warnings.length) e.status = "partial";
+    if (run.trace.usage?.fallback || run.trace.entries.some(s => s.name === "strategy_check" && s.status === "partial")) e.status = "partial";
     if (run.trace.entries.some(s => s.kind === "tool" && s.status === "error")) e.status = "partial";
-    return reply;
+    return reply.analysis?.strategy ? { ...reply, strategy: reply.analysis.strategy } : reply;
   });
   return { ...data, routing, settingsVersion: run.trace.settings?.version, elapsedMs: Date.now() - run.started };
 }

@@ -85,12 +85,13 @@ function Timeline({ entries }: { entries: TraceEntry[] }) {
                 +{secs(x.startMs)} · {secs(x.ms)}
               </span>
             </div>
-            <div className="relative mt-1 h-1.5 rounded-full bg-surface" aria-hidden>
+            <div className="relative mt-1 h-1.5 overflow-hidden rounded-full bg-surface" aria-hidden>
               <div className={`absolute top-0 h-full rounded-full ${k.bar}`} style={{ left: `${(x.startMs / total) * 100}%`, width: `${Math.max(0.8, (x.ms / total) * 100)}%` }} />
             </div>
             {(x.count != null || x.model || x.codes?.length || x.note) && (
               <div className="mt-1 space-y-0.5 text-[11.5px] text-secondary">
                 {(x.count != null || x.model) && <div>{[x.count != null ? `결과 ${x.count.toLocaleString("ko-KR")}` : "", x.model ? `모델 ${x.model}` : ""].filter(Boolean).join(" · ")}</div>}
+                {x.tokens != null && <div>{x.tokens.toLocaleString("ko-KR")} 토큰</div>}
                 {!!x.codes?.length && <div className="break-all text-tertiary">종목 {x.codes.slice(0, 12).join(", ")}{x.codes.length > 12 ? ` 외 ${x.codes.length - 12}` : ""}</div>}
                 {x.note && <div className="text-tertiary">{x.note}</div>}
               </div>
@@ -132,6 +133,25 @@ export function TraceDetails({ e }: { e: QLogEntry }) {
           {r.reason && <div className="text-tertiary">이유: {r.reason}</div>}
         </Section>
       )}
+      {t?.usage && (
+        <Section title="AI 생성 요청">
+          <div className="tabular">
+            {t.usage.calls} / {t.usage.limit}회 · {t.usage.reported ? t.usage.tokens.toLocaleString("ko-KR") + " 토큰" : "토큰 수 미확인"}
+            {t.usage.reported < t.usage.calls && t.usage.reported > 0 && ` (${t.usage.reported}회 집계)`}
+          </div>
+          <div className="text-tertiary">생각 요약 번역과 재시도 포함</div>
+          {t.usage.fallback && <p>{t.usage.fallback} · 계산 결과 표시</p>}
+        </Section>
+      )}
+      {t?.plans?.map((p, i) => (
+        <Section key={i} title={`분석 계획 ${i + 1} · ${p.intent}`}>
+          <p className="break-words">{p.tool} · {p.basDd}</p>
+          <p className="font-semibold text-primary">{p.selection}</p>
+          <p className="text-tertiary">{p.reason}</p>
+          {p.extra && <p className="mt-1 text-accent">추가 분석 · {p.extra}</p>}
+          {p.checks.map((note, j) => <p key={j} className="mt-1 break-words">{note}</p>)}
+        </Section>
+      ))}
       {t && t.entries.length > 0 && (
         <Section title={`실행 내역 · ${t.entries.length}개`}>
           <Timeline entries={t.entries} />

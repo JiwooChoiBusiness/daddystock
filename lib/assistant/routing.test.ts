@@ -10,6 +10,7 @@ import * as tools from "./tools";
 import * as qlog from "./qlog";
 import { DEFAULTS, INITIAL, validParameters } from "./methods";
 import { analyze } from "./analysis";
+import { AnalysisTimeout, analysisContext } from "./analysisContext";
 import { Execution } from "./trace";
 import { resolveMode } from "./modes";
 import { runAssistant } from "./router";
@@ -57,6 +58,206 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
+function sse(parts: object[], tokens = 17) {
+  const packet = (p: object[], n: number) => "data: " + JSON.stringify({
+    candidates: [{ content: { role: "model", parts: p } }], usageMetadata: { totalTokenCount: n },
+  }) + "\n\n";
+  return new Response(packet([], 3) + packet(parts, tokens));
+}
+const invoke = (args: object = {}) => ({ functionCall: { name: "get_stock", args: { query: stock.code, ...args } } });
+const lastTrace = () => vi.mocked(qlog.writeQLog).mock.calls.at(-1)![0].trace!;
+
+describe("종합 분석 오케스트레이터", () => {
+  it("기한이 지나면 같은 시계열을 기다리는 모든 분기를 즉시 해제", async () => {
+    vi.useFakeTimers();
+    try {
+      const longDays = vi.fn(() => new Promise<tools.Ctx["days"]>(() => {}));
+      const data = analysisContext({ ...ctx, longDays }, Date.now() + 100);
+      const pending = Promise.allSettled([data.longDays!(21), data.longDays!(21)]);
+      await vi.advanceTimersByTimeAsync(100);
+      for (const task of await pending) {
+        expect(task.status).toBe("rejected");
+        if (task.status === "rejected") expect(task.reason).toBeInstanceOf(AnalysisTimeout);
+      }
+      expect(longDays).toHaveBeenCalledTimes(1);
+      await expect(data.longDays!(30)).rejects.toBeInstanceOf(AnalysisTimeout);
+      expect(longDays).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("과거 기준일, 시장 전체 요청에는 기준일 현재 선택 종목으로 임의 검증하지 않음", async () => {
+    const latest = await tools.TOOL_IMPL.get_stock(ctx, { query: stock.code }, true);
+    const data = { ...latest, data: { basDd: bars.at(-3)!.basDd } };
+    const input = { tool: "get_stock", question: "조건에 맞으면 매수 후 3일 보유 백테스트", testRule: { buy: "close > 0", maxHoldDays: 3 } };
+    const run = new Execution();
+    const past = await analyze(ctx, data, DEFAULTS, run, input);
+    const market = await analyze(ctx, latest, DEFAULTS, run, { ...input, question: "코스피 전체 " + input.question });
+    expect(past.warnings.join(" ")).toContain("과거 기준일");
+    expect(market.warnings.join(" ")).toContain("시장 전체");
+    expect(run.trace.entries.some(e => e.name === "backtest")).toBe(false);
+  });
+  it("모델이 보낸 요약과 서버 분석을 구분하고 같은 일봉 요청과 누계 토큰을 한 번만 집계", async () => {
+    const longDays = vi.fn(ctx.longDays!);
+    vi.mocked(tools.loadCtx).mockResolvedValue({ ...ctx, longDays });
+    const summary = "삼성전자의 수급과 가격 방향을 확인할게요.";
+    const send = vi.fn().mockResolvedValueOnce(sse([{ thought: true, text: summary },
+      invoke({ agents: ["trend", "flow", "flow", "bogus", "strategy"] })]))
+      .mockResolvedValueOnce(sse([{ text: "두 투자 주체가 엇갈렸어요." }], 23));
+    vi.stubGlobal("fetch", send);
+    const events = (await (await ask({ stream: true })).text()).trim().split("\n").map(s => JSON.parse(s));
+    const response = events.at(-1).reply;
+    expect(events.some(e => e.step?.source === "model" && e.step.text === summary)).toBe(true);
+    expect(events.some(e => e.step?.type === "analysis" && e.step.title === "위험 추가 분석")).toBe(true);
+    expect(response.text).not.toContain(summary);
+    expect(response.analysis.agents).toEqual(["trend", "flow", "risk"]);
+    expect(response.analysis.items[0].risk).toBeTruthy();
+    expect(response.lastQuery).not.toContain("agents");
+    expect(response.tokens).toBe(40);
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(longDays).toHaveBeenCalledTimes(1);
+    expect(lastTrace().usage).toEqual({ calls: 2, limit: 4, tokens: 40, reported: 2 });
+    expect(lastTrace().plans?.[0].extra).toContain("변동성");
+    expect(JSON.parse(send.mock.calls[1][1].body).contents.at(-1).parts[0].functionResponse.response.result.analysis.checks).toEqual(response.analysis.checks);
+  });
+
+  it("서로 독립인 자료는 병렬로 읽고 수급 분석은 거래일을 맞춘 후에만 실행", async () => {
+    const run = new Execution();
+    let finish!: (xs: tools.Ctx["flows"]) => void;
+    const wait = new Promise<tools.Ctx["flows"]>(r => { finish = r; });
+    const flowsUntil = vi.fn(() => wait);
+    let priced!: () => void;
+    const ready = new Promise<void>(r => { priced = r; });
+    run.onAgent = e => { if (e.name === "trend" && e.status === "ok") priced(); };
+    const stockData = await tools.TOOL_IMPL.get_stock(ctx, { query: stock.code }, true);
+    const report = analyze({ ...ctx, flowsUntil, longDays: async () => {
+      if (!flowsUntil.mock.calls.length) await Promise.resolve();
+      expect(flowsUntil).toHaveBeenCalled();
+      return bars;
+    } }, stockData, DEFAULTS, run, { tool: "get_stock", question: "분석", agents: ["flow", "trend"] });
+    await ready;
+    expect(run.trace.entries.map(e => e.name)).not.toContain("flow");
+    finish(ctx.flows);
+    expect((await report).items[0].flow).toMatchObject({ foreignEok: 5 });
+    expect(run.trace.entries.map(e => e.name).at(-1)).toBe("risk");
+  });
+
+  it("질문이 항목을 한정하면 추가 실행 없이 해당 항목만 계산", async () => {
+    fakeModel("get_stock", { query: stock.code, agents: ["trend", "flow", "ml", "risk"] });
+    const longDays = vi.fn(ctx.longDays!);
+    vi.mocked(tools.loadCtx).mockResolvedValue({ ...ctx, longDays });
+    const r = await (await ask({ history: history("삼성전자 수급만 분석해줘") })).json();
+    expect(r.analysis.agents).toEqual(["flow"]);
+    expect(r.analysis.checks[0]).toContain("엇갈려");
+    expect(longDays).not.toHaveBeenCalled();
+    expect(r.analysis.warnings).toEqual([]);
+  });
+
+  it("자료 한 종류가 실패해도 남은 분석과 경고를 반환", async () => {
+    fakeModel("get_stock", { query: stock.code, agents: ["trend", "flow", "ml"] });
+    vi.mocked(tools.loadCtx).mockResolvedValue({ ...ctx, flowsUntil: async () => { throw Error("internal"); } });
+    const r = await (await ask()).json();
+    expect(r.analysis.items[0].trend.returnPct).toBeCloseTo(16.81);
+    expect(r.analysis.items[0].flow).toBeNull();
+    expect(r.analysis.warnings.join("/")).toMatch(/ML/);
+    expect(r.analysis.warnings.join("/")).toMatch(/수급/);
+    expect(JSON.stringify(r)).not.toContain("internal");
+    expect(lastTrace().entries.find(e => e.name === "analysis_flows")?.status).toBe("error");
+  });
+
+  it("복합 질문은 같은 생성 요청에서 규칙을 받고 기존 엔진의 실제 종료 거래를 반환", async () => {
+    const lab = vi.spyOn(llm, "generateCalls");
+    const calls = fakeModel("get_stock", { query: stock.code, agents: ["trend", "strategy"], testRule: { buy: "close > 0", maxHoldDays: 3 } });
+    const result = await (await ask({ history: history("삼성전자 종합 분석하고 종가가 0보다 크면 사서 3일 보유하는 전략도 백테스트해 줘") })).json();
+    expect(result.routing.resolved).toBe("analysis");
+    expect(result.strategy).toMatchObject({ target: { universe: "codes", codes: [stock.code] }, trades: 9, wins: 9, roundTripCostPct: 0.25 });
+    expect(result.analysis.checks.join("/")).toContain("9건");
+    expect(result.lastQuery).not.toContain("testRule");
+    expect(calls).toHaveLength(2);
+    expect(calls[1]).toContain("avgReturnPct");
+    expect(lab).not.toHaveBeenCalled();
+  });
+
+  it.each([undefined, { buy: "invalid()", maxHoldDays: 3 }, { buy: "close > 0" }, { buy: "close > 0", maxHoldDays: 9 }])("검증에 쓸 수 없는 규칙은 실행하지 않음 %j", async testRule => {
+    fakeModel("get_stock", { query: stock.code, agents: ["trend"], testRule });
+    const r = await (await ask({ history: history("삼성전자 종합 분석하고 종가가 0보다 크면 매수 후 3일 보유 백테스트") })).json();
+    expect(r.strategy).toBeUndefined();
+    expect(r.analysis.warnings.join(" ")).toContain("청산");
+    expect(lastTrace().entries.map(e => e.name)).not.toContain("load_universe");
+  });
+
+  it("후속 시장 요약은 종목 카드와 분석 기준일을 유지하고 별도 실행 기록을 남김", async () => {
+    const send = vi.fn().mockResolvedValueOnce(sse([invoke({ agents: ["trend"] })]))
+      .mockResolvedValueOnce(sse([{ functionCall: { name: "market_summary" } }]))
+      .mockResolvedValueOnce(sse([{ text: "종목과 시장을 확인했어요." }]));
+    vi.stubGlobal("fetch", send);
+    const r = await (await ask()).json();
+    expect(r.analysis.items[0].code).toBe(stock.code);
+    expect(r.basDd).toBe(bars.at(-1)?.basDd);
+    expect(r.lastQuery).toContain("get_stock");
+    expect(lastTrace().plans?.map(p => p.tool)).toEqual(["get_stock", "market_summary"]);
+    expect(lastTrace().usage?.calls).toBe(3);
+  });
+
+  it("확인한 자료 없이 등급을 지어내면 한 번 재요청한 후 답변 보류", async () => {
+    const send = vi.fn().mockImplementation(async () => sse([{ text: "상위 등급이에요." }]));
+    vi.stubGlobal("fetch", send);
+    const r = await (await ask()).json();
+    expect(r.text).not.toContain("상위");
+    expect(r.text).toContain("보류");
+    expect(send).toHaveBeenCalledTimes(2);
+  });
+
+  it("모델이 여러 조회를 요청하면 동시에 시작하고 실패와 중복을 격리", async () => {
+    let resume!: () => void;
+    const wait = new Promise<void>(resolve => { resume = resolve; });
+    const get = tools.TOOL_IMPL.get_stock;
+    const first = vi.spyOn(tools.TOOL_IMPL, "get_stock").mockImplementation(async (...args) => { await wait; return get(...args); });
+    vi.spyOn(tools.TOOL_IMPL, "market_summary").mockImplementation(async () => { resume(); throw Error("failed"); });
+    const send = vi.fn().mockResolvedValueOnce(sse([invoke(), invoke(), { functionCall: { name: "market_summary" } }]))
+      .mockResolvedValueOnce(sse([{ text: "일부 확인됐어요." }]));
+    vi.stubGlobal("fetch", send);
+    const r = await (await ask()).json();
+    expect(first).toHaveBeenCalledTimes(1);
+    expect(r.analysis.items[0].code).toBe(stock.code);
+    const replies = JSON.parse(send.mock.calls[1][1].body).contents.at(-1).parts;
+    expect(replies[2].functionResponse.response.result).toHaveProperty("error");
+    expect(r.lastQuery).toContain("get_stock");
+    expect(lastTrace().plans).toHaveLength(1);
+  });
+
+  it("요약 번역과 모델 재시도를 합해도 생성 요청은 네 번까지, 실패 시 계산 결과 유지", async () => {
+    vi.stubEnv("GEMINI_MODELS", "primary,second,third,fourth");
+    const send = vi.fn().mockResolvedValueOnce(sse([{ thought: true, text: "Looking at stock trends" }, invoke({ agents: ["trend"] })]))
+      .mockResolvedValueOnce(Response.json({ candidates: [{ content: { parts: [{ text: "추세를 확인해요." }] } }], usageMetadata: { totalTokenCount: 8 } }))
+      .mockImplementation(async () => new Response("", { status: 503 }));
+    vi.stubGlobal("fetch", send);
+    const r = await (await ask()).json();
+    expect(send).toHaveBeenCalledTimes(4);
+    expect(r.steps).toContainEqual({ type: "thought", source: "model", text: "추세를 확인해요." });
+    expect(lastTrace().usage).toMatchObject({ calls: 4, limit: 4, tokens: 25, reported: 2, fallback: "생성 한도 도달" });
+    expect(r.tokens).toBe(25);
+    expect(r.text).toContain("16.81%");
+    expect(lastTrace().plans).toHaveLength(1);
+  });
+
+  it("생각 설정 재시도도 과금 시도에 포함하고 보완 조회는 한 차례로 제한", async () => {
+    vi.stubEnv("GEMINI_MODELS", "without-thinking-level");
+    const send = vi.fn().mockResolvedValueOnce(Response.json({ error: { message: "thinking level" } }, { status: 400 }))
+      .mockResolvedValueOnce(sse([invoke()]))
+      .mockResolvedValueOnce(sse([invoke()]))
+      .mockResolvedValueOnce(sse([{ text: "확인했어요." }]));
+    vi.stubGlobal("fetch", send);
+    const r = await (await ask()).json();
+    expect(send).toHaveBeenCalledTimes(4);
+    expect(JSON.parse(send.mock.calls[3][1].body).tools).toBeUndefined();
+    expect(r.text).toContain("확인했어요");
+    expect(lastTrace().usage?.calls).toBe(4);
+    expect(lastTrace().plans).toHaveLength(1);
+  });
+});
+
 describe("라우팅·실제 도구·관리자 기록", () => {
   it("자동 기본, 명시한 모드 우선, 잘못된 값 거절", async () => {
     const body = await (await GET(req(undefined, "GET"))).json();
@@ -83,7 +284,9 @@ describe("라우팅·실제 도구·관리자 기록", () => {
     expect(log.routing).toEqual(result.routing);
     expect(log.trace?.settings).toEqual(INITIAL);
     const agents = log.trace!.entries.filter(e => e.kind === "agent");
-    expect(agents.map(e => e.name)).toEqual(["analysis", "market", "trend", "flow", "risk"]);
+    expect(agents.map(e => e.name)).toEqual(expect.arrayContaining(["analysis", "intent", "plan", "market", "trend", "flow", "risk", "cross_check", "synthesis"]));
+    expect(log.trace?.usage).toMatchObject({ calls: 2, limit: 4 });
+    expect(log.trace?.plans?.[0].checks[0]).toContain("엇갈려");
     expect(agents.find(e => e.name === "flow")?.sources).toContainEqual(expect.objectContaining({ id: "flows", snapshots: 5, to: bars.at(-1)?.basDd }));
     expect(log.trace?.entries.some(e => e.sources.some(s => s.id === "index"))).toBe(false);
   });
