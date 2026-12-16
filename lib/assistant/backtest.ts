@@ -26,6 +26,12 @@ export interface StrategyReport {
   worstReturnPct: number | null;
   roundTripCostPct: number;
   minTrades: number;
+  /**
+   * 같은 기간 '그냥 들고 있었을 때'와 비교 (2026-12-16). 실험실 엔진(runBulk)이 종목마다 계산한 값의 평균 -
+   * 전략: 비용 반영, 아직 들고 있는 건 마지막 종가로 평가 / 그냥 보유: 기간 첫날 종가 → 마지막 날 종가 (비용 없음).
+   * 거래가 한 번이라도 있었던(또는 들고 있는) 종목끼리. 그런 종목이 없으면 null
+   */
+  compare: { stocks: number; strategyAvgPct: number; holdAvgPct: number; beatHold: number } | null;
   warnings: string[];
 }
 
@@ -98,6 +104,8 @@ export async function evaluateStrategy(ctx: Ctx, scope: StrategyTarget, rule: Ru
       winRate: n ? s.winRate : null, avgReturnPct: n ? s.avgTrade : null,
       medianReturnPct: n ? Number(((returns[Math.floor((n - 1) / 2)] + returns[Math.floor(n / 2)]) / 2).toFixed(2)) : null,
       worstReturnPct: returns[0] ?? null, minTrades: p.minTrades, roundTripCostPct: COST_PCT, warnings,
+      compare: s.withTrades ? { stocks: s.withTrades, strategyAvgPct: s.avgTotal, holdAvgPct: s.avgHold, beatHold: s.beatHold } : null,
     };
   });
 }
+

@@ -388,13 +388,20 @@ describe("전략 검증", () => {
     // 2번 봉 시가 진입 → 4번 종가 청산, 다음 신호는 5번. 38번에 진입한 거래는 아직 보유 중.
     expect(result.strategy).toMatchObject({ stocks: 1, trades: 9, wins: 9, winRate: 100, roundTripCostPct: 0.25 });
     expect(result.strategy.warnings.join(" ")).toContain("30건");
+    // 같은 기간 그냥 들고 있었을 때와 비교 (2026-12-16)
+    expect(result.strategy.compare).toMatchObject({ stocks: 1, beatHold: expect.any(Number) });
+    expect(typeof result.strategy.compare.strategyAvgPct).toBe("number");
+    expect(typeof result.strategy.compare.holdAvgPct).toBe("number");
+    expect(result.text).toContain("그냥 들고 있었을 때와 비교");
+    expect(result.text).toMatch(/이 기간엔 .+(더 나았어요|비슷했어요)/);
     expect(result.lastQuery).toContain("strategy_test ");
     expect(vi.mocked(qlog.writeQLog).mock.calls[0][0].trace?.entries.map(e => e.name)).toContain("statistics");
   });
   it("거래 없음과 수급 자료 부족을 구분", async () => {
     const model = strategy("close < 0");
     const r = await (await ask({ mode: "strategy" })).json();
-    expect(r.strategy).toMatchObject({ trades: 0, winRate: null, medianReturnPct: null });
+    expect(r.strategy).toMatchObject({ trades: 0, winRate: null, medianReturnPct: null, compare: null });
+    expect(r.text).not.toContain("그냥 들고 있었을 때와 비교");
     model.mockRestore();
     strategy("foreign > 0");
     const missing = await (await ask({ mode: "strategy" })).json();

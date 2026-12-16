@@ -2,6 +2,7 @@ import { strategyTurn, ruleText } from "@/lib/lab/ai";
 import { UNIVERSE_LABEL } from "@/lib/lab/data";
 import { checkRule, COST_PCT, type Rule } from "@/lib/lab/sim";
 import { evaluateStrategy, type StrategyTarget, type StrategyReport } from "./backtest";
+import { holdComparisonLines } from "./holdCompare";
 export type { StrategyTarget, StrategyReport } from "./backtest";
 import { reportConfigured } from "@/lib/report/llm";
 import { koreanThought, type AskOptions, type AssistantReply, type ChatTurn, type Step } from "./gemini";
@@ -128,6 +129,7 @@ export async function verifyStrategy(history: ChatTurn[], opts: AskOptions, run:
     label(target) + " · " + from + " ~ " + to + " · " + stocks + "종목", human,
     "왕복 비용 " + COST_PCT + "% 반영 · 보유 중 거래 제외",
     trades ? "종료 " + trades + "건 · 진입일 " + entryDates + "개 · 승률 " + winRate + "%\n거래당 평균 " + avgReturnPct + "% · 중앙값 " + strategy.medianReturnPct + "% · 최저 " + strategy.worstReturnPct + "%" : "종료된 거래가 없어 승률과 수익률을 표시할 수 없어요.",
+    ...holdComparisonLines(strategy), // 그래서 그냥 들고 있는 것보다 나았나 (2026-12-16)
     ...strategy.warnings,
   ].join("\n");
   return { ...reply(text, lastQuery), strategy, basDd: to };

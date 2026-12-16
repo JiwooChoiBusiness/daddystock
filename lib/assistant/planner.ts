@@ -52,6 +52,7 @@ export function analysisConfig(question: string, p: Parameters) {
       "전략 검증은 분석한 종목에만 적용해. agents에 strategy를 넣고 명시된 매수·청산 규칙을 testRule에 함께 전달해. 조건이 모호하면 testRule은 생략하고 물어봐. 시점 기본값은 nextOpen. 사용자가 말하지 않은 조건과 숫자를 만들지 마.",
       RULE_GRAMMAR, reference("strategy", p),
       "전략 통계는 analysis.strategy만 사용하고 대상과 거래 비용, 표본 한계를 설명해. 과거 시점에 종목을 다시 고른 실험으로 설명하지 마.",
+      "analysis.strategy.compare가 있으면 같은 기간 그냥 들고 있었을 때(holdAvgPct)와 전략대로 했을 때(strategyAvgPct, 비용 반영)를 비교해 어느 쪽이 나았는지 한 문장으로 결론을 말해. 거래가 있었던 종목끼리의 평균이라는 점도 밝혀.",
     ] : []),
   ].join("\n");
   return { declarations, instructions: "\n\n" + instructions };

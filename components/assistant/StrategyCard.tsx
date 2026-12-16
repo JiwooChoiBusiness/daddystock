@@ -2,6 +2,7 @@
 // 전략 검증 결과 (reply.strategy, lib/assistant/strategy StrategyReport) — 과거 일봉에 매매 규칙을 적용한 결과만.
 // 종료 거래가 0건이면 승률·수익률은 0%가 아니라 '계산하지 않음'. 주문·모의투자는 하지 않음
 import type { StrategyReport } from "@/lib/assistant/strategy";
+import { holdVerdict } from "@/lib/assistant/holdCompare";
 
 const UNIVERSE: Record<string, string> = { all: "전 종목", KOSPI: "코스피 전체", KOSDAQ: "코스닥 전체", top100: "거래대금 상위 100", top300: "거래대금 상위 300" };
 /** "20261215" · "2026-12-15" → "2026.12.15" */
@@ -89,6 +90,30 @@ export default function StrategyCard({ s, names }: { s: StrategyReport; names?: 
           <span className="tabular">왕복 {s.roundTripCostPct}% 반영</span>
         </Row>
       </div>
+
+      {/* 그래서 그냥 들고 있는 것보다 나았나 (2026-12-16) */}
+      {s.compare && (
+        <div className="mt-2 rounded-lg bg-base px-2.5 py-2" aria-label="그냥 들고 있었을 때와 비교">
+          <div className="text-[11.5px] text-tertiary">그냥 들고 있었을 때와 비교 · 같은 기간</div>
+          <div className="mt-1 grid grid-cols-2 gap-2">
+            <div>
+              <div className="text-[12px] text-secondary">전략대로</div>
+              <Ret v={s.compare.strategyAvgPct} />
+              <div className="text-[11px] text-tertiary">비용 반영</div>
+            </div>
+            <div>
+              <div className="text-[12px] text-secondary">그냥 보유</div>
+              <Ret v={s.compare.holdAvgPct} />
+              <div className="text-[11px] text-tertiary">첫날 사서 끝까지</div>
+            </div>
+          </div>
+          <p className="mt-1.5 text-[13px] font-semibold leading-snug text-primary">{holdVerdict(s.compare)}</p>
+          <p className="mt-0.5 text-[11.5px] leading-snug text-tertiary">
+            거래가 있었던 {s.compare.stocks.toLocaleString("ko-KR")}종목의 종목당 평균 · 전략이 더 나은 종목 {s.compare.beatHold.toLocaleString("ko-KR")}개 (
+            {Math.round((s.compare.beatHold / s.compare.stocks) * 100)}%) · 아직 들고 있는 건 마지막 종가로 계산
+          </p>
+        </div>
+      )}
 
       {s.warnings.length > 0 && (
         <ul className="mt-2 space-y-0.5">
