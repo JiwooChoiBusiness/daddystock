@@ -111,10 +111,11 @@ describe("관리자 ML 개발", () => {
       expect(await (await publicGrades(req)).text()).not.toMatch(/rank3|rank4|risk4|class-version|rank-version|seq-version/);
     }
   });
-  it("종합 분석은 공개 시점이 검증된 같은 날짜의 ML1만 읽고 출처를 기록한다", async () => {
+  it("종합 분석은 같은 날의 공개 등급과 비교용 판단을 구분하고 출처를 기록한다", async () => {
     const run = new Execution(), snap = fixture();
     const result = await analyzeMl(snap, dd, ["000000", "unknown"], run);
-    expect(result.get("000000")).toEqual({ grade: "상위", model: "ML1", reason: null });
+    expect(result.get("000000")).toMatchObject({ grade: "상위", model: "ML1", reason: null,
+      review: expect.stringMatching(/비교용.*ML4.*보류/) });
     expect(run.trace.entries[0]).toMatchObject({ name: "ml", count: 1, status: "partial", sources: [{ id: "ml", version: "current", to: dd }] });
     expect(run.trace.entries[1]).toMatchObject({ name: "ml_cross", mlReview: { basDd: dd,
       versions: { ML3: "rank-version" }, decisions: [{ code: "000000", group: "both" }] } });
@@ -122,7 +123,7 @@ describe("관리자 ML 개발", () => {
     snap.savedAt = Date.parse("2026-12-21T09:01:00+09:00");
     expect((await analyzeMl(snap, dd, ["000000"], run)).size).toBe(0);
   });
-  it("분석을 조율하는 함수가 ML 근거를 종목에 연결하고 비교용 모델은 전달하지 않는다", async () => {
+  it("종목별 모델 판단을 요약하고 관리자용 내부 수치를 제외한다", async () => {
     const run = new Execution();
     const progress: unknown[] = [];
     run.onAgent = event => progress.push(event);

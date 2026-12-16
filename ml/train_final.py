@@ -7,6 +7,7 @@
 """
 from __future__ import annotations
 
+import hashlib
 import json
 
 import lightgbm as lgb
@@ -44,7 +45,7 @@ def flatten_tree(t: dict) -> dict:
     return {"f": feat, "t": thr, "d": dleft, "m": miss, "l": left, "r": right, "v": leaves, "iv": ivals}
 
 
-def main() -> None:
+def main(candidate=None) -> None:
     all_ = build_all()
     d = all_[all_["value"] >= MIN_VALUE].dropna(subset=["xs_5"]).copy()
     d["xs_5"] = d["fwd_5"] - d.groupby("date")["fwd_5"].transform("mean")
@@ -73,7 +74,12 @@ def main() -> None:
         "rangeQuantiles": {str(t): float(np.quantile(z, t)) for t in TAUS},
         "lockbox": {"auc": 0.567, "topExcess5d": 0.0122, "bottomExcess5d": -0.0298, "rangeCoverage80": 0.783, "rangeCoverage50": 0.467},
     }
-    out = REPO / "lib" / "ml" / "model.json"
+    if candidate is not None:
+        # 기존 봉인 성적은 새 가중치에 귀속되지 않는다.
+        del model["lockbox"], model["version"]
+        digest = hashlib.sha256(json.dumps(model, sort_keys=True, allow_nan=False).encode()).hexdigest()
+        model["version"] = "ml1-" + digest[:12]
+    out = (candidate if candidate is not None else REPO / "lib" / "ml") / "model.json"
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(model, separators=(",", ":")), encoding="utf-8")
     print(f"모델: 나무 {len(trees)}개, {out.stat().st_size / 1e6:.2f}MB, 학습 ~{dates[-1]:%Y-%m-%d}")
@@ -83,7 +89,8 @@ def main() -> None:
     snap = all_[(all_["date"] == last)].copy()
     snap["raw"] = m.predict_proba(snap[cols])[:, 1]
     rec = snap[["code", "value", "raw"] + cols].replace({np.nan: None}).to_dict("records")
-    (DATA / "parity.json").write_text(json.dumps({"date": f"{last:%Y%m%d}", "rows": rec}, ensure_ascii=False), encoding="utf-8")
+    parity = (candidate if candidate is not None else DATA) / "parity.json"
+    parity.write_text(json.dumps({"date": f"{last:%Y%m%d}", "rows": rec}, ensure_ascii=False), encoding="utf-8")
     print(f"대조 파일: {last:%Y-%m-%d} {len(rec)}종목")
 
 

@@ -58,7 +58,10 @@ export async function GET(req: NextRequest) {
   const result = comparison(days, development);
   excluded.incompleteModels += days.length - result.days.length;
   // 일별 중간 집계는 서버에서만 사용하고 화면에는 공통 기간의 요약만 보낸다.
-  const shown = result.days.map(({ cross, ...day }) => { void cross; return day; });
+  const shown = result.days.map(({ cross, assessment, challenges, ...day }) => {
+    void cross; void assessment; void challenges;
+    return day;
+  });
   return NextResponse.json({ from: result.days[0]?.basDd ?? null, ...result, days: shown, pending, excluded,
     cost: ROUND_TRIP_COST, scoringVersion: SCORING_VERSION }, { headers: { "Cache-Control": "no-store" } });
 }

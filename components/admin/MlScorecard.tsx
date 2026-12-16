@@ -120,7 +120,7 @@ export default function MlScorecard() {
     </div>
     <p className={label}>
       {development ? "최근 발표 30일 중 ML1~4와 순위 평균을 모두 채점한 날을 비교해요. 가장 최근 채점된 버전 조합만 포함해요."
-        : "화면에 쓰는 ML1, 비교용 ML2, 두 모델의 순위 평균을 모두 채점한 날을 비교해요."}
+        : "ML1, ML2, 두 모델의 순위 평균을 모두 채점한 날을 비교해요. 실제 공개 방식은 ML 개발에서 확인할 수 있어요."}
       {" "}사람별 활동 필터와 별도로 집계해요.
     </p>
     <Results key={tick} development={development} />

@@ -80,7 +80,7 @@ def save_parity(folder, out, model, scale, panel, snap):
     log(f"{out['version']} · 대조 {last:%Y-%m-%d} {len(snap)}종목 · {folder}")
 
 
-def main():
+def main(candidate=None):
     through = pd.Timestamp(os.environ.get("ML2_THROUGH", "2026-11-20"))
     variant = os.environ.get("ML2_VARIANT", "base")
     if variant not in CONTEXT:
@@ -95,7 +95,8 @@ def main():
     # 경계는 신호일이 아니라 정답까지 확인할 수 있었던 거래일의 끝이다.
     fit, es, _ = split_evaluation(d, through + pd.Timedelta(days=1))
     model, scale, auc, epoch = train(parts[0], fit, es, variant)
-    save_candidate(DATA / "ml2_candidate" / variant, model, scale, variant, es, auc, epoch, parts[0], d)
+    folder = candidate if candidate is not None else DATA / "ml2_candidate" / variant
+    save_candidate(folder, model, scale, variant, es, auc, epoch, parts[0], d)
 
 
 if __name__ == "__main__":

@@ -5,11 +5,12 @@ import type { MlRecent, MlScoreSnapshot } from "@/lib/krx/snapshot";
 import { eligible, tradingWindow } from "./trading";
 import { orchestrate } from "./orchestrator";
 import { crossDay, summarizeCross, type CrossDay } from "./crossCheck";
-import { RULE_VERSION } from "./consensus";
+import { MODELS, RULE_VERSION, type Model } from "./consensus";
 import { validRegime, type MarketRegime } from "./regime";
+import { assess, basket, COST, type Assessment } from "./policy";
 export { shadowReady } from "./orchestrator";
 
-export const ROUND_TRIP_COST = 0.0025;
+export const ROUND_TRIP_COST = COST;
 export const SCORING_VERSION = 2;
 type Prices = Map<string, KrxDailyRow>;
 type Unavailable = "noEntry" | "noExit" | "missing";
@@ -18,6 +19,8 @@ const BASE = ["ml1", "ml2", "ens"] as const;
 export const DEVELOPMENT = [...BASE, "ml3", "ml4"] as const;
 export type ModelKey = typeof DEVELOPMENT[number];
 export interface DayScore {
+  challenges?: Partial<Record<Model, { version: string; value: number }>>;
+  assessment?: Assessment;
   cross?: CrossDay;
   regime?: MarketRegime;
   basDd: string;
@@ -104,7 +107,25 @@ export function scoreOneDay(snap: MlScoreSnapshot, next: Prices[], development =
   }
   const cross = panel && !panel.reason ? crossDay(panel.decisions, returns, mean, positions) : undefined;
   const regime = snap.inputs?.regime;
+  const assessment = panel?.recorded ? assess(panel.decisions, new Map(rows.map(r => [r.code, r.rankEns!])),
+    { market: regime, pause: panel.pause }, returns, mean, positions) : undefined;
+  const challenges: DayScore["challenges"] = {};
+  if (assessment && snap.challengers) {
+    for (const name of MODELS) {
+      const pick = snap.challengers[name];
+      if (pick?.status !== "ok" || !pick.version || pick.version === panel?.versions[name] ||
+        !/^\d{8}$/.test(pick.labelsThrough) || pick.labelsThrough >= snap.basDd ||
+        pick.codes.length !== k || new Set(pick.codes).size !== k) continue;
+      const b = basket(pick.codes, returns, mean, positions);
+      const value = name === "ML4" ? b.lower : name === "ML3" ? b.upper : b.excess;
+      const original = models[({ ML1: "ml1", ML2: "ml2", ML3: "ml3", ML4: "ml4" } as const)[name]];
+      if (original && (name === "ML4" ? original.bottomCount : original.topCount) === k && b.n === k && value != null)
+        challenges[name] = { version: pick.version, value };
+    }
+  }
   return { basDd: snap.basDd, n: returns.size, models, excluded, versions, ...(cross && { cross }),
+    ...(assessment && { assessment }),
+    ...(Object.keys(challenges).length && { challenges }),
     ...(development && validRegime(regime) && { regime }) };
 }
 

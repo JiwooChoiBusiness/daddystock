@@ -85,7 +85,7 @@ def predict(models, frame, cols):
     return scores
 
 
-def export(models, es, latest, cols):
+def export(models, es, latest, cols, candidate=None):
     scores = predict(models, latest, cols)
     versions = {}
     for key, model, n in zip(("ml3", "ml4"), models, (1, 3)):
@@ -98,11 +98,12 @@ def export(models, es, latest, cols):
                        forests=[trees[i::n] for i in range(n)])
         digest = hashlib.sha256(json.dumps(payload, sort_keys=True, allow_nan=False).encode()).hexdigest()
         versions[key] = payload["version"] = key + "-" + digest[:12]
-        out = REPO / "lib/ml" / f"{key}.json"
+        out = (candidate if candidate is not None else REPO / "lib/ml") / f"{key}.json"
         out.write_text(json.dumps(payload, separators=(",", ":"), allow_nan=False), encoding="utf-8")
         print(f"{key} {payload['version']} · {out.stat().st_size:,} bytes")
     # 전체 이력과 최근 130일 계산 차이 및 동일 입력에서의 추론 차이를 따로 검증한다.
     rows = scores[["code", "ml3", "ml4", "middle", "risk"]].copy()
     rows["x"] = latest[cols].astype(object).where(latest[cols].notna(), None).values.tolist()
-    (DATA / "parity_tail.json").write_text(json.dumps(dict(date=latest.date.max().strftime("%Y%m%d"),
+    parity = (candidate if candidate is not None else DATA) / "parity_tail.json"
+    parity.write_text(json.dumps(dict(date=latest.date.max().strftime("%Y%m%d"),
         versions=versions, rows=rows.to_dict("records")), allow_nan=False), encoding="utf-8")

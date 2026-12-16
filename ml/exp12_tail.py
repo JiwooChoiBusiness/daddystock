@@ -94,6 +94,13 @@ def write_report(scores):
     print(text)
 
 
+def export_candidate(candidate=None):
+    d, cols = prepare(build_all())
+    cutoff = d.date.max() + pd.Timedelta(days=1)
+    fit, es, _ = split_evaluation(d, cutoff)
+    export(train(fit, es, cols, cutoff), es, d[d.date == d.date.max()], cols, candidate=candidate)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--export", action="store_true")
@@ -101,10 +108,7 @@ def main():
     args = parser.parse_args()
     path = DATA / "tail_research.parquet"
     if args.export:
-        d, cols = prepare(build_all())
-        cutoff = d.date.max() + pd.Timedelta(days=1)
-        fit, es, _ = split_evaluation(d, cutoff)
-        export(train(fit, es, cols, cutoff), es, d[d.date == d.date.max()], cols)
+        export_candidate()
     else:
         if not args.report_only:
             data, boundary = load()

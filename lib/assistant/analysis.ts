@@ -159,7 +159,7 @@ export function analysisText(r: Analysis) {
       x.trend && w.trendDays + "일 수익률 " + x.trend.returnPct + "%",
       x.flow && w.flowDays + "일 순매수 외국인 " + x.flow.foreignEok + "억 / 기관 " + x.flow.institutionEok + "억",
       x.risk && w.riskDays + "일 최대 낙폭 " + x.risk.maxDrawdownPct + "%",
-      x.ml && "ML1 " + x.ml.grade,
+      x.ml && "공개 " + x.ml.model + " " + x.ml.grade, x.ml?.reason, x.ml?.review,
     ].filter(Boolean).join(" · ")),
     ...r.warnings,
   ].join("\n");

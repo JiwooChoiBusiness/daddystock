@@ -24,7 +24,7 @@ export function validParameters(raw: unknown): raw is Parameters {
   });
 }
 
-export const METHOD_VERSION = 2;
+export const METHOD_VERSION = 3;
 export const METHODS = [
   {
     id: "market", mode: "analysis", title: "시장 확산도", fields: [],
@@ -47,9 +47,9 @@ export const METHODS = [
     guide: "변동성은 일간 기준이다. 과거 낙폭은 미래 손실의 한도가 아니다. 누락된 수치를 0으로 대체하지 않는다.",
   },
   {
-    id: "ml", mode: "analysis", title: "공개 ML 등급", fields: [],
-    formula: "ML1은 다음 거래일 시가부터 5거래일째 종가까지의 대상 평균 초과 여부를 학습한다. 거래대금 10억 원 이상 대상 중 점수 상위·하위 10%를 상위·주의로 구분한다.",
-    guide: "같은 기준일의 ML1 등급과 기록된 근거만 참고한다. 등급을 상승 확률이나 매매 지시로 해석하지 않는다. 근거가 없으면 추측하지 않는다.",
+    id: "ml", mode: "analysis", title: "공개 ML 등급과 모델 상호 검증", fields: [],
+    formula: "다음 거래일 시가부터 5거래일째 종가까지의 상대 성과를 본다. ML1은 평균 초과, ML2는 시계열, ML3는 순위, ML4는 상위와 하위 위험을 각각 판단한다. 통합은 ML1·2 순위 평균의 양 끝 10%에서 두 모델 이상 동의와 반대 신호 여부를 확인한다.",
+    guide: "같은 기준일의 공개 등급과 근거를 먼저 제시한다. 비교용 판단은 반드시 비교용이라 밝히고 의견 충돌이나 보류 이유를 별도로 설명한다. 보류를 보통으로 간주하거나 등급을 상승 확률 또는 매매 지시로 해석하지 않는다. 없는 근거는 추측하지 않는다.",
   },
   {
     id: "backtest", mode: "strategy", title: "과거 매매 규칙 검증", fields: ["historyDays"],

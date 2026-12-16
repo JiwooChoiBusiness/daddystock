@@ -7,6 +7,7 @@ import { THEMES, type Theme } from "@/lib/ml/explain";
 import { GROUPS, describeDecision } from "@/lib/ml/consensus";
 import { rankGroup } from "@/lib/ml/crossCheck";
 import { validRegime } from "@/lib/ml/regime";
+import { REQUIRED, STATE_LABEL, WHY } from "@/lib/ml/policy";
 
 type Snapshot = { dates: string[]; lastPrice: string | null; day: DevelopmentDay | null };
 const topics: Record<Theme, string> = {
@@ -35,7 +36,7 @@ function Runs({ day }: { day: DevelopmentDay }) {
           <b>{id}</b><span>{method}</span>
           <span className={"ml-auto text-[12px] font-semibold " + (state === "완료" ? "text-secondary" : "text-up")}>{state}</span>
         </div>
-        <div className={label}>{id === "ML1" ? "공개" : "비교용"} · {version ?? "버전 없음"}{ms != null && " · " + ms + "ms"}</div>
+        <div className={label}>{day.live ? "통합 참여" : id === "ML1" ? "공개" : "비교용"} · {version ?? "버전 없음"}{ms != null && " · " + ms + "ms"}</div>
       </div>)}
     </div>
     {!day.eligible && <p className="mt-2 text-secondary">공개 시각이나 입력 기록을 검증할 수 없어 실전 성적에서 제외했어요.</p>}
@@ -68,10 +69,11 @@ function Evidence({ day }: { day: DevelopmentDay }) {
   const [limit, setLimit] = useState(6);
   const { items } = day;
   const text = query.trim().toLowerCase();
-  const filtered = items.filter(r => (filter === "all" || filter === r.group || filter === rankGroup(r)) &&
+  const filtered = items.filter(r => (filter === "all" || filter === r.group || filter === rankGroup(r) || filter === "hold" && r.verdict?.state === "hold") &&
     (!text || r.code.toLowerCase().includes(text) || r.name?.toLowerCase().includes(text)));
   const filters = [["all", "전체", items.length], ...(["upper", "lower", "conflict", "both"] as const)
     .map(key => [key, GROUPS[key], items.filter(r => r.group === key).length] as const),
+    ["hold", "통합 보류", items.filter(r => r.verdict?.state === "hold").length],
     ["supported", "ML3 + ML1 또는 ML2 상위", items.filter(r => rankGroup(r) === "supported").length],
     ["flagged", "ML3 상위 + ML4 주의", items.filter(r => rankGroup(r) === "flagged").length]] as const;
   return <section className={card}>
@@ -95,6 +97,7 @@ function Evidence({ day }: { day: DevelopmentDay }) {
       </summary>
       <div className="mt-2 rounded-xl bg-base p-3">
         <p className="mb-2 break-keep">{describeDecision(r)}</p>
+        {r.verdict && <p className="mb-2 break-keep text-secondary">통합 {STATE_LABEL[r.verdict.state]} · {WHY[r.verdict.why]}</p>}
         {([["ML1", r.rank, reason(r.c1)], ["ML2", r.rank2, "기여도 미산출"], ["ML3", r.rank3, reason(r.c3)],
           ["ML4 상위", r.rank4, reason(r.c4)], ["ML4 하위", r.risk4, reason(r.c4Risk)]] as const).map(([id, rank, why]) =>
           <div key={id} className="grid grid-cols-3 py-1 text-[12px]">
@@ -105,6 +108,45 @@ function Evidence({ day }: { day: DevelopmentDay }) {
       </div>
     </details>)}
     {filtered.length > limit && <button className="w-full rounded-lg bg-base py-2.5" onClick={() => setLimit(n => n + 20)}>더 보기 · {filtered.length - limit}개 남음</button>}
+  </section>;
+}
+
+const ratio = (x?: number | null, unit = "%") => x == null ? "자료 없음" : (100 * x).toFixed(2) + unit;
+
+function Operations({ day }: { day: DevelopmentDay }) {
+  const op = day.operation;
+  if (!op) return <section className={card}>ML1 공개 · 이 발표본에는 통합 운영 기록이 없어요.</section>;
+  const { summary: s, trend, retrain } = op;
+  const mode = day.live ? "통합 공개" : op.mode === "shadow" && day.recorded ? "ML1 공개 · 통합 비교 중" : "ML1 유지";
+  return <section className={card}>
+    <div className="flex flex-wrap items-baseline justify-between gap-1">
+      <h3 className="text-[15px] font-bold">{mode}</h3>
+      <span className="tabular text-sm font-semibold text-accent">실전 {op.days} / {REQUIRED}일</span>
+    </div>
+    <progress className="mt-2 h-2 w-full accent-current" aria-label="동일 버전 실전 채점일" value={op.days} max={REQUIRED} />
+    <p className={label}>통합 규칙 {op.version} · {op.lastEnd ? date(op.lastEnd) + "까지 확정" : "첫 채점 대기"} · 같은 날 비교 {s.paired}일</p>
+    {!day.live && <p className="mt-2 break-keep text-sm">{op.issues.join(" · ") || "발표본 재검증 또는 관리자 설정에 따라 ML1만 표시해요."}</p>}
+    <dl className="mt-3 grid grid-cols-2 gap-2">
+      {[["통합 상위 비용 후", ratio(s.net)], ["대상 평균 대비", ratio(s.excess, "%p")],
+        ["ML1 대비", ratio(s.vsMl1, "%p")], ["1·2 평균 대비", ratio(s.vsEqual, "%p")],
+        ["주의 적중률", ratio(s.warnings)], ["선정 종목 채점률", ratio(s.coverage)]].map(([title, value]) =>
+        <div key={title} className="rounded-xl bg-base px-3 py-2"><dt className={label}>{title}</dt>
+          <dd className="tabular text-sm font-semibold">{value}</dd></div>)}
+    </dl>
+    <p className="mt-2">같은 추세의 원 후보 {trend.days}일 · 비용 후 초과 {ratio(trend.net, "%p")}{trend.pause && " · 상위 보류"}</p>
+    <details className="mt-3 border-t border-subtle pt-3">
+      <summary className="cursor-pointer font-semibold">{retrain.length ? retrain.join("·") + " 재학습 검토" : "모델별 성능과 입력 변화"}</summary>
+      <p className={"mt-1 " + label}>최근 최대 20일 · ML1·2는 상위의 비용 후 초과, ML3는 상위 적중률, ML4는 주의 적중률이에요. 연속 두 구간에서 각각 10일 평균이 0%p 또는 적중률 10% 이하면 후보 학습을 요청해요.</p>
+      {Object.entries(op.metrics).map(([name, v]) => <p key={name} className="mt-1 tabular">{name} · {ratio(v, name === "ML1" || name === "ML2" ? "%p" : "%")}</p>)}
+      <p className={label}>{op.drift.join(" · ") || (op.days < 20 ? "입력 변화 기준 수집 중" : "감지된 입력 변화 없음")}</p>
+      {Object.entries(op.candidates ?? {}).map(([name, c]) => <p className="mt-2 break-all" key={name}>
+        {name} 후보 {c.version} · {c.status === "ok" ? "비교 중" : c.status === "overlap" ? "학습 기간 중복" : "계산 실패"}
+        <br />같은 날 운영 버전 대비 {ratio(c.gap, "%p")} · {c.days}일
+      </p>)}
+      {!!retrain.length && <a className="mt-2 inline-block rounded-xl bg-base p-3 text-accent"
+        download={"retrain-" + day.basDd + ".json"}
+        href={"data:application/json;charset=utf-8," + encodeURIComponent(JSON.stringify(op))}>재학습 요청서 받기</a>}
+    </details>
   </section>;
 }
 
@@ -122,6 +164,7 @@ function Monitor() {
       </select>
     </div>
     {lastPrice && lastPrice > dates[0] && <p className={label}>최근 시세는 {date(lastPrice)}까지 있어요. 해당 날짜의 예측은 아직 저장되지 않았어요.</p>}
+    <Operations day={day} />
     <Runs day={day} />
     <Evidence key={day.basDd} day={day} />
   </>;
@@ -134,7 +177,7 @@ export default function MlDevelopment() {
       <h2 className="text-[17px] font-bold">ML 개발</h2>
       <button className="rounded-full bg-surface px-3 py-2 font-semibold" onClick={() => setTick(t => t + 1)}>새로고침</button>
     </div>
-    <p className={label}>화면과 데이터 비서에는 ML1만 반영해요. ML2·3·4는 같은 장 마감 자료로 비교 중이에요. 사람별 활동 필터와 별도로 집계해요.</p>
+    <p className={label}>화면과 데이터 비서는 같은 공개 등급을 사용해요. 종합 분석은 네 모델의 의견과 보류 사유를 구분해서 설명해요.</p>
     <Monitor key={tick} />
   </div>;
 }

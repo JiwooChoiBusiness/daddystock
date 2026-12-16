@@ -14,7 +14,7 @@ function status(run: ShadowRun | undefined, ready: boolean) {
 export function developmentDay(snap: MlScoreSnapshot, prices: KrxSnapshot | null) {
   const { basDd, rows, inputs, version, savedAt } = snap;
   const names = new Map(prices?.basDd === basDd ? prices.rows.map(r => [r.code, r.name]) : []);
-  const { valid, decisions, reason, rule } = orchestrate(snap, basDd);
+  const { valid, decisions, reason, rule, live, recorded } = orchestrate(snap, basDd);
   const { ML2: ml2, ML3: ml3, ML4: ml4 } = valid;
   const states = {
     ml1: valid.ML1 ? "완료" : rows.length ? "검증 보류" : "대상 없음",
@@ -30,6 +30,7 @@ export function developmentDay(snap: MlScoreSnapshot, prices: KrxSnapshot | null
       c4: ml4 ? r.c4 : undefined, c4Risk: ml4 ? r.c4Risk : undefined,
     };
   }).sort((a, b) => a.code.localeCompare(b.code));
-  return { basDd, version, savedAt, inputs, states, eligible: eligible(snap), items, rule, reason };
+  return { basDd, version, savedAt, inputs, states, eligible: eligible(snap), items, rule, reason,
+    operation: snap.operation, live, recorded };
 }
 export type DevelopmentDay = ReturnType<typeof developmentDay>;

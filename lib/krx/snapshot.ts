@@ -3,6 +3,8 @@
 import { deleteKeys, getMany, getText, listKeys, putText, replaceTextIfUnchanged, storeEnabled } from "@/lib/server/objectStore";
 import { beforeEntry } from "@/lib/ml/trading";
 import type { MarketRegime } from "@/lib/ml/regime";
+import type { AuditDay, Operation } from "@/lib/ml/operations";
+import type { Picks } from "@/lib/ml/challengers";
 import type { KrxDailyRow } from "./openapi";
 import type { FlowSnapshot } from "./flows";
 
@@ -135,6 +137,8 @@ export interface MlScoreSnapshot {
   basDd: string;
   version: string;
   savedAt: number;
+  operation?: Operation;
+  challengers?: Picks;
   inputs?: {
     end: string;
     priceFrom: string;
@@ -203,6 +207,12 @@ export async function loadMlScores(dd?: string, first = false): Promise<MlScoreS
   return first && original ? original : current;
 }
 export const mlDates = mlStore.dates;
+
+// 공개 원본과 별도로 실전 정답이 확정된 날의 소형 집계만 보관한다.
+const auditStore = dailyStore<AuditDay>("ml-audit/", ".ml-store/audit", 400);
+export const loadMlAudits = auditStore.loadRecent;
+export const saveMlAudit = (day: AuditDay) => auditStore.save(day, (old, next) =>
+  old && old.sourceAt > next.sourceAt ? old : next);
 
 /** ML1 최근 성적 (매일 ML 크론이 계산) — 종목 [ML] 카드의 '최근 성적' 한 줄 */
 export interface MlRecent {

@@ -23,6 +23,8 @@ import {
 } from "@/lib/krx/snapshot";
 import { countKrxTradingDays } from "@/lib/market/krxCalendar";
 import signalStats from "./signalStats.json";
+import { STATE_LABEL } from "@/lib/ml/policy";
+import { publishedGrades } from "@/lib/ml/orchestrator";
 
 export interface Card {
   code: string;
@@ -118,10 +120,23 @@ const clampDays = (n: unknown) => Math.min(5, Math.max(2, Math.round(Number(n) |
 const clampLimit = (n: unknown, def = 10) => Math.min(20, Math.max(1, Math.round(Number(n) || def)));
 const latest = (ctx: Ctx) => ctx.days.at(-1)?.basDd;
 
-function gradeOf(ctx: Ctx, code: string): "상위" | "주의" | null {
+type PublicGrade = "상위" | "주의" | "보류" | "보통";
+const gradeCache = new WeakMap<MlScoreSnapshot, Map<string, PublicGrade>>();
+function gradeOf(ctx: Ctx, code: string): PublicGrade | null {
   if (!ctx.ml || ctx.ml.basDd !== latest(ctx)) return null;
-  const g = ctx.ml.rows.find((r) => r.code === code)?.g;
-  return g === 1 ? "상위" : g === -1 ? "주의" : null;
+  let grades = gradeCache.get(ctx.ml);
+  if (!grades) {
+    const active = publishedGrades(ctx.ml);
+    grades = new Map();
+    for (const row of ctx.ml.rows) {
+      const v = active?.get(row.code);
+      grades.set(row.code, v ? STATE_LABEL[v.state]
+        : row.g === 1 ? "상위" : row.g === -1 ? "주의" : "보통");
+    }
+    gradeCache.set(ctx.ml, grades);
+  }
+  const value = grades.get(code);
+  return value === "보통" ? null : value ?? null;
 }
 const mlOk = (ctx: Ctx, code: string, ml?: unknown) =>
   !ml || ml === "any" || (ml === "top" && gradeOf(ctx, code) === "상위") || (ml === "caution" && gradeOf(ctx, code) === "주의");
@@ -386,7 +401,9 @@ function summary(ctx: Ctx): ToolResult {
       priceStreaks: streaks,
       investorStreaks3days: { 외국인: flowCount("foreign"), 기관: flowCount("institution"), 외국인기관동시: flowCount("foreignInst") },
       reversalPattern5: Object.fromEntries(selectReversals(ctx.days, 5).map((m) => [m.market === "KOSPI" ? "코스피" : "코스닥", m.rows.length])),
-      ml: ctx.ml ? { basDd: ctx.ml.basDd, 상위: ctx.ml.rows.filter((r) => r.g === 1).length, 주의: ctx.ml.rows.filter((r) => r.g === -1).length } : null,
+      ml: ctx.ml?.basDd === latest(ctx) && ctx.ml ? { basDd: ctx.ml.basDd,
+        상위: ctx.ml.rows.filter(r => gradeOf(ctx, r.code) === "상위").length,
+        주의: ctx.ml.rows.filter(r => gradeOf(ctx, r.code) === "주의").length } : null,
     },
   };
 }
@@ -1253,7 +1270,7 @@ export const TOOL_IMPL: Record<string, Impl> = {
 // ───────── Gemini function declarations ─────────
 const S = (type: string, description: string, extra: Record<string, unknown> = {}) => ({ type, description, ...extra });
 const MARKET = S("STRING", "시장 (기본 ALL)", { enum: ["KOSPI", "KOSDAQ", "ALL"] });
-const ML = S("STRING", "ML 등급 (top 상위 10%, caution 주의 10%, any 전체=기본)", { enum: ["top", "caution", "any"] });
+const ML = S("STRING", "ML 공개 등급 (top 상위, caution 주의, any 전체=기본). 보류는 상위·주의에서 제외", { enum: ["top", "caution", "any"] });
 const DAYS = S("INTEGER", "정확히 며칠 연속 (2~5)");
 const LIMIT = S("INTEGER", "표 종목 수 (기본 10, 최대 20; 통계는 전체)");
 const INVESTOR = S("STRING", "individual 개인, foreign 외국인, institution 기관, foreignInst 외국인+기관 동시", {

@@ -3,6 +3,8 @@ import { loadMlScores, loadRecentFlowSnapshots, loadRecentSnapshots, mlDates, sa
 import { recentMl1 } from "@/lib/ml/scorecard";
 import { computeDerived } from "@/lib/krx/derived";
 import { scoreDay } from "@/lib/ml/score";
+import { prepareOperation } from "@/lib/ml/monitor";
+import { publishedGrades, gradeValue } from "@/lib/ml/orchestrator";
 import { checkPrices, flowsReady } from "@/lib/ml/trading";
 import { krxTradingDay } from "@/lib/market/krxCalendar";
 
@@ -37,14 +39,17 @@ export async function POST(req: NextRequest) {
   const complete = flowsReady(days, flows2, 60);
   const result = scoreDay(days, flows, complete ? flows2 : undefined);
   if (!result.rows.length) return NextResponse.json({ ok: false, error: "NO_SCORES", basDd: d }, { status: 409 });
+  result.operation = await prepareOperation(result, all);
+  result.savedAt = Date.now();
   const publication = await saveMlScores(result);
   // 종목 [ML] 카드의 '최근 성적' 한 줄: 최근 10번 예측(5일 지난 것)의 실제 결과
   const recent = publication === "published" ? await recentMl1(all, await mlDates(), (dd) => loadMlScores(dd)).catch(() => null) : null;
   if (recent) await saveMlRecent(recent);
-  const g = (v: number) => result.rows.filter((r) => r.g === v).length;
+  const active = publishedGrades(result);
+  const g = (v: number) => result.rows.filter(r => (active ? gradeValue(active.get(r.code)!.state) : r.g) === v).length;
   const ml2 = result.rows.filter((r) => r.p2 != null).length;
   return NextResponse.json({ ok: true, publication, ml2, ml2Skipped: ml2 ? undefined : complete ? "INFERENCE_FAILED" : "INCOMPLETE_FLOWS",
-    ml3: result.inputs?.ml3, ml4: result.inputs?.ml4,
+    ml3: result.inputs?.ml3, ml4: result.inputs?.ml4, operation: publication === "published" ? result.operation : undefined,
     recent, basDd: result.basDd, scored: result.rows.length, derived: derived?.rows.length ?? 0, historyDays: all.length, top: g(1), caution: g(-1), days: days.length, flows: flows.length, ms: Date.now() - started });
 }
 

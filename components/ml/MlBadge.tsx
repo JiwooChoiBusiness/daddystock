@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 
-// ML 등급 배지: 그날 거래대금 10억+ 종목 중 5거래일 뒤 시장 평균 대비 상위 10% 예상 / 하위 10%(주의) 예상. 공개 등급은 ML1만.
+// 공개된 상위·주의 명단에만 배지를 붙인다.
 // 확률 %는 보정 검증 뒤에만 노출 - 목록에서는 등급만.
 
 export type MlGrade = 1 | -1;
@@ -14,14 +14,14 @@ export const ML_TONE = {
     icon: "▲",
     chip: "bg-[rgba(139,92,246,0.18)] text-[#A78BFA] [[data-theme=light]_&]:bg-[rgba(139,92,246,0.12)] [[data-theme=light]_&]:text-[#6D28D9]",
     text: "text-[#A78BFA] [[data-theme=light]_&]:text-[#6D28D9]",
-    meaning: "5거래일 뒤 시장 평균보다 나을 것으로 본 상위 10%",
+    meaning: "5거래일 동안 대상 평균보다 나을 것으로 본",
   },
   [-1]: {
     label: "주의",
     icon: "!",
     chip: "bg-[rgba(245,158,11,0.16)] text-[#F59E0B] [[data-theme=light]_&]:bg-[rgba(245,158,11,0.14)] [[data-theme=light]_&]:text-[#B45309]",
     text: "text-[#F59E0B] [[data-theme=light]_&]:text-[#B45309]",
-    meaning: "5거래일 뒤 시장 평균보다 못할 것으로 본 하위 10%",
+    meaning: "5거래일 동안 대상 평균보다 못할 것으로 본",
   },
 } as const;
 
@@ -30,8 +30,8 @@ export function MlBadge({ g }: { g?: MlGrade }) {
   const t = ML_TONE[g];
   return (
     <span
-      title={`ML ${t.label}: ${t.meaning}`}
-      aria-label={`ML ${t.label}: ${t.meaning}`}
+      title={`ML ${t.label} · ${t.meaning} 종목`}
+      aria-label={`ML ${t.label} · ${t.meaning} 종목`}
       className={`inline-flex shrink-0 items-center gap-0.5 rounded-md px-1.5 py-0.5 text-[11px] font-bold leading-none ${t.chip}`}
     >
       <span aria-hidden className="text-[9px]">
@@ -50,7 +50,7 @@ export function MlLegend({ show }: { show: boolean }) {
       <summary className="flex cursor-pointer list-none items-center gap-1.5 [&::-webkit-details-marker]:hidden">
         <MlBadge g={1} />
         <MlBadge g={-1} />
-        <span className="min-w-0 flex-1">5거래일 전망 상위·하위 10%</span>
+        <span className="min-w-0 flex-1">5거래일 상대 전망</span>
         <span className="shrink-0 text-[11px] text-tertiary">
           뜻 보기 <span className="inline-block transition-transform group-open:rotate-180">▾</span>
         </span>
@@ -63,10 +63,7 @@ export function MlLegend({ show }: { show: boolean }) {
           </li>
         ))}
       </ul>
-      <p className="mt-1.5">그날 거래대금 10억 원 이상인 종목만 점수를 매겨요. 배지가 없으면 가운데 80%(보통)이거나 대상이 아닌 종목이에요.</p>
-      <p className="mt-1">
-        지난 검증 기간(5/27~11/20)에 5거래일 뒤 시장 평균과 비교하면 상위는 +1.2%, 주의는 -3.0%였어요 (사고파는 비용 빼기 전). 참고용이에요.
-      </p>
+      <p className="mt-1.5">그날 거래대금 10억 원 이상인 종목만 점수를 매겨요. 보통, 판단 보류, 대상 밖 종목에는 배지가 없어요. 종목 화면에서 자세한 이유를 확인할 수 있어요.</p>
     </details>
   );
 }

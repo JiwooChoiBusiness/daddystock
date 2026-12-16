@@ -8,12 +8,15 @@ import { tradingWindow } from "@/lib/ml/trading";
 import calibJson from "@/lib/ml/calib.json";
 import { ML_TONE } from "./MlBadge";
 
-// 종목 [ML] 카드 (공개 모델 ML1만): 5거래일 전망 등급 · 모델이 무게를 둔 이유 · 예상 변동폭 · 최근 실제 성적 · 기준일.
+// ML1 보정표와 최근 성적은 ML1 공개일에만 사용한다.
 // 숫자는 모두 API(/api/ml/scores)와 기존 보정표(calib.json)에서 - 이 화면에서 새로 만드는 확률·수치 없음
 const CALIB = calibJson as Calib;
 
 type Grade = 1 | -1 | 0 | null;
 export interface MlInfo {
+  model?: "통합";
+  held?: boolean;
+  reason?: string;
   grade: Grade;
   basDd?: string;
   explain?: Explanation;
@@ -39,7 +42,8 @@ export function useMlGrade(code: string | null): MlInfo | null {
         if (r.status === 404) return { code, grade: null, status: "missing" };
         if (!r.ok) throw new Error(String(r.status));
         const b: MlInfo = await r.json();
-        return { code, grade: b.grade ?? null, basDd: b.basDd, explain: b.explain, status: "ok" };
+        return { code, grade: b.grade ?? null, basDd: b.basDd, explain: b.explain,
+          model: b.model, held: b.held, reason: b.reason, status: "ok" };
       })
       .then((s) => !cancelled && setState(s))
       .catch(() => !cancelled && setState({ code, grade: null, status: "error", retry }));
@@ -53,7 +57,7 @@ export function useMlGrade(code: string | null): MlInfo | null {
 /** 차트 가로 띠용: 상위면 '오르면 보통' 가격, 주의면 '내리면 보통' 가격 (보통이면 없음) */
 export function mlChartHint(ml: MlInfo | null, base: { sigma: number | null; close: number } | null): { dir: 1 | -1; price: number } | null {
   const g = ml?.grade;
-  if ((g !== 1 && g !== -1) || !base?.sigma) return null;
+  if (ml?.model === "통합" || (g !== 1 && g !== -1) || !base?.sigma) return null;
   const m = typicalMoves(CALIB, base.sigma);
   return { dir: g, price: base.close * (1 + (g === 1 ? m.up : m.down)) };
 }
@@ -137,6 +141,14 @@ function CardBody({ base, ml }: { base: { sigma: number | null; close: number } 
       </>
     );
 
+  if (ml.model === "통합") return <>
+    <Header basDd={ml.basDd} />
+    <div className="mt-2 flex items-center gap-2 font-semibold text-primary">
+      통합 판단 {ml.held ? "보류" : <GradeChip g={g} />}
+    </div>
+    <p className="mt-1">{ml.reason}</p>
+    <p className="mt-2 text-[12px]">다음 거래일 시가부터 5거래일째 종가까지의 상대 성과를 비교한 참고용 전망이에요.</p>
+  </>;
   return <Forecast base={base} ml={ml} g={g} />;
 }
 

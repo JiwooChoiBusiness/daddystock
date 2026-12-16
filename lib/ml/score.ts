@@ -1,5 +1,5 @@
 // 일일 ML 점수: 피처 계산 → LightGBM(ML1) → 그날 10억+ 종목 중 상위 10% / 하위 10% 등급
-// 비교용 ML2(어텐션)와 순위 평균, ML3(순위), ML4(상위·하위)를 별도 기록. 공개 등급은 ML1 기준.
+// 원본 ML1 등급은 따로 보존한다. 전환 여부는 실전 채점 후 결정한다.
 import model from "./model.json";
 import type { FlowSnapshot } from "@/lib/krx/flows";
 import type { MlScoreSnapshot } from "@/lib/krx/snapshot";
@@ -11,6 +11,7 @@ import { predictMl2, type Ml2Model } from "./ml2";
 import { tradingWindow } from "./trading";
 import { orderRanks, runShadow } from "./shadow";
 import { marketRegime } from "./regime";
+import { challengerPicks } from "./challengers";
 
 const ML2 = ml2Json as unknown as Ml2Model;
 
@@ -88,6 +89,7 @@ export function scoreDay(days: DaySnapshot[], flows: FlowSnapshot[], flows2?: Fl
   return {
     basDd,
     version: ML_MODEL.version,
+    challengers: challengerPicks(days, flows2, feats, ML_MODEL.minValue),
     savedAt: Date.now(),
     inputs: {
       end: basDd, priceFrom: days.slice(-130)[0].basDd,

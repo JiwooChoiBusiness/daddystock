@@ -139,7 +139,7 @@ export function TraceDetails({ e }: { e: QLogEntry }) {
       )}
       {t?.entries.map(({ mlReview: panel }, i) => panel && (
         <Section key={i} title={`모델 상호 검증 · ${panel.basDd} · 규칙 ${panel.rule}`}>
-          <p>관리자 비교용이에요. 비서 답변에는 ML1만 사용했어요.</p>
+          <p>{panel.live ? "통합 등급 공개" : panel.policy ? "ML1 공개 · 모델별 판단은 비교용" : "ML1 공개 · 이전 기록"}</p>
           <p className="my-1 break-words">{MODELS.map(m => m + " " + (panel.versions[m] ?? "미기록")).join(" · ")}</p>
           {panel.reason ? <p>판단 보류 · {panel.reason}</p> : panel.decisions.map(d =>
             <p className="mt-1" key={d.code}><b className="text-primary">{d.code} · {GROUPS[d.group]}</b> {describeDecision(d)}</p>)}

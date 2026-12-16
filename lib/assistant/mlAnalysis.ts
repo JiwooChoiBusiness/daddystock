@@ -2,11 +2,13 @@ import type { MlScoreSnapshot } from "@/lib/krx/snapshot";
 import { explain, FACT_KEYS, type Facts } from "@/lib/ml/explain";
 import { eligible } from "@/lib/ml/trading";
 import { orchestrate } from "@/lib/ml/orchestrator";
+import { describeDecision } from "@/lib/ml/consensus";
+import { STATE_LABEL, WHY } from "@/lib/ml/policy";
 import { source, type Execution } from "./trace";
 
-export type MlEvidence = { model: "ML1"; grade: "상위" | "보통" | "주의"; reason: string | null };
+export type MlEvidence = { model: "ML1" | "통합"; grade: "상위" | "보통" | "주의" | "보류"; reason: string | null; review?: string };
 
-/** 종합 분석에서 이미 공개된 등급과 설명만 가져온다. 비교 중인 모델의 출력은 답변·대화 모델에 전달하지 않는다. */
+/** 공개 등급과 종목별 교차 검증 요약을 구분한다. 순위, 원점수와 버전은 관리자 기록 전용이다. */
 export async function analyzeMl(snap: MlScoreSnapshot, dd: string, codes: string[], run: Execution) {
   return run.measure("agent", "ml", "ML 분석", async e => {
     source(e, "ml", [snap]);
@@ -30,13 +32,26 @@ export async function analyzeMl(snap: MlScoreSnapshot, dd: string, codes: string
       e.note = "일부 종목은 등급 산출 대상에 없어요.";
     }
     if (out.size) {
-      // 같은 질문에서 확인한 발표본으로만 비교한다. 진단 실패는 관리자 기록에만 남긴다.
       await run.measure("tool", "ml_cross", "모델 상호 검증", step => {
         const panel = orchestrate(snap, dd, [...out.keys()]);
         step.mlReview = panel;
         step.count = panel.decisions.length;
-        step.note = panel.reason ?? "관리자 비교용 · 답변에는 ML1만 사용";
+        step.note = panel.reason ?? (panel.live ? "통합 등급 공개" : "ML1 공개 · 네 모델의 판단은 비교용");
         if (panel.reason) step.status = "skipped";
+        for (const d of panel.decisions) {
+          const item = out.get(d.code)!;
+          const { state, why } = d.verdict;
+          const label = STATE_LABEL[state];
+          if (panel.live) {
+            item.model = "통합";
+            item.grade = label;
+            item.reason = WHY[why];
+            item.review = describeDecision(d);
+          } else {
+            item.review = "비교용 · " + describeDecision(d) + (panel.reason ? "" :
+              " 종합 " + label + " · " + WHY[why]);
+          }
+        }
       }).catch(() => undefined);
     }
     return out;

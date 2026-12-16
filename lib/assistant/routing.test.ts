@@ -102,7 +102,7 @@ describe("라우팅·실제 도구·관리자 기록", () => {
     expect(calls[0]).not.toContain("[종합 분석 모드]");
     expect(end.reply.calls).toBeUndefined();
   });
-  it("같은 질문에서 관리자 검증만 네 모델을 쓰고 스트림과 대화 모델은 공개 등급만 받는다", async () => {
+  it("종합 분석에서 네 모델의 판단을 요약하고 버전과 순위는 관리자 기록에 한정한다", async () => {
     const calls = fakeModel("get_stock", { query: stock.code });
     const dd = bars.at(-1)!.basDd;
     const info = { status: "ok" as const, labelsThrough: "20261127", ms: 7 };
@@ -122,6 +122,7 @@ describe("라우팅·실제 도구·관리자 기록", () => {
     const stream = await (await ask({ mode: "analysis", stream: true })).text();
     expect(stream).toContain("ML1");
     expect(calls[1]).toContain("ML1");
+    expect(calls[1]).toMatch(/비교용.*ML2.*ML3.*ML4.*보류/);
     expect(stream + calls.join("")).not.toMatch(/internal-[234]|ml_cross|mlReview|risk4|rank3|rank4/);
     const review = vi.mocked(qlog.writeQLog).mock.calls[0][0].trace?.entries.find(e => e.name === "ml_cross")?.mlReview;
     expect(review?.versions.ML4).toBe("internal-4");
