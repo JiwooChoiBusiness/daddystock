@@ -13,7 +13,7 @@ describe("ML 설명 문장", () => {
   it("주의: 점수를 내린 주제", () => {
     const e = explain(-1, sums({ heat: -0.07, inst: -0.04, trend: 0.02 }), { rsi14: 78.4, inst_streak: -5 }, 0.38);
     expect(e.reason).toBe("단기 과열 신호(RSI 78)가 부담이라고 봤어요. 기관이 5일째 팔고 있는 점을 안 좋게 봤어요.");
-    expect(e.odds).toContain("100번 중 38번만");
+    expect(e.odds).toContain("100번 중 38번뿐");
   });
   it("보통: 좋은 점과 걸리는 점", () => {
     const e = explain(0, sums({ foreign: 0.03, short: -0.02 }), { frg_streak: 2, ret_5: -0.034 }, 0.5);

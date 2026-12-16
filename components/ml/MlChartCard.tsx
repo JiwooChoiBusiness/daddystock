@@ -230,10 +230,13 @@ function Forecast({ base, ml, g }: { base: { sigma: number | null; close: number
             )}
           </Section>
 
-          {/* 최근 실제 성적 - 이 종목이 아니라 ML이 고른 종목 전체 */}
-          <Section title="최근 실제 성적" note="ML이 고른 종목 전체 · 이 종목 결과 아님">
+          {/* 최근 ML 성적 - 이 종목이 아니라 ML이 최근 같은 등급으로 고른 종목들 ('이 종목 결과 아님'이 무슨 뜻인지 모르겠다, 2026-12-16) */}
+          <Section title="최근 ML 성적">
+            <p className="mb-1.5 text-[12px]">
+              이 종목 얘기가 아니라, 최근 ML이 {g === 1 ? "‘상위’로" : g === -1 ? "‘주의’로" : "상위·주의로"} 고른 종목들이 5거래일 뒤 실제로 어땠는지예요.
+            </p>
             <p className={`rounded-lg bg-base px-3 py-2 ${e?.recent ? "text-primary" : ""}`}>
-              {e?.recent ? plain(e.recent) : "아직 확인된 결과가 충분하지 않아요."}
+              {e?.recent ? plain(e.recent) : "아직 5거래일이 지나 결과가 확인된 예측이 적어서 보여 드릴 수 없어요."}
             </p>
           </Section>
         </>
