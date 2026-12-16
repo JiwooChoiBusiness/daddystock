@@ -80,6 +80,10 @@ export async function verifyStrategy(history: ChatTurn[], opts: AskOptions, run:
   // 직전 답이 전략 검증 결과면 그 글을 [지난 결과]로 (통계·아직 팔지 못한 거래·그냥 보유 비교가 들어 있음)
   const prev = history.at(-2);
   const lastResult = prev?.role === "assistant" && prev.lastQuery?.startsWith(prefix) && prev.text ? prev.text.slice(0, 2000) : null;
+  // 결과 숫자의 이유를 묻는데 직전 결과가 없으면 AI에 묻지 않음 - 자료 없이도 "졌을 때 손실이 커서"라고 지어냄 (2026-12-16 실제 확인)
+  if (!lastResult && /왜|어째서|이유/.test(q) && /승|수익|손실|마이너스|플러스|이겼|졌|결과|성적|%/.test(q)) {
+    return reply("바로 앞에 이 대화의 검증 결과가 없어서 이유를 설명할 수 없어요. 전략을 다시 검증한 뒤 물어봐 주세요.", history.at(-2)?.lastQuery);
+  }
   // AI 생각 요약: 다른 모드처럼 한국어로 '생각 과정'에 (번역은 질문당 3단락까지, 순서대로)
   let translated = 0, received = 0, shown = 0;
   let thoughts: Promise<void> = Promise.resolve();

@@ -540,6 +540,12 @@ describe("전략 검증", () => {
     expect(follow.text).toBe("아직 들고 있는 거래 때문이에요.");
     expect(follow.strategy).toBeUndefined(); // 다시 검증하지 않음
   });
+  it("직전 결과 없이 결과의 이유를 물으면 AI에 묻지 않고 설명할 수 없다고 답함", async () => {
+    const llmCall = strategy("close > 0");
+    const r = await (await ask({ mode: "strategy", history: history("근데 왜 9승인데, 전략대로 -22.86%야?") })).json();
+    expect(llmCall).not.toHaveBeenCalled();
+    expect(r.text).toContain("이유를 설명할 수 없어요");
+  });
   it("거래 없음과 수급 자료 부족을 구분", async () => {
     const model = strategy("close < 0");
     const r = await (await ask({ mode: "strategy" })).json();
