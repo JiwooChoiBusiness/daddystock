@@ -36,10 +36,49 @@ const decode = (v: unknown): string | null => {
   return v.startsWith("gz:") ? gunzipSync(Buffer.from(v.slice(3), "base64")).toString("utf8") : v;
 };
 
+// ── 판 표시(ver:키)와 읽기 캐시 (2026-12-16: 무료 월 전송량 10GB를 2주 만에 다 써서 저장소가 정지됨) ──
+// 값을 쓸 때마다 짧은 판 표시를 같이 바꿔 둔다. 날짜별 큰 자료(시세·수급·ML 점수…)는 서버 메모리에 압축된 채로 담아 두고,
+// 읽을 때 판 표시만 먼저 한 번에 확인해 바뀐 키만 다시 받는다 (지난 날짜를 고쳐 써도 바로 반영).
+const verKey = (key: string) => `ver:${key}`;
+const newVer = () => `${Date.now().toString(36)}.${Math.random().toString(36).slice(2, 8)}`;
+/** 판 표시가 없던 예전 값(이 기능 전에 저장된 것)은 30분만 믿는다 */
+const NO_VER_MS = 30 * 60_000;
+const CACHE_LIMIT = 96 * 1024 * 1024; // 압축된 값 기준
+type Cached = { ver: string | null; raw: string; at: number };
+const cache = new Map<string, Cached>(); // 넣은 순서 = 오래 안 쓴 순서 (쓸 때마다 뒤로)
+let cacheBytes = 0;
+
+function forget(key: string) {
+  const old = cache.get(key);
+  if (!old) return;
+  cacheBytes -= old.raw.length;
+  cache.delete(key);
+}
+function remember(key: string, ver: string | null, raw: string) {
+  forget(key);
+  if (raw.length > CACHE_LIMIT / 4) return;
+  cache.set(key, { ver, raw, at: Date.now() });
+  cacheBytes += raw.length;
+  for (const k of cache.keys()) {
+    if (cacheBytes <= CACHE_LIMIT) break;
+    forget(k);
+  }
+}
+const fresh = (c: Cached | undefined, ver: string | null): c is Cached =>
+  !!c && c.ver === ver && (ver !== null || Date.now() - c.at < NO_VER_MS);
+
+/** 테스트용: 메모리 캐시 비우기 */
+export function clearReadCache() {
+  cache.clear();
+  cacheBytes = 0;
+}
+
 export async function putText(key: string, text: string): Promise<void> {
+  forget(key);
   await pipeline([
     ["SET", key, encode(text)],
     ["SADD", indexKey(key), key],
+    ["SET", verKey(key), newVer()],
   ]);
 }
 
@@ -51,8 +90,10 @@ export async function replaceTextIfUnchanged(key: string, before: string | null,
     if (old or '') ~= ARGV[1] then return 0 end
     redis.call('SET', KEYS[1], ARGV[2])
     redis.call('SADD', KEYS[2], KEYS[1])
+    redis.call('SET', KEYS[3], ARGV[3])
     return 1`;
-  const [ok] = await pipeline([["EVAL", script, 2, key, indexKey(key), typeof raw === "string" ? raw : "", encode(next)]]);
+  forget(key);
+  const [ok] = await pipeline([["EVAL", script, 3, key, indexKey(key), verKey(key), typeof raw === "string" ? raw : "", encode(next), newVer()]]);
   return Number(ok) === 1;
 }
 
@@ -65,6 +106,40 @@ export async function putTextTTL(key: string, text: string, ttlSec: number): Pro
 export async function getText(key: string): Promise<string | null> {
   const [v] = await pipeline([["GET", key]]);
   return decode(v);
+}
+
+/**
+ * 캐시를 거쳐 여러 키 읽기 (날짜별 큰 자료용). 판 표시를 한 번에 확인하고 바뀌었거나 처음 보는 키만 받는다.
+ * 결과 순서는 keys와 같고, 없는 키는 null
+ */
+export async function getManyCached(keys: string[], chunk = 20): Promise<(string | null)[]> {
+  if (keys.length === 0) return [];
+  const [vers] = (await pipeline([["MGET", ...keys.map(verKey)]])) as [(string | null)[]];
+  const out: (string | null)[] = new Array(keys.length).fill(null);
+  const miss: number[] = [];
+  keys.forEach((k, i) => {
+    const c = cache.get(k);
+    if (fresh(c, vers[i] ?? null)) {
+      cache.delete(k); // 최근에 쓴 것으로 (뒤로)
+      cache.set(k, c);
+      out[i] = decode(c.raw);
+    } else miss.push(i);
+  });
+  for (let i = 0; i < miss.length; i += chunk) {
+    const part = miss.slice(i, i + chunk);
+    const raws = await pipeline(part.map((j) => ["GET", keys[j]]));
+    part.forEach((j, n) => {
+      const raw = raws[n];
+      if (typeof raw === "string") remember(keys[j], vers[j] ?? null, raw);
+      else forget(keys[j]);
+      out[j] = decode(raw);
+    });
+  }
+  return out;
+}
+
+export async function getTextCached(key: string): Promise<string | null> {
+  return (await getManyCached([key]))[0];
 }
 
 /** 여러 키를 나눠서 한꺼번에 (요청 크기 제한 고려) */
@@ -85,7 +160,8 @@ export async function listKeys(prefix: string): Promise<string[]> {
 
 export async function deleteKeys(keys: string[]): Promise<void> {
   if (keys.length === 0) return;
-  await pipeline([["DEL", ...keys], ...keys.map((k) => ["SREM", indexKey(k), k] as Cmd)]);
+  keys.forEach(forget);
+  await pipeline([["DEL", ...keys, ...keys.map(verKey)], ...keys.map((k) => ["SREM", indexKey(k), k] as Cmd)]);
 }
 
 /** 고정 창 카운터: key를 1 올리고 처음이면 ttl초 뒤 만료. 현재 값 반환 (요청 제한용) */

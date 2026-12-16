@@ -1,6 +1,6 @@
 // KRX 일별 스냅샷 저장 (서버 전용) — 연속 상승·하락 / 연속 순매수·순매도 화면이 읽는다.
 // 공개 시장 데이터라 암호화 불필요. 프로덕션: Upstash Redis (lib/server/objectStore) / 로컬: 파일.
-import { deleteKeys, getMany, getText, listKeys, putText, replaceTextIfUnchanged, storeEnabled } from "@/lib/server/objectStore";
+import { deleteKeys, getManyCached, getText, getTextCached, listKeys, putText, replaceTextIfUnchanged, storeEnabled } from "@/lib/server/objectStore";
 import { beforeEntry } from "@/lib/ml/trading";
 import type { MarketRegime } from "@/lib/ml/regime";
 import type { AuditDay, Operation } from "@/lib/ml/operations";
@@ -72,7 +72,8 @@ function dailyStore<T extends { basDd: string }>(prefix: string, devDir: string,
 
   async function read(basDd: string): Promise<T | null> {
     if (storeEnabled()) {
-      const text = await getText(keyOf(basDd));
+      // 날짜별 큰 자료는 메모리 캐시를 거침 (바뀐 날만 다시 받음 - lib/server/objectStore)
+      const text = await getTextCached(keyOf(basDd));
       return text ? (JSON.parse(text) as T) : null;
     }
     const fs = await devFs();
@@ -98,7 +99,7 @@ function dailyStore<T extends { basDd: string }>(prefix: string, devDir: string,
     try {
       const picked = (await dates()).filter((d) => !endDd || d <= endDd).slice(-n);
       if (storeEnabled()) {
-        const texts = await getMany(picked.map(keyOf));
+        const texts = await getManyCached(picked.map(keyOf));
         return texts.filter((t): t is string => !!t).map((t) => JSON.parse(t) as T);
       }
       const snaps = await Promise.all(picked.map((d) => read(d)));

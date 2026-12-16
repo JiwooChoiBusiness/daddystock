@@ -9,6 +9,8 @@ const data = vi.hoisted(() => new Map<string, string>());
 vi.mock("@/lib/server/objectStore", () => ({
   storeEnabled: () => true,
   getText: async (key: string) => data.get(key) ?? null,
+  getTextCached: async (key: string) => data.get(key) ?? null, // 날짜별 자료는 캐시 읽기로 (2026-12-16)
+  getManyCached: async (keys: string[]) => keys.map(k => data.get(k) ?? null),
   putText: async (key: string, value: string) => data.set(key, value),
   listKeys: async (prefix: string) => [...data.keys()].filter(k => k.startsWith(prefix)),
   replaceTextIfUnchanged: async (key: string, old: string | null, value: string) => {
