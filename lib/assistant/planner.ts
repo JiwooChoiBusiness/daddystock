@@ -53,6 +53,7 @@ export function analysisConfig(question: string, p: Parameters) {
       RULE_GRAMMAR, reference("strategy", p),
       "전략 통계는 analysis.strategy만 사용하고 대상과 거래 비용, 표본 한계를 설명해. 과거 시점에 종목을 다시 고른 실험으로 설명하지 마.",
       "analysis.strategy.compare가 있으면 같은 기간 그냥 들고 있었을 때(holdAvgPct)와 전략대로 했을 때(strategyAvgPct, 비용 반영)를 비교해 어느 쪽이 나았는지 한 문장으로 결론을 말해. 거래가 있었던 종목끼리의 평균이라는 점도 밝혀.",
+      "analysis.strategy.open이 있으면 아직 팔지 못하고 들고 있는 거래(산 날·산 값·지금 수익률)를 꼭 밝혀. 이 거래는 승률·거래당 평균엔 빠지고 전략대로 누적엔 들어가.",
     ] : []),
   ].join("\n");
   return { declarations, instructions: "\n\n" + instructions };

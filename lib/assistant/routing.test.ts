@@ -514,13 +514,36 @@ describe("전략 검증", () => {
     expect(typeof result.strategy.compare.holdAvgPct).toBe("number");
     expect(result.text).toContain("그냥 들고 있었을 때와 비교");
     expect(result.text).toMatch(/이 기간엔 .+(더 나았어요|비슷했어요)/);
+    // 아직 팔지 못한 거래 (승률엔 빠지고 '전략대로'엔 들어감)도 답에 보임 (2026-12-16)
+    expect(result.strategy.open).toMatchObject({ count: 1, worst: [expect.objectContaining({ code: stock.code, name: stock.name })] });
+    expect(result.text).toContain("아직 팔지 못하고 들고 있는 거래 1건");
+    expect(result.text.indexOf("아직 팔지 못하고")).toBeLessThan(result.text.indexOf("그냥 들고 있었을 때와 비교"));
     expect(result.lastQuery).toContain("strategy_test ");
     expect(vi.mocked(qlog.writeQLog).mock.calls[0][0].trace?.entries.map(e => e.name)).toContain("statistics");
+  });
+  it("결과의 이유를 물으면 직전 결과 글을 [지난 결과]로 넘기고 지어내지 말라고 함", async () => {
+    const llmCall = strategy("close > 0");
+    const first = await (await ask({ history: history("삼성전자 3일 보유 전략 검증"), mode: "strategy" })).json();
+    expect(first.text).toContain("아직 팔지 못하고");
+    llmCall.mockClear().mockResolvedValue({
+      text: "", calls: [{ name: "set_strategy", args: { reply: "아직 들고 있는 거래 때문이에요.", change: false } }],
+    });
+    const follow = await (await ask({ mode: "strategy", history: [
+      { role: "user", text: "삼성전자 3일 보유 전략 검증" },
+      { role: "assistant", text: first.text, lastQuery: first.lastQuery },
+      { role: "user", text: "왜 다 이겼는데 이 수익률이야?" },
+    ] })).json();
+    const [system, prompt] = llmCall.mock.calls[0];
+    expect(prompt).toContain("[지난 결과] " + first.text.slice(0, 40));
+    expect(prompt).toContain("아직 팔지 못하고 들고 있는 거래");
+    expect(system).toContain("지어내지 말고");
+    expect(follow.text).toBe("아직 들고 있는 거래 때문이에요.");
+    expect(follow.strategy).toBeUndefined(); // 다시 검증하지 않음
   });
   it("거래 없음과 수급 자료 부족을 구분", async () => {
     const model = strategy("close < 0");
     const r = await (await ask({ mode: "strategy" })).json();
-    expect(r.strategy).toMatchObject({ trades: 0, winRate: null, medianReturnPct: null, compare: null });
+    expect(r.strategy).toMatchObject({ trades: 0, winRate: null, medianReturnPct: null, compare: null, open: { count: 0 } });
     expect(r.text).not.toContain("그냥 들고 있었을 때와 비교");
     model.mockRestore();
     strategy("foreign > 0");

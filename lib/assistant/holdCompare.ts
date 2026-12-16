@@ -22,3 +22,27 @@ export function holdComparisonLines(r: { compare: Compare }): string[] {
     holdVerdict(c),
   ];
 }
+
+type Open = { count: number; avgRetPct: number; longestDays: number; worst: { name: string; entryDd: string; entry: number; lastClose: number; retPct: number; days: number }[] };
+const ymd = (dd: string) => (/^\d{8}$/.test(dd) ? `${dd.slice(0, 4)}.${Number(dd.slice(4, 6))}.${Number(dd.slice(6))}` : dd);
+const won = (v: number) => Math.round(v).toLocaleString("ko-KR") + "원";
+const signed = (v: number) => (v > 0 ? "+" : "") + v + "%";
+
+/** 아직 팔지 못한 거래 한 건 문장 */
+export const openTradeLine = (o: Open["worst"][number]) =>
+  `${o.name}: ${ymd(o.entryDd)} ${won(o.entry)}에 사서 지금 ${won(o.lastClose)} (${signed(o.retPct)}, ${o.days}거래일째)`;
+
+/**
+ * 답 글용: 아직 팔지 못하고 들고 있는 거래 (2026-12-16 "9승인데 왜 -22.86%?" — 승률엔 빠지고 '전략대로'엔 들어가는데 답에 안 보였음).
+ * 없으면 []
+ */
+export function openPositionLines(r: { open?: Open }): string[] {
+  const o = r.open;
+  if (!o?.count) return [];
+  return [
+    "아직 팔지 못하고 들고 있는 거래 " + o.count + "건" + (o.count > 1 ? " (마지막 종가 기준 평균 " + signed(o.avgRetPct) + ")" : "") +
+      " - 위 승률·거래당 평균엔 빠져 있고, 아래 '전략대로'엔 마지막 종가로 들어가요.",
+    ...o.worst.map(w => "· " + openTradeLine(w)),
+    ...(o.count > o.worst.length ? ["· 그 밖에 " + (o.count - o.worst.length) + "건"] : []),
+  ];
+}

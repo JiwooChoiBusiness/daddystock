@@ -2,7 +2,7 @@ import { strategyTurn, ruleText } from "@/lib/lab/ai";
 import { UNIVERSE_LABEL } from "@/lib/lab/data";
 import { checkRule, COST_PCT, type Rule } from "@/lib/lab/sim";
 import { evaluateStrategy, type StrategyTarget, type StrategyReport } from "./backtest";
-import { holdComparisonLines } from "./holdCompare";
+import { holdComparisonLines, openPositionLines } from "./holdCompare";
 export type { StrategyTarget, StrategyReport } from "./backtest";
 import { reportConfigured } from "@/lib/report/llm";
 import { koreanThought, type AskOptions, type AssistantReply, type ChatTurn, type Step } from "./gemini";
@@ -73,7 +73,13 @@ export async function verifyStrategy(history: ChatTurn[], opts: AskOptions, run:
   const label = (t: StrategyTarget) => t.universe !== "codes" ? UNIVERSE_LABEL[t.universe] :
     t.codes.length === 1 ? rows.find(r => r.code === t.codes[0])?.name ?? t.codes[0] : "선택한 " + t.codes.length + "종목";
   const instructions = "\n[데이터 비서 전략 검증]\n" + reference("strategy", p) +
-    "\n위 연속 일수 정의를 앞의 예시보다 우선해. 사용자가 종목을 명시하면 stock에 정확한 종목명 하나를 넣어. 매매 조건을 빠뜨리거나 임의로 추가하지 마. 지금 전략 그대로 검증하거나 대상만 변경하면 change=false로 두고, 조건이 모호하면 되물어.";
+    "\n위 연속 일수 정의를 앞의 예시보다 우선해. 사용자가 종목을 명시하면 stock에 정확한 종목명 하나를 넣어. 매매 조건을 빠뜨리거나 임의로 추가하지 마. 지금 전략 그대로 검증하거나 대상만 변경하면 change=false로 두고, 조건이 모호하면 되물어." +
+    // "왜 9승인데 -22.86%야?"에 근거 없이 "내릴 때 크게 내려서"라고 지어냄 (2026-12-16) → 직전 결과의 숫자로만
+    "\n사용자가 직전 결과의 이유를 물으면(왜·어째서·어떻게 그렇게 나왔어 등) 매매 조건은 바꾸지 말고(change=false) [지난 결과]에 적힌 숫자만으로 reply에 답해." +
+    " 아직 팔지 못하고 들고 있는 거래는 승률·거래당 평균에선 빠지고 '전략대로' 누적에는 마지막 종가로 들어가. [지난 결과]에 없는 원인(진 거래가 컸다 등)은 지어내지 말고, 알 수 없으면 알 수 없다고 말해.";
+  // 직전 답이 전략 검증 결과면 그 글을 [지난 결과]로 (통계·아직 팔지 못한 거래·그냥 보유 비교가 들어 있음)
+  const prev = history.at(-2);
+  const lastResult = prev?.role === "assistant" && prev.lastQuery?.startsWith(prefix) && prev.text ? prev.text.slice(0, 2000) : null;
   // AI 생각 요약: 다른 모드처럼 한국어로 '생각 과정'에 (번역은 질문당 3단락까지, 순서대로)
   let translated = 0, received = 0, shown = 0;
   let thoughts: Promise<void> = Promise.resolve();
@@ -99,7 +105,7 @@ export async function verifyStrategy(history: ChatTurn[], opts: AskOptions, run:
       chat: history.slice(0, -1).map(t => ({ role: t.role === "user" ? "user" : "ai", text: t.text, at: 0 })),
     // 응답이 15초 멈추면 다음 모델 (기본 30초면 첫 모델이 멈출 때 40초 안에 다음 모델이 못 끝내 '답을 가져오지 못했어요', 2026-12-15)
     // 생각 강도(low)로는 이 변환에서 생각을 거의 안 해 요약이 안 옴 (점검 4번 모두 0) → 강도는 모델 기본값
-    }, q, null, AbortSignal.timeout(40_000), last.rule, meta, instructions, { onThought, idleMs: 15_000, thinkingLow: false });
+    }, q, lastResult, AbortSignal.timeout(40_000), last.rule, meta, instructions, { onThought, idleMs: 15_000, thinkingLow: false });
     await thoughts;
     e.model = meta.models.at(-1);
     e.note = `생각 요약 ${received}단락 · 표시 ${shown}${meta.thinking.length ? ` · ${meta.thinking.join(" / ")}` : ""}`.slice(0, 300); // 관리자 기록: 요약이 안 왔는지, 번역이 안 됐는지 구분
@@ -129,6 +135,7 @@ export async function verifyStrategy(history: ChatTurn[], opts: AskOptions, run:
     label(target) + " · " + from + " ~ " + to + " · " + stocks + "종목", human,
     "왕복 비용 " + COST_PCT + "% 반영 · 보유 중 거래 제외",
     trades ? "종료 " + trades + "건 · 진입일 " + entryDates + "개 · 승률 " + winRate + "%\n거래당 평균 " + avgReturnPct + "% · 중앙값 " + strategy.medianReturnPct + "% · 최저 " + strategy.worstReturnPct + "%" : "종료된 거래가 없어 승률과 수익률을 표시할 수 없어요.",
+    ...openPositionLines(strategy), // 아직 들고 있는 거래 (승률엔 빠지고 '전략대로'엔 들어감)
     ...holdComparisonLines(strategy), // 그래서 그냥 들고 있는 것보다 나았나 (2026-12-16)
     ...strategy.warnings,
   ].join("\n");

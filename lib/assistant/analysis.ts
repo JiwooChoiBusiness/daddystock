@@ -2,7 +2,7 @@ import type { Parameters } from "./methods";
 import type { Card } from "./tools";
 import type { MlEvidence } from "./mlAnalysis";
 import type { StrategyReport } from "./backtest";
-import { holdComparisonLines } from "./holdCompare";
+import { holdComparisonLines, openPositionLines } from "./holdCompare";
 import type { Agent } from "./planner";
 import type { trend, risk, net, breadth } from "./indicators";
 export { completeDates } from "./dates";
@@ -40,7 +40,7 @@ export function analysisText(r: Analysis) {
     ].filter(Boolean).join(" · ")),
     ...r.market.map(m => m.market + " 상승 종목 " + m.up + "/" + m.total),
     ...(r.checks ?? []),
-    ...(r.strategy ? [r.strategy.ruleText, "종료 거래 " + r.strategy.trades + "건", ...holdComparisonLines(r.strategy), ...r.strategy.warnings] : []),
+    ...(r.strategy ? [r.strategy.ruleText, "종료 거래 " + r.strategy.trades + "건", ...openPositionLines(r.strategy), ...holdComparisonLines(r.strategy), ...r.strategy.warnings] : []),
     ...r.warnings,
   ].join("\n");
 }

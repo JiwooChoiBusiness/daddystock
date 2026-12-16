@@ -2,7 +2,7 @@
 // 전략 검증 결과 (reply.strategy, lib/assistant/strategy StrategyReport) — 과거 일봉에 매매 규칙을 적용한 결과만.
 // 종료 거래가 0건이면 승률·수익률은 0%가 아니라 '계산하지 않음'. 주문·모의투자는 하지 않음
 import type { StrategyReport } from "@/lib/assistant/strategy";
-import { holdVerdict } from "@/lib/assistant/holdCompare";
+import { holdVerdict, openTradeLine } from "@/lib/assistant/holdCompare";
 
 const UNIVERSE: Record<string, string> = { all: "전 종목", KOSPI: "코스피 전체", KOSDAQ: "코스닥 전체", top100: "거래대금 상위 100", top300: "거래대금 상위 300" };
 /** "20261215" · "2026-12-15" → "2026.12.15" */
@@ -90,6 +90,29 @@ export default function StrategyCard({ s, names }: { s: StrategyReport; names?: 
           <span className="tabular">왕복 {s.roundTripCostPct}% 반영</span>
         </Row>
       </div>
+
+      {/* 아직 팔지 못한 거래 - 승률엔 빠지고 '전략대로'엔 들어감 (2026-12-16 "9승인데 왜 마이너스?") */}
+      {!!s.open?.count && (
+        <div className="mt-2 rounded-lg bg-base px-2.5 py-2" aria-label="아직 팔지 못한 거래">
+          <div className="flex items-baseline justify-between gap-2">
+            <span className="text-[12.5px] font-semibold text-primary">아직 팔지 못한 거래 {s.open.count.toLocaleString("ko-KR")}건</span>
+            {s.open.count > 1 && (
+              <span className="tabular shrink-0 text-[12px] text-secondary">
+                평균 <Ret v={s.open.avgRetPct} />
+              </span>
+            )}
+          </div>
+          <ul className="mt-1 space-y-0.5">
+            {s.open.worst.map((o) => (
+              <li key={o.code + o.entryDd} className="tabular text-[12.5px] leading-snug text-primary">
+                {openTradeLine(o)}
+              </li>
+            ))}
+            {s.open.count > s.open.worst.length && <li className="text-[12px] text-secondary">그 밖에 {(s.open.count - s.open.worst.length).toLocaleString("ko-KR")}건</li>}
+          </ul>
+          <p className="mt-1 text-[11.5px] leading-snug text-tertiary">위 승률·거래당 평균엔 빠져 있고, 아래 &lsquo;전략대로&rsquo;엔 마지막 종가로 들어가요.</p>
+        </div>
+      )}
 
       {/* 그래서 그냥 들고 있는 것보다 나았나 (2026-12-16) */}
       {s.compare && (

@@ -32,7 +32,7 @@ export interface BulkSummary {
 
 const r2 = (v: number) => Math.round(v * 100) / 100;
 
-export function runBulk(refs: StockRef[], bars: Map<string, Bars>, rule: Rule, onSimulated?: (result: SimResult) => void): { rows: BulkRow[]; summary: BulkSummary; from: string; to: string } {
+export function runBulk(refs: StockRef[], bars: Map<string, Bars>, rule: Rule, onSimulated?: (result: SimResult, ref: StockRef) => void): { rows: BulkRow[]; summary: BulkSummary; from: string; to: string } {
   const warm = Math.max(lookback(parse(rule.buy)), rule.sell ? lookback(parse(rule.sell, { allowPos: true })) : 0) + 1;
   const rows: BulkRow[] = [];
   let trades = 0;
@@ -44,7 +44,7 @@ export function runBulk(refs: StockRef[], bars: Map<string, Bars>, rule: Rule, o
     const b = bars.get(ref.code);
     if (!b || b.close.length <= warm + 5) continue;
     const r = simulate(b, rule, warm, new Evaluator(b));
-    onSimulated?.(r);
+    onSimulated?.(r, ref);
     if (!from || r.from < from) from = r.from;
     if (r.to > to) to = r.to;
     const s = r.stats;
