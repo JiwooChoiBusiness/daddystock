@@ -155,7 +155,7 @@ export default function AnalysisCard({ a, onOpen }: { a: Analysis; onOpen?: (cod
         <ul className="mt-2 space-y-0.5">
           {a.warnings.map((x, i) => (
             <li key={i} className="text-[12px] leading-snug text-secondary">
-              ⚠ {x}
+              {x}
             </li>
           ))}
         </ul>

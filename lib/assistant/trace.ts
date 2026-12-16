@@ -2,6 +2,7 @@ import { METHOD_VERSION, type Settings } from "./methods";
 import type { Ctx, ToolResult } from "./tools";
 import type { orchestrate } from "@/lib/ml/orchestrator";
 import type { PlanRecord } from "./planner";
+import type { SummaryInput, SummaryKind } from "./summary";
 
 const SOURCES = {
   prices: "KRX 일봉", flows: "KRX 투자자 수급", index: "KRX 지수", derived: "계산 지표",
@@ -29,6 +30,7 @@ export interface TraceEntry {
   note?: string;
   model?: string;
   tokens?: number;
+  summaries?: number;
   /** 관리자 기록에만 보존한다. AgentProgress 및 대화 모델 입력에는 포함하지 않는다. */
   mlReview?: ReturnType<typeof orchestrate>;
 }
@@ -37,6 +39,9 @@ export interface Trace {
   settings?: Settings;
   entries: TraceEntry[];
   plans?: PlanRecord[];
+  summary?: SummaryKind;
+  retryOf?: string;
+  deferredModels?: string[];
   usage?: { calls: number; limit: number; tokens: number; reported: number; fallback?: string };
 }
 export interface AgentProgress {
@@ -89,6 +94,8 @@ export function resultCount(data: unknown) {
 }
 
 export class Execution {
+  // 한 요청에서 재시도용 임시 저장소로만 전달한다. 관리자 로그와 브라우저 응답에는 포함하지 않는다.
+  summaryInput?: SummaryInput;
   readonly trace: Trace = { methodVersion: METHOD_VERSION, entries: [] };
   readonly started = Date.now();
   onAgent?: (event: AgentProgress) => void;

@@ -12,7 +12,8 @@ import { analyze, analysisText, type Analysis } from "./analysis";
 import { analysisConfig } from "./planner";
 import { aboutScreenStock } from "./stockContext";
 import { AnalysisTimeout, analysisContext, bounded } from "./analysisContext";
-import { GenerationBudget, OutOfTime } from "./generation";
+import { analysisModels, deferModel, recoveredModel, GenerationBudget, OutOfTime } from "./generation";
+import { automaticSummary, hasEvidence, SUMMARY_GUIDE, summaryInput, summaryText, type SummaryInput, type SummaryKind, type SummaryTicket } from "./summary";
 
 const BASE = "https://generativelanguage.googleapis.com/v1beta/models";
 
@@ -34,10 +35,17 @@ async function modelChain(): Promise<string[]> {
   if (modelCache && Date.now() - modelCache.at < 6 * 3600_000) return modelCache.list;
   let res: Response | null = null;
   for (const key of apiKeys()) {
-    res = await fetch(`${BASE}?pageSize=200`, { headers: { "x-goog-api-key": key }, signal: AbortSignal.timeout(10_000) });
+    try {
+      res = await fetch(`${BASE}?pageSize=200`, { headers: { "x-goog-api-key": key }, signal: AbortSignal.timeout(5_000) });
+    } catch {
+      continue;
+    }
     if (res.ok) break;
   }
-  if (!res?.ok) throw new Error(`gemini models ${res?.status}`);
+  if (!res?.ok) {
+    if (modelCache) return modelCache.list;
+    throw new RateLimited(`gemini models ${res?.status ?? "timeout"}`);
+  }
   const body = (await res.json()) as { models?: { name: string; supportedGenerationMethods?: string[] }[] };
   const list = (body.models ?? [])
     .filter((m) => m.supportedGenerationMethods?.includes("generateContent"))
@@ -213,7 +221,7 @@ async function call(
   hardMs = 30_000,
   onThought?: (section: string) => void,
   instructions = "",
-  analysis?: { config: ReturnType<typeof analysisConfig>; final: boolean; report: (n?: number) => void },
+  analysis?: { config?: ReturnType<typeof analysisConfig>; final: boolean; report: (n?: number) => void; synthesis: boolean },
 ): Promise<{ content: Content; tokens: number }> {
   // 생각 단락 모으기: 새 **소제목**이 오거나, 생각이 아닌 조각이 오거나, 끝나면 내보냄
   let thoughtBuf = "";
@@ -223,7 +231,7 @@ async function call(
     if (t) onThought?.(t);
   };
   const thoughts = !noThoughts.has(model);
-  const level = thoughts && !noLevel.has(model);
+  const level = thoughts && !noLevel.has(model) && !analysis?.synthesis;
   const t0 = Date.now();
   const ctrl = new AbortController();
   const hard = setTimeout(() => ctrl.abort(), hardMs);
@@ -243,9 +251,9 @@ async function call(
         method: "POST",
         headers: { "x-goog-api-key": key, "Content-Type": "application/json" },
         body: JSON.stringify({
-          systemInstruction: { parts: [{ text: SYSTEM + todayLine() + instructions }] },
+          systemInstruction: { parts: [{ text: analysis?.final ? SUMMARY_GUIDE : SYSTEM + todayLine() + instructions }] },
           contents,
-          ...(analysis?.final ? {} : { tools: [{ functionDeclarations: analysis?.config.declarations ?? TOOL_DECLS }] }),
+          ...(analysis?.final ? {} : { tools: [{ functionDeclarations: analysis?.config?.declarations ?? TOOL_DECLS }] }),
           // 생각은 짧게(low). 생각 토큰이 출력 한도에 들어가는 모델이 있어 여유 있게
           generationConfig: {
             temperature: 0.2,
@@ -350,6 +358,8 @@ export type Step =
 
 export interface AssistantReply {
   text: string;
+  summary?: SummaryKind;
+  retry?: SummaryTicket;
   analysis?: Analysis;
   cards?: ToolResult["cards"];
   lastQuery?: string;
@@ -571,6 +581,64 @@ export interface AskOptions {
   run?: Execution;
 }
 
+type AnalysisRequest = { input: SummaryInput } | { config: ReturnType<typeof analysisConfig>; convo: Content[]; synthesis: boolean };
+
+async function generateAnalysis(budget: GenerationBudget, model: string, key: string, onThought: (s: string) => void, request: AnalysisRequest) {
+  const final = "input" in request;
+  const synthesis = final || request.synthesis;
+  const title = synthesis ? "분석 결과 종합" : "질문 해석과 도구 선택";
+  const content: Content[] = final ? [{ role: "user", parts: [{ text: JSON.stringify(request.input) }] }] : request.convo;
+  const config = final ? undefined : request.config;
+  const left = budget.deadline - Date.now();
+  // 해석 단계가 응답 기한을 모두 쓰지 않도록 한다. 종합 답변은 처음부터 도구 없이 재시도할 수 있다.
+  const idle = Math.min(synthesis ? 15_000 : 8_000, left);
+  const hard = Math.min(synthesis ? 22_000 : 14_000, synthesis ? left : left - 6_000);
+  if (hard < 1_000) throw new OutOfTime();
+  return budget.attempt(model, title, async (report, entry) => {
+    entry.summaries = 0;
+    if (noThoughts.has(model)) entry.note = "모델이 생각 요약 설정을 지원하지 않아요.";
+    try {
+      const out = await call(model, key, content, idle, hard, section => {
+        entry.summaries = (entry.summaries ?? 0) + 1;
+        onThought(section);
+      }, (config?.instructions ?? "") + "\n" + SUMMARY_GUIDE, { config, final, report, synthesis });
+      const parts = out.content.parts;
+      if (!parts.some(p => !p.thought && ((p.text && summaryText(p.text)) || (!final && p.functionCall))) ||
+          (final && parts.some(p => p.functionCall))) throw new RateLimited(model + " empty");
+      recoveredModel(model);
+      return out;
+    } catch (error) {
+      const err = error instanceof TypeError ? new RateLimited(model + " network") : error;
+      if (err instanceof RateLimited && err.scope === "model") deferModel(model);
+      entry.note = err instanceof RetryThinking ? "생각 요약 설정 조정" : err instanceof RateLimited && err.message.endsWith(" empty")
+        ? "답변 내용 없음" : failNote(err);
+      throw err;
+    }
+  });
+}
+
+/** 사용자 요청으로 저장된 근거만 한 번 더 해석한다. 검색, 자료 정렬, 백테스트와 번역을 실행하지 않는다. */
+export async function retrySummary(input: SummaryInput, run: Execution, opts: AskOptions): Promise<AssistantReply> {
+  const budget = new GenerationBudget(run, run.started + 25_000, 1);
+  const candidates = opts.model ? [opts.model] : analysisModels(await modelChain(), run.trace);
+  const model = opts.model ?? candidates.find(id => id.endsWith("-flash-lite")) ?? candidates[0];
+  const steps: Step[] = [];
+  const emit = (step: Step) => { steps.push(step); opts.onStep?.(step); };
+  emit({ type: "model", model });
+  let summaries = 0;
+  const text = await run.measure("agent", "synthesis", "저장한 결과로 AI 해석", async entry => {
+    entry.model = model;
+    const { content } = await generateAnalysis(budget, model, apiKeys()[0], section => {
+      if (summaries++ < 3) emit({ type: "thought", source: "model", text: section });
+    }, { input });
+    const answer = content.parts.filter(p => !p.thought).map(p => p.text ?? "").join("").trim();
+    const cleaned = summaryText(tidyAnswer(fixDateHeader(answer, input.basDd ? [input.basDd] : [])));
+    if (!cleaned) throw new RateLimited("empty summary");
+    return fixFoundLine(cleaned, input.conditions ?? null);
+  });
+  return { text, summary: "ai", model, basDd: input.basDd, steps, tokens: budget.usage.tokens, elapsedMs: Date.now() - run.started };
+}
+
 export async function ask(history: ChatTurn[], opts: AskOptions = {}): Promise<AssistantReply> {
   const run = opts.run ?? new Execution();
   if (opts.image || opts.phone) return askImage(history, { image: opts.image, phone: opts.phone }, opts, run);
@@ -598,9 +666,10 @@ export async function ask(history: ChatTurn[], opts: AskOptions = {}): Promise<A
       })
       .catch(() => {});
   };
-  const models = opts.model ? [opts.model] : await modelChain();
+  const available = opts.model ? [opts.model] : await modelChain();
+  const models = budget && !opts.model ? analysisModels(available, run.trace) : available;
   // 번역: 가장 가벼운 모델 먼저, 안 되면 첫 모델
-  const translators = [...new Set([models[models.length - 1], models[0]])];
+  const translators = [...new Set([models.find(id => id.endsWith("-flash-lite")) ?? models[models.length - 1], models[0]])];
   // 사용자 말이 연달아 오면 앞 것은 답을 못 받은 질문 → 빼서 앞 숫자가 섞이지 않게. 오래된 턴은 잘라서 토큰 일정하게
   const turns = history.filter((t, i) => !(t.role === "user" && history[i + 1]?.role === "user")).slice(-8);
   // 종목 화면이어도 찾기 조건만 말한 질문엔 화면 종목을 안 붙임 (lib/assistant/stockContext, 2026-12-16 아버지 기록)
@@ -625,7 +694,9 @@ export async function ask(history: ChatTurn[], opts: AskOptions = {}): Promise<A
     ],
   }));
 
-  const tries = models.flatMap((model) => apiKeys().map((key) => ({ model, key })));
+  const keys = apiKeys();
+  const tries = budget ? keys.flatMap(key => models.map(model => ({ model, key }))) :
+    models.flatMap(model => keys.map(key => ({ model, key })));
   let lastErr: unknown;
   let prevModel: string | null = null;
   let bestCards: ToolResult["cards"];
@@ -635,7 +706,7 @@ export async function ask(history: ChatTurn[], opts: AskOptions = {}): Promise<A
   const skip = new Set<string>(); // 이번 질문에서 포기한 모델
   let translated = 0; // 생각 번역은 질문당 3번까지 (번역도 같은 무료 한도를 써서 분당 한도에 걸리기 쉬움)
   // 모든 모델이 분당 한도에 걸리면 12초 쉬고 한 번 더 (2026-12-10 아버지 기록: 2~4초 만에 실패, 1분 뒤엔 됨)
-  for (let round = 0; round < 2; round++) {
+  for (let round = 0; round < (budget ? 1 : 2); round++) {
   if (budget && !budget.left) break;
   if (round === 1) {
     if (!(lastErr instanceof RateLimited) || bestCards || deadline - Date.now() < 30_000) break;
@@ -644,8 +715,8 @@ export async function ask(history: ChatTurn[], opts: AskOptions = {}): Promise<A
     skip.clear();
     prevModel = null;
   }
-  for (const { model, key } of tries) {
-    if (budget && !budget.left) break;
+  for (const [attemptIndex, { model, key }] of tries.entries()) {
+    if (budget && budget.left <= (waves ? 0 : 1)) break;
     if (skip.has(model)) continue;
     if (model !== prevModel) {
       const note = prevModel ? `${prevModel} ${failNote(lastErr)} → 다음 모델로` : undefined;
@@ -675,18 +746,26 @@ export async function ask(history: ChatTurn[], opts: AskOptions = {}): Promise<A
             return text ? { type: "thought", source: "model", text } : null;
           });
         };
-        const final = !!budget && (waves >= 2 || (waves > 0 && budget.left === 1) || (!!previous && step === 0));
+        const final = !!budget && (waves >= 2 || (waves > 0 && budget.left <= 2) || (!!previous && step === 0));
         const { content, tokens: t } = config && budget
           ? await run.measure("agent", waves ? "synthesis" : "intent", waves ? "근거 종합과 답변 작성" : "질문 해석과 도구 선택", async () => {
+            let retriedFinal = false;
             for (;;) {
               const left = deadline - Date.now();
-              if (left < 6_000 || !budget.left) throw new OutOfTime();
-              const instructions = config.instructions + (final ? "\n추가 조회 없이 확인한 근거만으로 지금 최종 답변을 작성해." : "");
+              if (left < 6_000 || budget.left <= (waves ? 0 : 1)) throw new OutOfTime();
+              const compact = retriedFinal || final || (waves > 0 && budget.left <= 2);
               try {
-                return await budget.attempt(model, waves ? "분석 결과 종합" : "질문 해석과 도구 선택", report =>
-                  call(model, key, convo, Math.min(15_000, left), Math.min(30_000, left), onThought, instructions,
-                    { config, final, report }));
+                return await generateAnalysis(budget, model, key, onThought, compact
+                  ? { input: summaryInput(lastQ, analysis, results, reports, lastConds ?? undefined) }
+                  : { config, convo, synthesis: waves > 0 });
               } catch (err) {
+                // 다른 모델이 없을 때도 이미 계산한 근거로 최종 답변 한 번은 복구할 수 있다.
+                if (waves && !retriedFinal && err instanceof RateLimited && err.scope === "model" &&
+                    !err.message.endsWith(" 404") && budget.left && deadline - Date.now() >= 7_000 &&
+                    !tries.slice(attemptIndex + 1).some(t => t.model !== model && !skip.has(t.model))) {
+                  retriedFinal = true;
+                  continue;
+                }
                 if (!(err instanceof RetryThinking)) throw err;
               }
             }
@@ -727,8 +806,9 @@ export async function ask(history: ChatTurn[], opts: AskOptions = {}): Promise<A
           }
           const dds = [...results.values()].map((r) => (r.data as { basDd?: unknown } | null)?.basDd).filter((d): d is string => typeof d === "string");
           const usedDd = lastDd ?? ctx.days.at(-1)?.basDd;
-          const dated = addDataNote(fixDateHeader(text, dds), usedDd === latestDd ? dateInfo : null);
-          return { text: withCarryNote(fixFoundLine(tidyAnswer(dated), lastConds), carryNote) || "답을 만들지 못했어요. 다르게 물어봐 주세요.", analysis, cards, lastQuery, model, tokens, steps, elapsedMs: Date.now() - started, basDd: lastDd ?? ctx.days.at(-1)?.basDd, conditions: lastConds ?? undefined, calls: callLog };
+          const dated = addDataNote(fixDateHeader(budget ? summaryText(text) : text, dds), usedDd === latestDd ? dateInfo : null);
+          return { text: withCarryNote(fixFoundLine(tidyAnswer(dated), lastConds), carryNote) || "답을 만들지 못했어요. 다르게 물어봐 주세요.", analysis,
+            ...(budget && waves ? { summary: "ai" as const } : {}), cards, lastQuery, model, tokens, steps, elapsedMs: Date.now() - started, basDd: lastDd ?? ctx.days.at(-1)?.basDd, conditions: lastConds ?? undefined, calls: callLog };
         }
         convo.push(content); // 모델 응답 그대로 (서명 등 포함)
         const responses: Part[] = [];
@@ -849,6 +929,11 @@ export async function ask(history: ChatTurn[], opts: AskOptions = {}): Promise<A
         if (budget) {
           previous = [...convo];
           bestConditions = lastConds;
+          if (analysis && !hasEvidence(analysis) && prepared.length === 1 && results.size === 1) {
+            await chain;
+            return { text: automaticSummary(analysis), summary: "unavailable", analysis, cards, lastQuery, model,
+              tokens: budget.usage.tokens, steps, elapsedMs: Date.now() - started, basDd: analysis.basDd, calls: callLog };
+          }
         }
       }
       await chain;
@@ -871,8 +956,17 @@ export async function ask(history: ChatTurn[], opts: AskOptions = {}): Promise<A
   await chain;
   if (bestCards || bestAnalysis) {
     if (budget) budget.usage.fallback = !budget.left ? "생성 한도 도달" : "답변 생성 미완료";
+    const available = bestAnalysis ? hasEvidence(bestAnalysis) : !!bestCards?.items.length;
+    if (budget && available) {
+      run.summaryInput = summaryInput(lastQ, bestAnalysis, results, reports, bestConditions ?? undefined);
+      later(() => ({ type: "analysis", title: "데이터 기반 자동 요약", result: "계산을 마친 항목을 정리했어요." }));
+      await chain;
+    }
     return {
-      text: bestAnalysis ? "AI 요약을 마치지 못해 확인된 계산 결과를 보여 드려요.\n" + analysisText(bestAnalysis) : timeoutText(bestCards!),
+      ...(budget ? { summary: available ? "automatic" as const : "unavailable" as const } : {}),
+      text: bestAnalysis ? automaticSummary(bestAnalysis) : budget
+        ? (available ? "조건에 맞는 종목 " + bestCards!.items.length + "개를 찾았어요. 아래 목록에서 확인해 주세요." : "조건에 맞는 종목이 없어요.")
+        : timeoutText(bestCards!),
       basDd: bestAnalysis?.basDd,
       conditions: bestConditions ?? undefined,
       cards: bestCards,

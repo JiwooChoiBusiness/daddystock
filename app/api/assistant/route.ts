@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
-import { assistantConfigured, currentModelChain, listAvailableModels, RateLimited, type ChatTurn } from "@/lib/assistant/gemini";
+import { retrySummary, assistantConfigured, currentModelChain, listAvailableModels, RateLimited, type ChatTurn } from "@/lib/assistant/gemini";
 import { DEFAULT_MODE, isMode, MODES, resolveMode } from "@/lib/assistant/modes";
+import { saveSummary, takeSummary } from "@/lib/assistant/summaryStore";
 import { runAssistant } from "@/lib/assistant/router";
 import { isTarget } from "@/lib/assistant/strategy";
 import { Execution } from "@/lib/assistant/trace";
@@ -77,9 +78,13 @@ function sanitize(raw: unknown): ChatTurn[] | null {
 
 export async function POST(req: NextRequest) {
   if (!assistantConfigured()) return NextResponse.json({ error: { code: "NOT_CONFIGURED" } }, { status: 503 });
-  const body = (await req.json().catch(() => null)) as { history?: unknown; stream?: unknown; mode?: unknown; strategyTarget?: unknown; device?: unknown; context?: unknown; image?: unknown; phonePattern?: unknown; photoLog?: unknown } | null;
+  const body = (await req.json().catch(() => null)) as { retryId?: unknown; history?: unknown; stream?: unknown; mode?: unknown; strategyTarget?: unknown; device?: unknown; context?: unknown; image?: unknown; phonePattern?: unknown; photoLog?: unknown } | null;
   if (!body) return NextResponse.json({ error: { code: "BAD_REQUEST" } }, { status: 400 });
-  const mode = body.mode === undefined ? DEFAULT_MODE : body.mode;
+  const retryId = typeof body.retryId === "string" && /^[a-f0-9]{48}$/.test(body.retryId) ? body.retryId : undefined;
+  if (body.retryId !== undefined && (!retryId || body.history || body.image || body.phonePattern || body.strategyTarget)) {
+    return NextResponse.json({ error: { code: "INVALID_RETRY" } }, { status: 400 });
+  }
+  const mode = retryId ? "analysis" : body.mode === undefined ? DEFAULT_MODE : body.mode;
   if (!isMode(mode)) return NextResponse.json({ error: { code: "INVALID_MODE", message: "분석 모드를 확인해 주세요." } }, { status: 400 });
   const target = body.strategyTarget;
   if (target !== undefined && !isTarget(target)) return NextResponse.json({ error: { code: "INVALID_TARGET", message: "검증 대상을 확인해 주세요." } }, { status: 400 });
@@ -92,15 +97,15 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: { code: "INVALID_PHOTO", message: "첨부된 차트를 확인하고 다시 올려 주세요." } }, { status: 400 });
   }
   const photoLog = image || phone ? sanitizePhotoLog(body.photoLog) : undefined;
-  const history = sanitize(body.history);
+  const history = retryId ? [{ role: "user" as const, text: "AI 해석 재시도" }] : sanitize(body.history);
   if (!history) return NextResponse.json({ error: { code: "BAD_REQUEST" } }, { status: 400 });
-  const routing = resolveMode(mode, history.at(-1)!.text, history.at(-2)?.lastQuery, !!(image || phone));
+  const routing = retryId ? { requested: "analysis" as const, resolved: "analysis" as const, reason: "저장한 근거로 해석만 재시도" } : resolveMode(mode, history.at(-1)!.text, history.at(-2)?.lastQuery, !!(image || phone));
   if (routing.resolved === "strategy" && (image || phone)) {
     return NextResponse.json({ error: { code: "STRATEGY_TEXT_ONLY", message: "전략 검증은 글로 적은 매매 규칙을 사용해요. 사진은 빠른 검색이나 종합 분석으로 보내 주세요." } }, { status: 400 });
   }
 
-  const isAdmin = !!process.env.CRON_SECRET && req.headers.get("authorization") === `Bearer ${process.env.CRON_SECRET}`;
-  if (storeEnabled() && !isAdmin) {
+  const admin = !!process.env.CRON_SECRET && req.headers.get("authorization") === `Bearer ${process.env.CRON_SECRET}`;
+  if (storeEnabled() && !admin) {
     // 관리자(시험 채점 등)는 IP·전체 제한에서 뺀다
     const ip = (req.headers.get("x-forwarded-for") ?? "").split(",")[0].trim() || "unknown";
     const hour = new Date().toISOString().slice(0, 13);
@@ -110,14 +115,12 @@ export async function POST(req: NextRequest) {
     }
   }
 
-  const admin = !!process.env.CRON_SECRET && req.headers.get("authorization") === `Bearer ${process.env.CRON_SECRET}`;
   const testModel = admin ? req.headers.get("x-test-model")?.trim() || undefined : undefined;
 
   // 질문 기록 (품질 분석용, 90일 보관) — 누가: 로그인 계정 이름 또는 기기 번호
   const startedAt = Date.now();
   const logId = newLogId();
   const run = new Execution();
-  const execute = (onStep?: (s: Step) => void) => runAssistant(history, routing, run, { model: testModel, context, image, phone, onStep }, target);
   const account = await currentAccount(req).catch(() => null);
   if (account && !admin && storeEnabled()) {
     const cap = ACCOUNT_DAY[account.role] ?? ACCOUNT_DAY.user;
@@ -127,6 +130,27 @@ export async function POST(req: NextRequest) {
     }
   }
   const device = typeof body.device === "string" && /^[A-Za-z0-9_-]{8,40}$/.test(body.device) ? body.device : undefined;
+  const owner = account ? "account:" + account.id : device ? "device:" + device : "anonymous";
+  const snapshot = retryId ? await takeSummary(retryId, owner).catch(() => null) : null;
+  if (retryId && !snapshot) {
+    return NextResponse.json({ error: { code: "RETRY_UNAVAILABLE", message: "이 결과의 AI 해석 요청 기간이 끝났거나 이미 사용했어요." } }, { status: 410 });
+  }
+  if (snapshot) run.trace.retryOf = snapshot.logId;
+  const execute = async (onStep?: (s: Step) => void) => {
+    const options = { model: testModel, context, image, phone, onStep };
+    const reply = snapshot ? { ...await retrySummary(snapshot.input, run, options), routing }
+      : await runAssistant(history, routing, run, options, target);
+    run.trace.summary = reply.summary;
+    if (reply.summary === "automatic" && run.summaryInput) {
+      // 임시 저장이 실패해도 이미 계산된 결과는 그대로 제공한다.
+      try {
+        reply.retry = await saveSummary(run.summaryInput, owner, logId);
+      } catch {
+        console.warn("[assistant] summary snapshot unavailable");
+      }
+    }
+    return reply;
+  };
   const record = (reply: AssistantReply | null, steps: Step[], error?: string) => {
     const entry: QLogEntry = {
       id: logId,
@@ -134,7 +158,7 @@ export async function POST(req: NextRequest) {
       trace: run.trace,
       at: startedAt,
       who: { account: account?.name, device, ua: uaSummary(req.headers.get("user-agent")), page: context?.page, stock: context?.stock?.code },
-      q: `${image ? "[사진] " : phone ? "[사진·폰에서 읽음] " : ""}${history[history.length - 1].text}`,
+      q: snapshot ? "[AI 해석 재시도] " + snapshot.input.question : `${image ? "[사진] " : phone ? "[사진·폰에서 읽음] " : ""}${history[history.length - 1].text}`,
       turns: history.length - 1,
       model: reply?.model,
       ms: Date.now() - startedAt,

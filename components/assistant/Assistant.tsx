@@ -18,6 +18,8 @@ import { FALLBACK_MODES, ModePicker, strategyChoices, TargetPicker, type ModeOpt
 import { AgentList, mergeAgent, RoutingLabel, runningAgent, type AgentRow } from "./RunProgress";
 import AnalysisCard from "./AnalysisCard";
 import StrategyCard from "./StrategyCard";
+import SummaryStatus from "./SummaryStatus";
+import type { SummaryKind, SummaryTicket } from "@/lib/assistant/summary";
 
 // 데이터 비서: 우리 데이터(연속·수급·반등 패턴·ML 등급·종목 시세)를 조회해 짧게 답한다. 이어지는 질문 가능.
 // 폰은 전체 화면 + 왼쪽 서랍(지난 대화), 태블릿·PC는 큰 창 + 접히는 사이드바. 대화는 이 기기 IndexedDB에만 저장(lib/storage/chats).
@@ -42,6 +44,9 @@ type Msg = {
   /** 실제로 찾은 조건 (조건 칩 — ×로 빼고 다시 찾기) */
   conditions?: string[];
   error?: boolean;
+  summary?: SummaryKind;
+  retry?: SummaryTicket;
+  retryNotice?: string;
   steps?: Step[];
   model?: string;
   elapsedMs?: number;
@@ -74,7 +79,56 @@ const modeOf = (msgs: Msg[], fallback: Mode): Mode => [...msgs].reverse().find((
 
 /** "gemini-3.6-flash" → "Gemini 3.6 Flash" */
 const modelLabel = (id: string) => id.split("-").map((w) => (w ? w[0].toUpperCase() + w.slice(1) : w)).join(" ");
+type Reply = Pick<Msg, "text" | "lastQuery" | "cards" | "conditions" | "model" | "basDd" | "logId" | "logDay" | "routing" | "analysis" | "strategy" | "summary" | "retry">;
+
+async function readReply(res: Response, patch: (p: Partial<Msg>) => void, steps: Step[], state: { agents: AgentRow[] }): Promise<Reply> {
+  if (!res.ok || !res.body) {
+    const body = await res.json().catch(() => ({}));
+    throw new Error(body?.error?.message ?? "답을 가져오지 못했어요");
+  }
+  // 줄 단위 JSON: step(생각 과정) … done(답) | error
+  const reader = res.body.getReader();
+  const dec = new TextDecoder();
+  let buf = "";
+  let done = null as Reply | null;
+  for (;;) {
+    const { value, done: end } = await reader.read();
+    if (value) buf += dec.decode(value, { stream: true });
+    let nl: number;
+    while ((nl = buf.indexOf("\n")) >= 0) {
+      const line = buf.slice(0, nl).trim();
+      buf = buf.slice(nl + 1);
+      if (!line) continue;
+      const ev = JSON.parse(line) as { type: string; step?: Step; reply?: Reply; message?: string; routing?: Routing; agent?: AgentRow };
+      if (ev.type === "routing" && ev.routing) patch({ routing: ev.routing });
+      else if (ev.type === "agent" && ev.agent) {
+        state.agents = mergeAgent(state.agents, ev.agent);
+        patch({ agents: state.agents });
+      } else if (ev.type === "step" && ev.step?.type === "result") {
+        // 종합 분석 중에는 목록이 도착해도 뒤따르는 검증과 모델 요약을 계속 보여 준다.
+        patch({ cards: ev.step.cards, conditions: ev.step.conditions, basDd: ev.step.basDd,
+          open: state.agents.some(a => a.name === "analysis" && a.status === "running") });
+      } else if (ev.type === "step" && ev.step) {
+        steps.push(ev.step);
+        patch({ steps: [...steps] });
+      } else if (ev.type === "done") done = ev.reply ?? null;
+      else if (ev.type === "error") throw new Error(ev.message ?? "답을 가져오지 못했어요");
+    }
+    if (end) break;
+  }
+  if (!done) throw new Error("답을 가져오지 못했어요");
+  return done;
+}
+
 const secs = (ms: number) => `${(ms / 1000).toFixed(1)}초`;
+
+/** 벽시계가 보정되어도 경과 시간은 뒤로 가지 않게 한다. */
+function requestTimer(onTick?: (ms: number) => void) {
+  const start = performance.now();
+  const elapsed = () => Math.round(performance.now() - start);
+  const timer = onTick && setInterval(() => onTick(elapsed()), 500);
+  return { elapsed, stop: () => clearInterval(timer) };
+}
 
 const SUFFIX = { KOSPI: ".KS", KOSDAQ: ".KQ" } as const;
 
@@ -127,7 +181,7 @@ function StepsView({ steps }: { steps: Step[] }) {
       {steps.map((st, i) =>
         st.type === "model" ? (
           <li key={i} className="text-[12px] text-tertiary">
-            {st.note && <div className="text-down">⚠ {st.note.replace(/gemini-[\w.-]+/g, (id) => modelLabel(id))}</div>}{modelLabel(st.model)}로 AI 생각 시작
+            {st.note && <div className="text-down">{st.note.replace(/gemini-[\w.-]+/g, (id) => modelLabel(id))}</div>}{modelLabel(st.model)}로 AI 생각 시작
           </li>
         ) : st.type === "thought" ? (
           <li key={i} className="text-[12.5px] leading-relaxed text-tertiary">
@@ -463,7 +517,9 @@ export default function Assistant() {
   const [sideHidden, setSideHidden] = useState(false); // 태블릿·PC: 사이드바 접기
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
-  const [photo, setPhoto] = useState<ShrunkImage | null>(null); // 이번 질문에 붙일 차트 사진
+  const [retrying, setRetrying] = useState<string | null>(null);
+  const retryLock = useRef(false);
+  const [photo, setPhoto] = useState<(ShrunkImage & { revision: number }) | null>(null); // 이번 질문에 붙일 차트 사진
   const [photoErr, setPhotoErr] = useState<string | null>(null);
   const photoVersion = useRef(0);
   const [loadingPhoto, setLoadingPhoto] = useState(false);
@@ -492,7 +548,7 @@ export default function Assistant() {
   const fixedBars = userSlots && !blanks ? shownBars : null; // 고친 봉 (빈 자리 없이 다 채웠을 때만 보냄)
   const editorOpen = queryOk && (editing || !!userSlots || phoneRead?.confidence !== "high");
   const fileRef = useRef<HTMLInputElement>(null);
-  const [clock, setClock] = useState<{ startedAt: number; now: number } | null>(null);
+  const [clock, setClock] = useState(0);
   const listRef = useRef<HTMLDivElement>(null); // 스크롤되는 곳은 대화 목록 하나뿐
   const lastRef = useRef<HTMLDivElement>(null); // 마지막 답 메시지
   const panelRef = useRef<HTMLDivElement>(null);
@@ -514,7 +570,7 @@ export default function Assistant() {
   }, [admin]);
   const page = pathname === "/" ? "home" : pathname.startsWith("/movers") ? "movers" : pathname.startsWith("/stock/") ? "stock" : pathname.startsWith("/search") ? "search" : pathname.startsWith("/settings") ? "settings" : "other";
   const stockSymbol = page === "stock" ? decodeURIComponent(pathname.slice("/stock/".length)) : null;
-  const stockCode = stockSymbol ? (/^([0-9A-Z]{6})\.(KS|KQ)$/.exec(stockSymbol)?.[1] ?? null) : null;
+  const stockCode = useMemo(() => stockSymbol ? (/^([0-9A-Z]{6})\.(KS|KQ)$/.exec(stockSymbol)?.[1] ?? null) : null, [stockSymbol]);
   const [named, setNamed] = useState<{ symbol: string; name: string | null } | null>(null);
   useEffect(() => {
     if (!stockSymbol) return;
@@ -734,7 +790,7 @@ export default function Assistant() {
     setLoadingPhoto(true);
     try {
       const s = await shrinkImage(file);
-      if (version === photoVersion.current) setPhoto(s);
+      if (version === photoVersion.current) setPhoto({ ...s, revision: version });
     } catch (e) {
       if (version === photoVersion.current) setPhotoErr((e as Error).message);
     } finally {
@@ -758,6 +814,41 @@ export default function Assistant() {
     if (stockCode && stockName) m.set(stockCode, stockName);
     return m;
   }, [msgs, stockCode, stockName]);
+
+  async function retryInterpretation(index: number) {
+    const original = msgs[index];
+    const ticket = original.retry;
+    if (!ticket || original.summary !== "automatic" || busy || retryLock.current) return;
+    retryLock.current = true;
+    setBusy(true);
+    setRetrying(ticket.id);
+    const timer = requestTimer();
+    const steps = [...(original.steps ?? [])];
+    const state = { agents: [...(original.agents ?? [])] };
+    const patch = (fields: Partial<Msg>) => setMsgs(all => all.map((m, i) =>
+      i === index && m.retry?.id === ticket.id ? { ...m, ...fields, routing: original.routing } : m));
+    patch({ open: true, retryNotice: undefined });
+    try {
+      const res = await fetch("/api/assistant", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ retryId: ticket.id, stream: true, device: deviceId() }),
+      });
+      const reply = await readReply(res, patch, steps, state);
+      if (reply.summary !== "ai" || !reply.text) throw new Error("해석 미완료");
+      // 기존 카드, 조건, 직전 조회와 분석 과정은 보존하고 같은 답변의 해석만 교체한다.
+      patch({ text: reply.text, summary: "ai", retry: undefined, steps, agents: state.agents, open: false,
+        model: reply.model, elapsedMs: (original.elapsedMs ?? 0) + timer.elapsed(),
+        logId: reply.logId, logDay: reply.logDay, flagged: false });
+    } catch {
+      patch({ retry: undefined, retryNotice: "AI 해석을 추가하지 못해 기존 요약을 유지했어요.",
+        steps, agents: state.agents, open: false });
+    } finally {
+      retryLock.current = false;
+      setRetrying(null);
+      setBusy(false);
+    }
+  }
 
   async function send(text: string, opts: { ai?: boolean } = {}) {
     const img = photo;
@@ -803,11 +894,9 @@ export default function Assistant() {
     setInput("");
     clearPhoto();
     setBusy(true);
-    const startedAt = Date.now();
+    const timer = requestTimer(setClock);
     const steps: Step[] = [];
-    let agents: AgentRow[] = []; // 받은 에이전트 상태 (실패해도 그때까지 받은 것은 남김)
-    setClock({ startedAt, now: startedAt });
-    const timer = setInterval(() => setClock((c) => (c ? { ...c, now: Date.now() } : c)), 500);
+    const state = { agents: [] as AgentRow[] };
     try {
       const res = await fetch("/api/assistant", {
         method: "POST",
@@ -823,45 +912,11 @@ export default function Assistant() {
           ...(photoLog ? { photoLog } : {}),
         }),
       });
-      if (!res.ok || !res.body) {
-        const body = await res.json().catch(() => ({}));
-        throw new Error(body?.error?.message ?? "답을 가져오지 못했어요");
-      }
-      // 줄 단위 JSON: step(생각 과정) … done(답) | error
-      const reader = res.body.getReader();
-      const dec = new TextDecoder();
-      let buf = "";
-      type Reply = { text: string; lastQuery?: string; cards?: Msg["cards"]; conditions?: string[]; model: string; basDd?: string; logId?: string; logDay?: string; routing?: Routing; analysis?: Analysis; strategy?: StrategyReport };
-      let done = null as Reply | null;
-      for (;;) {
-        const { value, done: end } = await reader.read();
-        if (value) buf += dec.decode(value, { stream: true });
-        let nl: number;
-        while ((nl = buf.indexOf("\n")) >= 0) {
-          const line = buf.slice(0, nl).trim();
-          buf = buf.slice(nl + 1);
-          if (!line) continue;
-          const ev = JSON.parse(line) as { type: string; step?: Step; reply?: Reply; message?: string; routing?: Routing; agent?: AgentRow };
-          if (ev.type === "routing" && ev.routing) patchLast({ routing: ev.routing });
-          else if (ev.type === "agent" && ev.agent) {
-            agents = mergeAgent(agents, ev.agent);
-            patchLast({ agents });
-          } else if (ev.type === "step" && ev.step?.type === "result") {
-            // 종합 분석 중에는 목록이 도착해도 뒤따르는 검증과 모델 요약을 계속 보여 준다.
-            patchLast({ cards: ev.step.cards, conditions: ev.step.conditions, basDd: ev.step.basDd,
-              open: agents.some(a => a.name === "analysis" && a.status === "running") });
-          } else if (ev.type === "step" && ev.step) {
-            steps.push(ev.step);
-            patchLast({ steps: [...steps] });
-          } else if (ev.type === "done") done = ev.reply ?? null;
-          else if (ev.type === "error") throw new Error(ev.message ?? "답을 가져오지 못했어요");
-        }
-        if (end) break;
-      }
-      if (!done) throw new Error("답을 가져오지 못했어요");
-      const d: Reply = done;
+      const d = await readReply(res, patchLast, steps, state);
       patchLast({
         text: d.text,
+        summary: d.summary,
+        retry: d.retry,
         lastQuery: d.lastQuery,
         cards: d.cards,
         conditions: d.conditions,
@@ -872,17 +927,17 @@ export default function Assistant() {
         ...(d.routing ? { routing: d.routing } : {}),
         analysis: d.analysis,
         strategy: d.strategy,
-        agents,
+        agents: state.agents,
         steps,
-        elapsedMs: Date.now() - startedAt,
+        elapsedMs: timer.elapsed(),
         pending: false,
         open: false,
       });
     } catch (e) {
-      patchLast({ text: (e as Error).message, error: true, steps, agents, elapsedMs: Date.now() - startedAt, pending: false, open: false });
+      patchLast({ text: (e as Error).message, error: true, steps, agents: state.agents, elapsedMs: timer.elapsed(), pending: false, open: false });
     } finally {
-      clearInterval(timer);
-      setClock(null);
+      timer.stop();
+      setClock(0);
       setBusy(false);
     }
   }
@@ -1012,7 +1067,7 @@ export default function Assistant() {
                         <div className="mb-1.5 max-w-[92%]">
                           {m.pending ? (
                             <div className="animate-pulse pl-1 text-[12px] font-semibold text-tertiary">
-                              {runningAgent(m.agents) ? `${runningAgent(m.agents)!.title} 중…` : m.cards ? "찾은 종목부터 보여 드려요 · AI가 설명을 쓰는 중…" : "AI가 생각하는 중…"} {clock ? secs(clock.now - clock.startedAt) : ""}
+                              {runningAgent(m.agents) ? `${runningAgent(m.agents)!.title} 중…` : m.cards ? "찾은 종목부터 보여 드려요 · AI가 설명을 쓰는 중…" : "AI가 생각하는 중…"} {secs(clock)}
                             </div>
                           ) : (
                             <button onClick={() => toggle(i)} className="pl-1 text-[12px] font-semibold text-secondary">
@@ -1025,7 +1080,7 @@ export default function Assistant() {
                             <div className="overflow-hidden">
                               {/* 왼쪽 세로줄 안이 생각 과정 — 답(말풍선)과 구분 */}
                               <div className="ml-1.5 mt-1.5 border-l-2 border-subtle pl-3">
-                                <AgentList rows={m.agents ?? []} routing={m.routing} finished={!m.pending} />
+                                <AgentList rows={m.agents ?? []} routing={m.routing} finished={!m.pending && m.retry?.id !== retrying} />
                                 <StepsView steps={m.steps ?? []} />
                                 {m.pending && <div className="mt-2.5 animate-pulse text-[12px] text-tertiary">{phaseOf(m.steps ?? [])}</div>}
                                 {!m.pending && (
@@ -1038,15 +1093,21 @@ export default function Assistant() {
                           </div>
                         </div>
                       )}
-                      {!m.pending && ((m.steps && m.steps.length > 0) || (m.agents && m.agents.length > 0)) && <div className="mb-1 mt-2 pl-1 text-[12px] font-bold text-accent">답변</div>}
+                      {!m.pending && m.summary ? (
+                        <SummaryStatus key={m.retry?.id ?? m.logId} kind={m.summary} ticket={m.retry}
+                          busy={busy} retrying={!!m.retry && retrying === m.retry.id} onRetry={() => void retryInterpretation(i)} />
+                      ) : !m.pending && (m.steps?.length || m.agents?.length) ? (
+                        <div className="mb-1 mt-2 pl-1 text-[12px] font-bold text-accent">답변</div>
+                      ) : null}
                       {!m.pending && (
                         <div className={`max-w-[92%] break-words rounded-2xl rounded-bl-md bg-surface px-3.5 py-2.5 text-[14px] leading-relaxed ${m.error ? "text-down" : ""}`}>
                           <RichText text={m.text} />
+                          {m.retryNotice && <p role="status" className="mt-2 text-[12px] text-tertiary">{m.retryNotice}</p>}
                         </div>
                       )}
                       {(m.model || m.elapsedMs != null) && (
                         <div className="mt-1 flex max-w-[92%] items-center justify-between gap-2 pl-1 text-[11px] text-tertiary">
-                          <span>{[m.model ? modelLabel(m.model) : "", m.elapsedMs != null ? secs(m.elapsedMs) : "", m.basDd ? `${ddLabel(m.basDd)} 마감 기준` : ""].filter(Boolean).join(" · ")}</span>
+                          <span>{[m.model && (!m.summary || m.summary === "ai") ? modelLabel(m.model) : "", m.elapsedMs != null ? secs(m.elapsedMs) : "", m.basDd ? `${ddLabel(m.basDd)} 마감 기준` : ""].filter(Boolean).join(" · ")}</span>
                           <span className="flex shrink-0 items-center gap-1">
                             {loggedIn && m.lastQuery && !m.pending && !m.lastQuery.startsWith("match_candles") && !m.lastQuery.startsWith("strategy_test") && ( // 차트 모양 찾기·전략 검증은 대시보드로 만들 게 없음
                               <button onClick={() => makeDashboard(i)} disabled={m.dashBusy} className="shrink-0 rounded-full bg-accent-bg px-2 py-0.5 font-semibold text-accent disabled:opacity-50">
@@ -1118,7 +1179,7 @@ export default function Assistant() {
                     </div>
                     {editorOpen && photoCount != null && (
                       <CandleEditor
-                        key={photoVersion.current}
+                        key={photo.revision}
                         bars={slots}
                         onChange={(bars) => {
                           setPhotoErr(null);

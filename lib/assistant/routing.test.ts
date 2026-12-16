@@ -67,6 +67,126 @@ function sse(parts: object[], tokens = 17) {
 const invoke = (args: object = {}) => ({ functionCall: { name: "get_stock", args: { query: stock.code, ...args } } });
 const lastTrace = () => vi.mocked(qlog.writeQLog).mock.calls.at(-1)![0].trace!;
 
+describe("계산을 유지하는 자동 요약과 해석 재시도", () => {
+  const device = "device_1234";
+  const invokeStrategy = invoke({ agents: ["strategy", "trend", "flow"], testRule: { buy: "close > 0", maxHoldDays: 3 } });
+  async function fallback() {
+    const send = vi.fn().mockResolvedValueOnce(sse([{ thought: true, text: "기준일 자료를 확인할게요." }, invokeStrategy]))
+      .mockImplementation(async () => new Response("", { status: 503 }));
+    vi.stubGlobal("fetch", send);
+    const events = (await (await ask({ device, stream: true, history: history("삼성전자 종합 분석하고 종가가 0보다 크면 매수하고 3일 보유 백테스트") })).text())
+      .trim().split("\n").map(line => JSON.parse(line));
+    return { send, events, reply: events.at(-1).reply };
+  }
+
+  it("자동 요약은 실패 문구와 수치표를 반복하지 않고 표본 부족과 원래 생각 요약을 유지", async () => {
+    const { reply, events } = await fallback();
+    expect(reply.summary).toBe("automatic");
+    expect(reply.text).toContain("9건");
+    expect(reply.text).toContain("30건");
+    expect(reply.text).not.toMatch(/요약을 마치지|서버 응답|최대 3일 보유|[⚠✅❌📊]/u);
+    expect(reply.strategy).toMatchObject({ wins: 9, trades: 9, winRate: 100 });
+    expect(reply.retry).toEqual({ id: expect.any(String), expiresAt: expect.any(Number) });
+    expect(events.some(e => e.step?.source === "model" && e.step.text === "기준일 자료를 확인할게요.")).toBe(true);
+    expect(events.some(e => e.step?.title === "데이터 기반 자동 요약")).toBe(true);
+    expect(lastTrace().summary).toBe("automatic");
+    expect(lastTrace().entries.find(e => e.kind === "model")?.summaries).toBe(1);
+    expect(JSON.stringify(lastTrace())).not.toContain(reply.retry.id);
+  });
+
+  it("저장된 분석 결과로 생성 요청 한 번만 실행한다. 원래 계산, 분석 설정, 이전 생각은 요청하지 않음", async () => {
+    const { send, reply } = await fallback();
+    send.mockReset().mockResolvedValueOnce(sse([{ thought: true, text: "표본이 충분한지 확인할게요." }, { text: "종료 거래가 9건에 그쳐요." }]));
+    vi.mocked(tools.loadCtx).mockClear();
+    const body = { stream: true, device, retryId: reply.retry.id };
+    const events = (await (await POST(req(body))).text()).trim().split("\n").map(line => JSON.parse(line));
+    expect(events.some(e => e.step?.source === "model" && e.step.text.includes("표본"))).toBe(true);
+    expect(events.at(-1).reply).toMatchObject({ summary: "ai", text: "종료 거래가 9건에 그쳐요.", basDd: reply.basDd });
+    expect(send).toHaveBeenCalledTimes(1);
+    const request = JSON.parse(send.mock.calls[0][1].body);
+    expect(request.tools).toBeUndefined();
+    expect(request.contents).toHaveLength(1);
+    const data = JSON.parse(request.contents[0].parts[0].text);
+    expect(data.analysis.strategy).toEqual(reply.strategy);
+    expect(JSON.stringify(data)).not.toMatch(/mlReview|trace|기준일 자료를 확인할게요/);
+    expect(tools.loadCtx).not.toHaveBeenCalled();
+    expect(lastTrace()).toMatchObject({ retryOf: reply.logId, summary: "ai", usage: { limit: 1, calls: 1, reported: 1 } });
+    expect(lastTrace().entries.map(e => e.name)).toEqual(["synthesis", "gemini"]);
+    expect((await POST(req(body))).status).toBe(410);
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it("다른 기기, 변경한 재시도 입력, 만료된 결과는 거절", async () => {
+    const { reply, send } = await fallback();
+    const body = { retryId: reply.retry.id, device };
+    send.mockClear();
+    expect((await POST(req({ ...body, device: "other_123" }))).status).toBe(410);
+    expect((await POST(req({ ...body, history: history("다른 질문") }))).status).toBe(400);
+    vi.spyOn(Date, "now").mockReturnValue(reply.retry.expiresAt + 1);
+    expect((await POST(req(body))).status).toBe(410);
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("재시도 실패 시에도 모델 변경, 생각 번역, 재조회 없이 한 번만 호출", async () => {
+    const { reply, send } = await fallback();
+    send.mockReset().mockResolvedValueOnce(Response.json({ error: { message: "thinking" } }, { status: 400 }));
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const res = await POST(req({ retryId: reply.retry.id, device }));
+    expect(res.status).toBe(502);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(lastTrace().usage).toMatchObject({ limit: 1, calls: 1 });
+  });
+
+  it("불안정한 모델 뒤에 경량 모델을 배치하고 다음 요청에서 오류 모델을 잠시 보류", async () => {
+    vi.stubEnv("GEMINI_MODELS", "slow-model,slow-alternative,stable-flash-lite");
+    const send = vi.fn().mockResolvedValueOnce(new Response("", { status: 503 }))
+      .mockResolvedValueOnce(sse([invoke()])).mockResolvedValueOnce(sse([{ text: "첫 종합 결과" }]))
+      .mockResolvedValueOnce(sse([invoke()])).mockResolvedValueOnce(sse([{ text: "다음 종합 결과" }]));
+    vi.stubGlobal("fetch", send);
+    const first = await (await ask()).json();
+    expect(first.summary).toBe("ai");
+    expect(send.mock.calls[1][0]).toContain("stable-flash-lite");
+    expect(JSON.parse(send.mock.calls[2][1].body).tools).toBeUndefined();
+    expect(lastTrace().usage?.calls).toBe(3);
+    const second = await (await ask()).json();
+    expect(second.summary).toBe("ai");
+    expect(lastTrace().deferredModels).toContain("slow-model");
+    expect(send.mock.calls[3][0]).not.toContain("slow-model");
+    expect(lastTrace().usage?.calls).toBe(2);
+  });
+
+  it("계산이 끝나면 다음 모델에서 도구 없이 종합 답변만 복구", async () => {
+    vi.stubEnv("GEMINI_MODELS", "fails-on-summary,healthy-summary");
+    const send = vi.fn().mockResolvedValueOnce(sse([invoke()]))
+      .mockResolvedValueOnce(new Response("", { status: 503 }))
+      .mockResolvedValueOnce(sse([{ text: "복구된 답변" }]));
+    vi.stubGlobal("fetch", send);
+    const res = await (await ask()).json();
+    expect(res).toMatchObject({ summary: "ai", text: "복구된 답변", model: "healthy-summary" });
+    expect(JSON.parse(send.mock.calls[2][1].body).tools).toBeUndefined();
+    expect(lastTrace().plans).toHaveLength(1);
+    expect(lastTrace().usage?.calls).toBe(3);
+  });
+
+  it("실제 근거가 없는 ML 단독 요청에는 자동 해석이나 재시도를 제안하지 않음", async () => {
+    const calls = fakeModel("get_stock", { query: stock.code, agents: ["ml"] });
+    const reply = await (await ask({ history: history("삼성전자 ML만 분석해줘") })).json();
+    expect(calls).toHaveLength(1);
+    expect(reply.summary).toBe("unavailable");
+    expect(reply.retry).toBeUndefined();
+    expect(reply.text).toContain("공개 ML 등급이 없어요");
+  });
+
+  it("AI 본문의 그림 기호만 제거하며 제공된 생각 요약은 원문 유지", async () => {
+    const send = vi.fn().mockResolvedValueOnce(sse([{ thought: true, text: "오늘 수급을 확인해요." }, invoke()]))
+      .mockResolvedValueOnce(sse([{ text: "\u{1F4CA} 수급이 엇갈려요." }]));
+    vi.stubGlobal("fetch", send);
+    const reply = await (await ask()).json();
+    expect(reply.text).toBe("수급이 엇갈려요.");
+    expect(reply.steps.some((step: { text?: string }) => step.text === "오늘 수급을 확인해요.")).toBe(true);
+  });
+});
+
 describe("종합 분석 오케스트레이터", () => {
   it("기한이 지나면 같은 시계열을 기다리는 모든 분기를 즉시 해제", async () => {
     vi.useFakeTimers();

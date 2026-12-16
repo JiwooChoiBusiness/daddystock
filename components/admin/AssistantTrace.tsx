@@ -46,6 +46,10 @@ export function RoutingBadge({ e }: { e: QLogEntry }) {
       {agents > 0 && <span className="rounded-full bg-surface px-1.5 py-0.5 text-tertiary">에이전트 {agents}</span>}
       {e.error ? (
         <span className="rounded-full bg-down-bg px-1.5 py-0.5 font-semibold text-down">실패</span>
+      ) : e.trace?.summary ? (
+        <span className="rounded-full bg-surface px-1.5 py-0.5 text-tertiary">
+          {{ ai: "AI 해석", automatic: "자동 요약", unavailable: "자료 부족" }[e.trace.summary]}
+        </span>
       ) : errors > 0 ? (
         <span className="rounded-full bg-down-bg px-1.5 py-0.5 font-semibold text-down">오류 {errors}</span>
       ) : (
@@ -92,6 +96,7 @@ function Timeline({ entries }: { entries: TraceEntry[] }) {
               <div className="mt-1 space-y-0.5 text-[11.5px] text-secondary">
                 {(x.count != null || x.model) && <div>{[x.count != null ? `결과 ${x.count.toLocaleString("ko-KR")}` : "", x.model ? `모델 ${x.model}` : ""].filter(Boolean).join(" · ")}</div>}
                 {x.tokens != null && <div>{x.tokens.toLocaleString("ko-KR")} 토큰</div>}
+                {x.summaries != null && <div>모델에서 받은 생각 요약 {x.summaries}단락</div>}
                 {!!x.codes?.length && <div className="break-all text-tertiary">종목 {x.codes.slice(0, 12).join(", ")}{x.codes.length > 12 ? ` 외 ${x.codes.length - 12}` : ""}</div>}
                 {x.note && <div className="text-tertiary">{x.note}</div>}
               </div>
@@ -135,11 +140,14 @@ export function TraceDetails({ e }: { e: QLogEntry }) {
       )}
       {t?.usage && (
         <Section title="AI 생성 요청">
+          {t.summary && <div className="font-semibold text-primary">{{ ai: "AI 종합 해석", automatic: "데이터 기반 자동 요약", unavailable: "분석 자료 부족" }[t.summary]}</div>}
+          {t.retryOf && <div>저장된 결과 재해석 · 원래 질문 {t.retryOf}</div>}
+          {t.deferredModels?.length ? <div className="break-all">최근 오류로 보류한 모델 · {t.deferredModels.join(", ")}</div> : null}
           <div className="tabular">
             {t.usage.calls} / {t.usage.limit}회 · {t.usage.reported ? t.usage.tokens.toLocaleString("ko-KR") + " 토큰" : "토큰 수 미확인"}
             {t.usage.reported < t.usage.calls && t.usage.reported > 0 && ` (${t.usage.reported}회 집계)`}
           </div>
-          <div className="text-tertiary">생각 요약 번역과 재시도 포함</div>
+          <div className="text-tertiary">{t.retryOf ? "검색과 계산은 재사용" : "생각 요약 번역과 재시도 포함"}</div>
           {t.usage.fallback && <p>{t.usage.fallback} · 계산 결과 표시</p>}
         </Section>
       )}

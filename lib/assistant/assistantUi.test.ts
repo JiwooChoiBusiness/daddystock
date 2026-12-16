@@ -3,12 +3,28 @@ import { describe, expect, it } from "vitest";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import AnalysisCard from "@/components/assistant/AnalysisCard";
+import SummaryStatus from "@/components/assistant/SummaryStatus";
 import { mergeAgent, runningAgent, type AgentRow } from "@/components/assistant/RunProgress";
 import { strategyChoices } from "@/components/assistant/ModePicker";
 import { modeMatch, sourceText, TraceDetails } from "@/components/admin/AssistantTrace";
 import type { QLogEntry } from "./qlog";
 
 const ev = (name: string, status: AgentRow["status"], ms = 0): AgentRow => ({ name, title: name, status, ms });
+
+describe("종합 분석 답변 구분", () => {
+  it("자동 요약에만 유효한 재시도 버튼을 표시하고 진행 중에는 중복 요청 방지", () => {
+    const html = (kind: "ai" | "automatic" | "unavailable", retrying = false, expiresAt = Date.now() + 1000) =>
+      renderToStaticMarkup(createElement(SummaryStatus, { kind, ticket: { id: "test", expiresAt }, retrying, busy: false, onRetry: () => {} }));
+    expect(html("automatic")).toContain("데이터 기반 자동 요약");
+    expect(html("automatic")).toContain("AI 심층 해석 재시도");
+    expect(html("automatic", true)).toContain("disabled");
+    expect(html("automatic", false, Date.now() - 1)).not.toContain("<button");
+    expect(html("ai")).toContain("AI 종합 해석");
+    expect(html("unavailable")).toContain("분석 자료 부족");
+    expect(html("unavailable") + html("ai")).not.toContain("<button");
+    expect(html("automatic") + html("unavailable") + html("ai")).not.toMatch(/\p{Extended_Pictographic}/u);
+  });
+});
 
 describe("에이전트 진행 상태 (받은 이벤트만)", () => {
   it("running은 새 줄, 끝난 상태는 같은 이름의 마지막 running 줄을 바꿈", () => {
