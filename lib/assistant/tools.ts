@@ -683,6 +683,18 @@ async function screen(ctx: Ctx, input: Record<string, unknown>): Promise<ToolRes
     keep(new Set(last.filter((r) => (r.tradeValue ?? 0) >= minTv * 1e8).map((r) => r.code)));
     conds.push(`오늘 거래대금 ${minTv}억 이상`);
   }
+  // 시가총액 (2026-12-17 아버지 "20일동안 -20%이고 시가총액 1천억" — 조건이 없어 말없이 빠졌음)
+  const minCap = num(a.minMktcapEok);
+  const maxCap = num(a.maxMktcapEok);
+  if (minCap != null || maxCap != null) {
+    const withCap = last.filter((r) => (r.mktcap ?? 0) > 0);
+    const capText = (v: number) => (v >= 10000 ? `${Math.round((v / 10000) * 10) / 10}조` : `${v.toLocaleString("ko-KR")}억`);
+    if (!withCap.length) dataNotes.push("시가총액 자료가 없어 시가총액 조건은 걸지 못했어요");
+    else {
+      keep(new Set(withCap.filter((r) => (minCap == null || r.mktcap! >= minCap * 1e8) && (maxCap == null || r.mktcap! <= maxCap * 1e8)).map((r) => r.code)));
+      conds.push(`시가총액 ${minCap != null && maxCap != null ? `${capText(minCap)} ~ ${capText(maxCap)}` : minCap != null ? `${capText(minCap)} 이상` : `${capText(maxCap!)} 이하`}`);
+    }
+  }
   if (a.todayChange === "up" || a.todayChange === "down") {
     keep(new Set(last.filter((r) => (a.todayChange === "up" ? r.changePct > 0 : r.changePct < 0)).map((r) => r.code)));
     conds.push(`오늘 ${a.todayChange === "up" ? "상승" : "하락"}`);
@@ -1326,6 +1338,8 @@ export const TOOL_DECLS = [
         maxPeriodReturnPct: N,
         minAvgTradeValueEok: S("INTEGER", "기간 평균 일 거래대금 최소 (억)"),
         minTradeValueEok: I,
+        minMktcapEok: S("INTEGER", "시가총액 최소 (억; 1천억=1000, 1조=10000)"),
+        maxMktcapEok: S("INTEGER", "시가총액 최대 (억)"),
         todayChange: S("STRING", "오늘 상승/하락만", { enum: ["up", "down"] }),
         minTodayChangePct: N,
         maxTodayChangePct: N,

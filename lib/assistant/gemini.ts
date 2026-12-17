@@ -128,6 +128,7 @@ const SYSTEM = `너는 'daddystock' 국장 대시보드의 데이터 비서야. 
   · "평균 거래량보다 5~9배" → volumeBasis volume, minVolRatio 5, maxVolRatio 9 (거래대금이면 volumeBasis value)
   · "3일 연속 하락하고 거래량이 감소" → priorDownStreak 3 또는 priceDirection down·priceDays 3 + volumeDownDays 3
   · "외국인과 기관이 동시에 100억 이상 순매수" → minForeignNetEok 100, minInstNetEok 100 (기간 합이면 netDays) · "외국인+기관 합이 100억" → minForeignInstNetEok 100
+  · "10일동안 -20%"·"20일 동안 20% 하락" → periodDays 10(20), maxPeriodReturnPct -20 (기준 %가 있으면 순위 rank_period_returns가 아니라 이것. 순위는 '가장 많이 오른·내린'처럼 기준 없이 줄 세울 때만) · "시가총액 1천억 이상" → minMktcapEok 1000 (1조는 10000)
   · "20일 동안 3~5% 상승" → periodDays 20, minPeriodReturnPct 3, maxPeriodReturnPct 5 · "2일 동안 5~10% 상승"(합쳐서) → periodDays 2, minPeriodReturnPct 5, maxPeriodReturnPct 10 (짧은 기간도 periodDays. '매일'·'연속으로 각각'이라고 할 때만 changeSeq)
   · "저점에서 10% 상승"·"바닥에서 10% 오른" → minFromLowPct 10 (기간을 안 말하면 lowDays 20, 답에서 '최근 20거래일 최저가 기준'이라고 밝혀) · "6개월 저점에서 5% 안쪽" → lowDays 120, maxFromLowPct 5 (기간 수익률·아랫꼬리와 다름)
   · "저점부터 5일째"·"저점 찍고 5일 지난" → minLowDaysAgo 5, maxLowDaysAgo 5 · "저점 찍고 사흘 안" → maxLowDaysAgo 3 · "최저점 이후 양봉" → minLowDaysAgo 1, maxLowDaysAgo 3, candle bullish · "저점에서 음봉 다음 5% 양봉" → minLowDaysAgo 1, maxLowDaysAgo 2, prevCandle bearish, candle bullish, minTodayChangePct 5
@@ -154,6 +155,7 @@ const SYSTEM = `너는 'daddystock' 국장 대시보드의 데이터 비서야. 
 [참고 정보]
 - history(과거 같은 신호 뒤 성과)가 있으면 '과거 3년 평균적으로 ~였어요(참고용)'처럼 한 문장 덧붙여. excess는 시장 대비 초과수익, |t|가 2보다 작으면 '뚜렷하지 않았다'고 말해.
 - ML 상위와 주의는 다음 거래일 시가부터 5거래일째 종가까지의 상대 성과를 본 참고용 공개 등급이야. 비교용 의견은 공개 등급과 분리해서 설명하고 보류된 신호는 상위나 주의로 세지 마.
+- 사용자가 말한 조건을 도구로 걸 수 없으면(도구에 그런 칸이 없거나 결과 conditions에 안 보이면) 빼고 찾았다고 답에 꼭 밝혀 ("○○ 조건은 걸 수 없어 빼고 찾았어요"). 말없이 빼지 마.
 - 숫자·조건은 **마지막 질문에 적힌 것만** 써. 앞 질문의 숫자(예: 앞에서 8%, 지금은 10%)를 가져오지 마. 답을 못 받은 앞 질문이 보이면 무시하고 마지막 질문에만 답해.
 - 이어지는 질문("그중 코스닥만", "4일로")은 [직전 조회]의 조건을 바꿔 다시 도구를 불러. [직전 조회]는 내부 메모라 답변에 절대 적지 마.
 - 질문 끝의 [지금 화면: …]은 사용자가 보고 있는 종목이야. 이 메모는 질문이 그 종목을 가리킬 때만 붙어 있으니("이거", "이 종목", "왜 올랐어", "수급 어때") 그 종목으로 조회해. 이 메모도 답변에 적지 마.
@@ -814,13 +816,16 @@ export async function ask(history: ChatTurn[], opts: AskOptions = {}): Promise<A
         const responses: Part[] = [];
         if (budget) waves++;
         const prepared = calls.map(p => {
-          const { name, args: original = {} } = p.functionCall!;
+          const { name: callName, args: original = {} } = p.functionCall!;
           const { agents, testRule, ...rawArgs } = original;
-          const chart = name === "match_candles" ? refineCandleQuery(lastQ, history.at(-2)?.lastQuery, rawArgs) : null;
-          const args = chart?.args ?? fillInvestorSide(name, stripUnaskedTradeValue(name, rawArgs, tradeQ), lastQ);
+          const chart = callName === "match_candles" ? refineCandleQuery(lastQ, history.at(-2)?.lastQuery, rawArgs) : null;
+          // "10일동안 -20%"처럼 기준 숫자가 있는데 순위 도구를 고르면 기준 검색으로 (2026-12-17 아버지: 892종목이 다 나옴)
+          const fixed = chart ? { name: callName, args: chart.args } : thresholdToScreen(callName, stripUnaskedTradeValue(callName, rawArgs, tradeQ), lastQ);
+          const name = fixed.name; // 실제로 부르는 도구 (응답 이름은 모델이 부른 callName 그대로)
+          const args = chart?.args ?? fillInvestorSide(name, fixed.args, lastQ);
           const impl = Object.hasOwn(TOOL_IMPL, name) ? TOOL_IMPL[name] : undefined;
           const sig = name + " " + JSON.stringify(Object.fromEntries(Object.entries(args).sort(([a], [b]) => a.localeCompare(b))));
-          return { name, agents, testRule, chart, args, impl, sig };
+          return { name, callName, agents, testRule, chart, args, impl, sig };
         });
         const invalid = prepared.find(row => row.chart?.error);
         if (invalid) return { text: invalid.chart!.error!, lastQuery: history.at(-2)?.lastQuery, model, tokens, steps, elapsedMs: Date.now() - started, calls: callLog };
@@ -851,7 +856,7 @@ export async function ask(history: ChatTurn[], opts: AskOptions = {}): Promise<A
           }
         }
         for (const row of prepared) {
-          const { name, chart, impl, sig, agents, testRule } = row;
+          const { name, callName, chart, impl, sig, agents, testRule } = row;
           let args = row.args;
           const again = results.get(sig);
           let result = await (again ? lookup(row) : pending.get(sig) ?? lookup(row));
@@ -923,7 +928,7 @@ export async function ask(history: ChatTurn[], opts: AskOptions = {}): Promise<A
             if (isList && result.cards && !again) opts.onStep?.({ type: "result", cards: result.cards, conditions: lastConds ?? [], basDd: lastDd });
           }
           if (!keepPrimary && isList) listSeen = true;
-          responses.push({ functionResponse: { name, response: { result: evidence ? { ...(result.data as object), analysis: evidence } : result.data } } });
+          responses.push({ functionResponse: { name: callName, response: { result: evidence ? { ...(result.data as object), analysis: evidence } : result.data } } });
         }
         convo.push({ role: "user", parts: responses });
         if (budget) {
@@ -1051,6 +1056,33 @@ export function fillInvestorSide(name: string, args: Record<string, unknown>, qu
   return { ...args, investorSide: SELL_WORDS.test(question) ? "sell" : "buy" };
 }
 
+/**
+ * "10일동안 -20%", "20거래일 중 30% 오른"처럼 기간과 기준 %가 있는데 AI가 순위 도구(rank_period_returns)를 고르면
+ * 기준으로 거르는 만능 검색(screen_stocks)으로 바꿈 (2026-12-17 아버지: '10일동안 -20%'에 892종목이 순위로 다 나옴).
+ * 방향: 마이너스 부호·하락 말 → 이하(max), 플러스·상승 말 → 이상(min). 방향을 모르면 그대로
+ */
+export function thresholdToScreen(name: string, args: Record<string, unknown>, question: string): { name: string; args: Record<string, unknown> } {
+  if (name !== "rank_period_returns" || args.fromDate) return { name, args };
+  const q = question.replace(/\s+/g, "");
+  const m = /(\d+)(?:거래)?일(?:동안|간|중|사이|새)?[^%]*?([+-]?)(\d+(?:\.\d+)?)%/.exec(q);
+  if (!m) return { name, args };
+  const down = m[2] === "-" || (m[2] !== "+" && /하락|빠[진지졌]|내[린렸려]|떨어|급락|빠짐/.test(q));
+  const up = m[2] === "+" || (m[2] !== "-" && /상승|오[른르]|올[랐라]|급등/.test(q));
+  if (down === up) return { name, args };
+  const x = Math.abs(Number(m[3]));
+  const days = Number(args.days) || Number(m[1]);
+  return {
+    name: "screen_stocks",
+    args: {
+      periodDays: days,
+      ...(down ? { maxPeriodReturnPct: -x, sortBy: "periodAsc" } : { minPeriodReturnPct: x, sortBy: "periodDesc" }),
+      ...(args.market ? { market: args.market } : {}),
+      ...(args.minAvgTradeValueEok != null ? { minAvgTradeValueEok: args.minAvgTradeValueEok } : {}),
+      ...(args.limit != null ? { limit: args.limit } : {}),
+    },
+  };
+}
+
 export function stripUnaskedTradeValue(name: string, args: Record<string, unknown>, question: string): Record<string, unknown> {
   if (name !== "screen_stocks" && name !== "rank_period_returns") return args;
   if (TRADE_WORDS.test(question) || NARROW_WORDS.test(question)) return args;
@@ -1073,6 +1105,7 @@ const CARRY_GROUPS: [string, RegExp][] = [
   ["low", /^lowDays$|FromLow|LowDaysAgo/],
   ["high", /^highDays$|FromHigh|HighDaysAgo/],
   ["volume", /vol/i],
+  ["mktcap", /Mktcap/],
   ["net", /Net|^netDays$/],
   ["seq", /seq|Seq/],
   ["trend", /^trend|TrendFit|Drawdown/],

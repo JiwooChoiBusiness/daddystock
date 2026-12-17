@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { __test, addDataNote, dataDateInfo, fillInvestorSide, fixDateHeader, fixFoundLine, needsLookup, stripUnaskedTradeValue, tidyAnswer, timeoutText, tradeQuestion } from "./gemini";
+import { __test, addDataNote, dataDateInfo, fillInvestorSide, fixDateHeader, fixFoundLine, needsLookup, stripUnaskedTradeValue, thresholdToScreen, tidyAnswer, timeoutText, tradeQuestion } from "./gemini";
 
 describe("Gemini 모델 자동 선택", () => {
   it("정식 Flash·Flash-Lite만 고르고 미리보기·특수 모델은 뺀다", () => {
@@ -143,5 +143,27 @@ describe("수급 방향 채우기 (2026-12-15: 가벼운 모델이 investorSide�
     const noInv = { priceDays: 2 };
     expect(fillInvestorSide("screen_stocks", noInv, "매도")).toBe(noInv);
     expect(fillInvestorSide("get_stock", a, "매도")).toBe(a);
+  });
+});
+
+describe("기준 %가 있으면 순위 말고 기준 검색 (2026-12-17 '10일동안 -20%'에 892종목)", () => {
+  it("순위 도구 → 만능 검색으로, 방향은 부호·말로", () => {
+    expect(thresholdToScreen("rank_period_returns", { days: 10, direction: "down" }, "10일동안 -20%")).toEqual({
+      name: "screen_stocks", args: { periodDays: 10, maxPeriodReturnPct: -20, sortBy: "periodAsc" },
+    });
+    expect(thresholdToScreen("rank_period_returns", { days: 20, direction: "down", market: "KOSDAQ" }, "20일 동안 30% 하락한 곳")).toEqual({
+      name: "screen_stocks", args: { periodDays: 20, maxPeriodReturnPct: -30, sortBy: "periodAsc", market: "KOSDAQ" },
+    });
+    expect(thresholdToScreen("rank_period_returns", { days: 5 }, "5거래일 중 15% 오른 종목")).toEqual({
+      name: "screen_stocks", args: { periodDays: 5, minPeriodReturnPct: 15, sortBy: "periodDesc" },
+    });
+    expect(thresholdToScreen("rank_period_returns", { days: 20, minAvgTradeValueEok: 50 }, "20일동안 -20%이고 거래대금 50억").args).toMatchObject({ minAvgTradeValueEok: 50, maxPeriodReturnPct: -20 });
+  });
+  it("기준 숫자·방향이 없거나 다른 도구면 그대로", () => {
+    const keep = { days: 10, direction: "down" };
+    expect(thresholdToScreen("rank_period_returns", keep, "10일 동안 가장 많이 내린 종목")).toEqual({ name: "rank_period_returns", args: keep });
+    expect(thresholdToScreen("rank_period_returns", keep, "10일 동안 20% 움직인 종목")).toEqual({ name: "rank_period_returns", args: keep });
+    expect(thresholdToScreen("rank_period_returns", { fromDate: "2026-11-01" }, "11월부터 -20%").name).toBe("rank_period_returns");
+    expect(thresholdToScreen("screen_stocks", keep, "10일동안 -20%")).toEqual({ name: "screen_stocks", args: keep });
   });
 });

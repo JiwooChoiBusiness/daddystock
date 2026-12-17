@@ -33,6 +33,20 @@ describe("데이터 비서 도구", () => {
     expect((r3.data as Data).stats.count).toBe(1);
   });
 
+  it("만능 검색: 시가총액 조건 (억 단위, 조건 문구), 시가총액 자료 없으면 못 걸었다고 알림", async () => {
+    const cap = (code: string, mktcap?: number) => ({ ...days.at(-1)!.rows.find((r) => r.code === code)!, mktcap });
+    const capCtx: Ctx = { ...ctx, days: [...days.slice(0, -1), { ...days.at(-1)!, rows: [cap("005930", 5e14), cap("000660", 8e10), cap("035420", 2e11)] }] };
+    const r = (await TOOL_IMPL.screen_stocks(capCtx, { minMktcapEok: 1000 })).data as Data & { conditions: string[] };
+    expect(r.top.rows.map((x) => x[0]).sort()).toEqual(["NAVER", "삼성전자"]); // SK하이닉스 800억은 빠짐
+    expect(r.conditions).toContain("시가총액 1,000억 이상");
+    const both = (await TOOL_IMPL.screen_stocks(capCtx, { minMktcapEok: 1000, maxMktcapEok: 10000 })).data as Data & { conditions: string[] };
+    expect(both.top.rows.map((x) => x[0])).toEqual(["NAVER"]);
+    expect(both.conditions).toContain("시가총액 1,000억 ~ 1조");
+    const none = (await TOOL_IMPL.screen_stocks(ctx, { minMktcapEok: 1000 })).data as Data & { conditions: string[]; dataNotes?: string[] };
+    expect(none.dataNotes?.join(" ")).toContain("시가총액 조건은 걸지 못했어요");
+    expect(TOOL_DECLS.find((d) => d.name === "screen_stocks")!.parameters.properties).toHaveProperty("minMktcapEok");
+  });
+
   it("만능 검색: 가격 3일 연속 상승 AND 외국인 3일 연속 순매수", async () => {
     const r = (await TOOL_IMPL.screen_stocks(ctx, { priceDirection: "up", priceDays: 3, investor: "foreign", investorSide: "buy", investorDays: 3 })).data as Data;
     expect(r.top.rows.map((x) => x[0])).toEqual(["삼성전자"]);
