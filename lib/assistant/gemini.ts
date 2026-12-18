@@ -1040,7 +1040,8 @@ export function fixLowHighDays(name: string, args: Record<string, unknown>, ques
 
 const TRADE_KEYS = ["minTradeValueEok", "minAvgTradeValueEok"] as const;
 // '거래대금'을 말한 질문만 — '2거래일', '거래량 3배', '외국인 순매수 10억'은 거래대금 제한이 아님 (질문 해석 원칙)
-const TRADE_WORDS = /거래\s*대금|대금|거래액|거래가?\s*(많|적|활발|큰|크)|활발|유동성/;
+// '거래대그이·거래대굼'처럼 잘못 친 것도 (2026-12-18: 아버지 '거래대그이 100억'에 AI가 붙인 조건을 서버가 빼서 58종목 + 답 글은 '100억 이상'이라 함)
+const TRADE_WORDS = /거래\s*대\s*[금그굼긍김]|대금|거래액|거래가?\s*(많|적|활발|큰|크)|활발|유동성/;
 const NARROW_WORDS = /그\s?중|이\s?중|여기서|거기서|그 결과|위 결과|이 종목들/;
 
 const AFFIRM = /^(네|넵|예|응|어|그래|좋아|ㅇㅇ|ㅇㅋ|오케이|ok|부탁|해\s?줘|그렇게|붙여)/i;

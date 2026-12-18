@@ -71,6 +71,8 @@ describe("묻지 않은 거래대금 조건 빼기 (2026-12-12 평가 기록)", 
   it("거래대금을 말했거나 앞 결과를 좁히는 질문이면 그대로", () => {
     expect(stripUnaskedTradeValue("screen_stocks", args, "3~10% 연속상승 하고 거래대금이 10억")).toBe(args);
     expect(stripUnaskedTradeValue("screen_stocks", args, "그중 코스닥만")).toBe(args);
+    expect(stripUnaskedTradeValue("screen_stocks", args, "4%갭 상승  하고  거래대그이 100억 이상")).toBe(args); // 잘못 친 '거래대금'
+    expect(stripUnaskedTradeValue("screen_stocks", args, "거래 대굼 50억")).toBe(args);
     expect(stripUnaskedTradeValue("find_streak_movers", args, "아무 질문")).toBe(args);
     expect(stripUnaskedTradeValue("screen_stocks", args, "거래가 많은 종목 중 고가에서 5% 하락")).toBe(args);
   });
