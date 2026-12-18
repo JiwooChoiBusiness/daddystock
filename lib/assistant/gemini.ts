@@ -128,6 +128,7 @@ const SYSTEM = `너는 'daddystock' 국장 대시보드의 데이터 비서야. 
   · "평균 거래량보다 5~9배" → volumeBasis volume, minVolRatio 5, maxVolRatio 9 (거래대금이면 volumeBasis value)
   · "3일 연속 하락하고 거래량이 감소" → priorDownStreak 3 또는 priceDirection down·priceDays 3 + volumeDownDays 3
   · "외국인과 기관이 동시에 100억 이상 순매수" → minForeignNetEok 100, minInstNetEok 100 (기간 합이면 netDays) · "외국인+기관 합이 100억" → minForeignInstNetEok 100
+  · "어제 5% 갭상승한 종목"·"그저께 거래대금 100억 넘은 종목"처럼 조건 전체를 지난날 기준으로 보면 asOfDate에 그 달력 날짜(오늘 날짜에서 계산, YYYY-MM-DD). 그날이 최신 마감일과 같으면 안 넣어도 돼. "어제 음봉 오늘 양봉"처럼 날짜별 모양은 asOfDate 말고 봉 순서 조건
   · "10일동안 -20%"·"20일 동안 20% 하락" → periodDays 10(20), maxPeriodReturnPct -20 (기준 %가 있으면 순위 rank_period_returns가 아니라 이것. 순위는 '가장 많이 오른·내린'처럼 기준 없이 줄 세울 때만) · "시가총액 1천억 이상" → minMktcapEok 1000 (1조는 10000)
   · "20일 동안 3~5% 상승" → periodDays 20, minPeriodReturnPct 3, maxPeriodReturnPct 5 · "2일 동안 5~10% 상승"(합쳐서) → periodDays 2, minPeriodReturnPct 5, maxPeriodReturnPct 10 (짧은 기간도 periodDays. '매일'·'연속으로 각각'이라고 할 때만 changeSeq)
   · "저점에서 10% 상승"·"바닥에서 10% 오른" → minFromLowPct 10 (기간을 안 말하면 lowDays 20, 답에서 '최근 20거래일 최저가 기준'이라고 밝혀) · "6개월 저점에서 5% 안쪽" → lowDays 120, maxFromLowPct 5 (기간 수익률·아랫꼬리와 다름)
@@ -822,7 +823,7 @@ export async function ask(history: ChatTurn[], opts: AskOptions = {}): Promise<A
           // "10일동안 -20%"처럼 기준 숫자가 있는데 순위 도구를 고르면 기준 검색으로 (2026-12-17 아버지: 892종목이 다 나옴)
           const fixed = chart ? { name: callName, args: chart.args } : thresholdToScreen(callName, stripUnaskedTradeValue(callName, rawArgs, tradeQ), lastQ);
           const name = fixed.name; // 실제로 부르는 도구 (응답 이름은 모델이 부른 callName 그대로)
-          const args = chart?.args ?? fillInvestorSide(name, fixed.args, lastQ);
+          const args = chart?.args ?? fixLowHighDays(name, fillInvestorSide(name, fixed.args, lastQ), lastQ);
           const impl = Object.hasOwn(TOOL_IMPL, name) ? TOOL_IMPL[name] : undefined;
           const sig = name + " " + JSON.stringify(Object.fromEntries(Object.entries(args).sort(([a], [b]) => a.localeCompare(b))));
           return { name, callName, agents, testRule, chart, args, impl, sig };
@@ -1000,8 +1001,41 @@ const NUMBERS = /\d[\d,.]*\s*(%|개|원|억|조|배)/;
 
 /** 데이터 질문에 조회 없이 숫자 답을 내려는지 — 인사·사용법·되묻기(숫자 없음)는 통과 */
 export function needsLookup(question: string, answer: string, toolCalls: number): boolean {
-  const asking = /[?？]\s*$/.test(answer.trim()); // 선택지를 담아 되묻는 답
+  const t = answer.trim();
+  // 선택지를 담아 되묻는 답은 통과. 다만 끝 질문 앞에 결과 숫자(18개·12.24%·1,482억)가 있으면 지어낸 결과에 질문만 붙인 것
+  // (2026-12-17 22:47 아버지 '4%갭 상승 하고 거래대그이 100억 이상': 조회 없이 "총 18개…다시 찾아볼까요?" — 실제는 36개)
+  const body = t.replace(/[^\n.!?。]*[?？]\s*$/, "");
+  const asking = /[?？]\s*$/.test(t) && !NUMBERS.test(body);
   return toolCalls === 0 && !asking && DATA_WORDS.test(question) && NUMBERS.test(answer);
+}
+
+/**
+ * "120일중 저점", "6개월 중 최저", "60거래일 중 고점"인데 AI가 기간을 빼거나 1처럼 엉뚱하게 넣으면 질문의 기간으로 (2026-12-18 17:52 아버지:
+ * '120일중 저점이고 거래대금 100억 이상'을 lowestInDays 1 + lowDays 120으로 → '최근 2거래일 중 최저' 85종목).
+ * '저점에서 10% 오른'처럼 저점 대비(FromLow) 조건이면 건드리지 않음
+ */
+export function fixLowHighDays(name: string, args: Record<string, unknown>, question: string): Record<string, unknown> {
+  if (name !== "screen_stocks") return args;
+  const q = question.replace(/\s+/g, "");
+  const out = { ...args };
+  const rules: [key: "lowestInDays" | "highestInDays", words: string, relative: RegExp, from: RegExp][] = [
+    ["lowestInDays", "저점|최저|바닥|신저", /FromLow/, /(?:저점|바닥|최저가?)(?:에서|대비|보다)/],
+    ["highestInDays", "고점|최고|신고", /FromHigh/, /(?:고점|최고가?)(?:에서|대비|보다)/],
+  ];
+  for (const [key, words, relative, from] of rules) {
+    if (Object.keys(out).some((k) => relative.test(k)) || from.test(q)) continue;
+    const m = new RegExp(`(\\d+)(거래일|일|개월|달|주)(?:중|동안|간|기간|사이|내|안)?[^\\d]{0,6}?(?:${words})`).exec(q);
+    if (!m) continue;
+    const n = Number(m[1]) * (m[2] === "개월" || m[2] === "달" ? 21 : m[2] === "주" ? 5 : 1);
+    const cur = Number(out[key]);
+    if (n >= 2 && !(Number.isFinite(cur) && cur >= 2)) {
+      out[key] = n;
+      // 저점 대비 % 조건 없이 붙은 저점 기간(lowDays/highDays)은 뜻이 없어 뺌
+      const extra = key === "lowestInDays" ? "lowDays" : "highDays";
+      if (out[extra] != null) delete out[extra];
+    }
+  }
+  return out;
 }
 
 const TRADE_KEYS = ["minTradeValueEok", "minAvgTradeValueEok"] as const;
@@ -1106,6 +1140,7 @@ const CARRY_GROUPS: [string, RegExp][] = [
   ["high", /^highDays$|FromHigh|HighDaysAgo/],
   ["volume", /vol/i],
   ["mktcap", /Mktcap/],
+  ["asOf", /^asOfDate$/],
   ["net", /Net|^netDays$/],
   ["seq", /seq|Seq/],
   ["trend", /^trend|TrendFit|Drawdown/],

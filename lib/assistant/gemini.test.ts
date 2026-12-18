@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { __test, addDataNote, dataDateInfo, fillInvestorSide, fixDateHeader, fixFoundLine, needsLookup, stripUnaskedTradeValue, thresholdToScreen, tidyAnswer, timeoutText, tradeQuestion } from "./gemini";
+import { __test, addDataNote, dataDateInfo, fillInvestorSide, fixLowHighDays, fixDateHeader, fixFoundLine, needsLookup, stripUnaskedTradeValue, thresholdToScreen, tidyAnswer, timeoutText, tradeQuestion } from "./gemini";
 
 describe("Gemini 모델 자동 선택", () => {
   it("정식 Flash·Flash-Lite만 고르고 미리보기·특수 모델은 뺀다", () => {
@@ -165,5 +165,33 @@ describe("기준 %가 있으면 순위 말고 기준 검색 (2026-12-17 '10일�
     expect(thresholdToScreen("rank_period_returns", keep, "10일 동안 20% 움직인 종목")).toEqual({ name: "rank_period_returns", args: keep });
     expect(thresholdToScreen("rank_period_returns", { fromDate: "2026-11-01" }, "11월부터 -20%").name).toBe("rank_period_returns");
     expect(thresholdToScreen("screen_stocks", keep, "10일동안 -20%")).toEqual({ name: "screen_stocks", args: keep });
+  });
+});
+
+describe("조회 없이 지어낸 답 막기 (2026-12-17 22:47 '총 18개…다시 찾아볼까요?')", () => {
+  it("물음표로 끝나도 그 앞에 결과 숫자가 있으면 조회부터", () => {
+    const made = "12월 17일 마감 기준\n\n오늘 시가 갭이 4% 이상 벌어지고 거래대금이 100억 원을 넘은 종목은 총 18개예요.\n- **아이진** (0.64% 상승 마감, 거래대금 1,482억 원)\n\n거래대금 조건이 다소 높을 수 있으니, 원하시면 기준을 낮춰서 다시 찾아볼까요?";
+    expect(needsLookup("4%갭 상승  하고  거래대그이 100억 이상", made, 0)).toBe(true);
+  });
+  it("결과 없이 되묻기만 하면(숫자가 질문 안에만 있어도) 그대로", () => {
+    expect(needsLookup("갭상승 종목", "3%와 5% 중 어느 기준으로 찾을까요?", 0)).toBe(false);
+    expect(needsLookup("연속 상승 종목", "며칠 연속인지 알려 주시겠어요?", 0)).toBe(false);
+  });
+});
+
+describe("N일·N개월 중 저점/고점 기간 바로잡기 (2026-12-18 17:52 '120일중 저점'이 2거래일 중 최저로)", () => {
+  it("기간이 없거나 2 미만이면 질문의 기간으로, 뜻 없는 lowDays는 뺌", () => {
+    expect(fixLowHighDays("screen_stocks", { lowestInDays: 1, minAvgTradeValueEok: 100, lowDays: 120 }, "120일중 저점이고  거래대금 100억 이상"))
+      .toEqual({ lowestInDays: 120, minAvgTradeValueEok: 100 });
+    expect(fixLowHighDays("screen_stocks", { minTradeValueEok: 100 }, "6개월기간 동안 저점이고 거래대금이 100억원")).toEqual({ minTradeValueEok: 100, lowestInDays: 126 });
+    expect(fixLowHighDays("screen_stocks", {}, "60거래일 중 최고가인 종목")).toEqual({ highestInDays: 60 });
+  });
+  it("이미 맞게 넣었거나, 저점 대비(저점에서 X%)거나, 다른 도구면 그대로", () => {
+    const ok = { lowestInDays: 125, minTradeValueEok: 100 };
+    expect(fixLowHighDays("screen_stocks", ok, "6개월중 저점인 종목")).toEqual(ok);
+    const fromLow = { minFromLowPct: 10, lowDays: 20 };
+    expect(fixLowHighDays("screen_stocks", fromLow, "20일중 저점에서 10% 오른 종목")).toEqual(fromLow);
+    expect(fixLowHighDays("screen_stocks", {}, "20일 저점 대비 5% 안쪽")).toEqual({});
+    expect(fixLowHighDays("rank_period_returns", { days: 20 }, "20일중 저점")).toEqual({ days: 20 });
   });
 });

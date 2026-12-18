@@ -440,9 +440,61 @@ export function withPriorEnd(a: Record<string, unknown>): Record<string, unknown
   return m >= 2 ? { ...a, priorEndDaysAgo: Math.min(20, m) } : a;
 }
 
+/** 지난 거래일 기준에선 못 쓰는 조건 (매일 최신 날짜로만 미리 계산해 두는 지표·ML 등급) */
+const LATEST_ONLY: [string, string][] = [
+  ["aboveMa", "이평선"], ["belowMa", "이평선"], ["minRsi", "RSI"], ["maxRsi", "RSI"], ["minVolumeRatio", "거래량 배수"],
+  ["near52wHighPct", "52주 최고가"], ["newHigh52w", "52주 신고가"], ["newLow52w", "52주 신저가"], ["ml", "ML 등급"],
+];
+
+/**
+ * 만능 검색을 지난 거래일(asOf, 휴장이면 그 전 거래일)을 '오늘'로 놓고 다시 실행. 시세·수급·긴 이력을 그날까지로 자른 문맥에서 같은 검색.
+ * 그날 기준으로 못 구하는 조건(이평선·RSI·52주·ML)이 있으면 지어내지 않고 오류로 알림
+ */
+async function screenAsOf(ctx: Ctx, input: Record<string, unknown>, asOf: string): Promise<ToolResult> {
+  const { asOfDate: _drop, ...rest } = input;
+  void _drop;
+  const blocked = [...new Set(LATEST_ONLY.filter(([k]) => rest[k] != null && rest[k] !== false && rest[k] !== "any").map(([, label]) => label))];
+  if (blocked.length) return { data: { error: `지난 날짜 기준으로는 ${blocked.join("·")} 조건을 쓸 수 없어요 (최신 마감일 기준으로만 계산해 둬요)` } };
+  const need = Math.max(ctx.days.length, 2);
+  const days = ctx.daysUntil ? await ctx.daysUntil(need, asOf) : ctx.days.filter((d) => d.basDd <= asOf);
+  const target = days.at(-1)?.basDd;
+  if (!target) return { data: { error: `${Number(asOf.slice(4, 6))}/${Number(asOf.slice(6))} 이전 시세 자료가 없어요` } };
+  const flows = ctx.flowsUntil ? await ctx.flowsUntil(ctx.flows.length, target) : ctx.flows.filter((f) => f.basDd <= target);
+  const until = (end?: string) => (end && end < target ? end : target);
+  const shifted: Ctx = {
+    ...ctx,
+    days,
+    flows,
+    ml: null,
+    derived: undefined,
+    longDays: ctx.daysUntil ? (n = 30) => ctx.daysUntil!(n, target) : undefined,
+    daysUntil: ctx.daysUntil ? (n, end) => ctx.daysUntil!(n, until(end)) : undefined,
+    flowsUntil: ctx.flowsUntil ? (n, end) => ctx.flowsUntil!(n, until(end)) : undefined,
+  };
+  const r = await screen(shifted, rest);
+  const data = r.data as Record<string, unknown>;
+  if (data?.error) return r;
+  const label = `${Number(target.slice(4, 6))}/${Number(target.slice(6))}`;
+  const conds = Array.isArray(data.conditions) ? (data.conditions as string[]).filter((c) => c !== "조건 없음 (전체)") : [];
+  return {
+    ...r,
+    data: {
+      ...data,
+      basDd: target,
+      asOf: target,
+      conditions: [`${label} 장 기준 (지난 거래일)`, ...conds],
+      note: [typeof data.note === "string" ? data.note : "", `표·카드의 '오늘'은 ${label} 장이에요`].filter(Boolean).join(". "),
+    },
+  };
+}
+
 /** 여러 조건을 겹쳐 거르는 만능 검색 (모든 조건 AND) */
 /** 만능 검색: 모든 조건을 AND로 겹치고, 어떤 지표로든 정렬 (AI는 조건만 정하고 계산은 여기서) */
 async function screen(ctx: Ctx, input: Record<string, unknown>): Promise<ToolResult> {
+  // 지난 거래일 기준 ("어제 5% 갭상승한 종목" — 2026-12-17 아버지: 도구에 날짜가 없어 오늘 기준으로 대신 찾음)
+  const asOf = toDd(input.asOfDate);
+  const lastDd = latest(ctx);
+  if (asOf && lastDd && asOf < lastDd) return screenAsOf(ctx, input, asOf);
   const a = fixScreenArgs(input);
   const last = (ctx.days.at(-1)?.rows ?? []).filter(isIndividualStock);
   let codes = new Set(last.filter((r) => inMarket(r.market, a.market) && mlOk(ctx, r.code, a.ml)).map((r) => r.code));
@@ -1339,6 +1391,7 @@ export const TOOL_DECLS = [
         minAvgTradeValueEok: S("INTEGER", "기간 평균 일 거래대금 최소 (억)"),
         minTradeValueEok: I,
         minMktcapEok: S("INTEGER", "시가총액 최소 (억; 1천억=1000, 1조=10000)"),
+        asOfDate: S("STRING", "지난 거래일 기준으로 찾기 YYYY-MM-DD ('어제 5% 갭상승한 종목'처럼 조건 전체를 그날 기준으로, 휴장이면 그 전 거래일). '어제 음봉 오늘 양봉'처럼 날짜별 모양엔 쓰지 마"),
         maxMktcapEok: S("INTEGER", "시가총액 최대 (억)"),
         todayChange: S("STRING", "오늘 상승/하락만", { enum: ["up", "down"] }),
         minTodayChangePct: N,

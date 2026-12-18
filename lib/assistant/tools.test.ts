@@ -47,6 +47,23 @@ describe("데이터 비서 도구", () => {
     expect(TOOL_DECLS.find((d) => d.name === "screen_stocks")!.parameters.properties).toHaveProperty("minMktcapEok");
   });
 
+  it("만능 검색: 지난 거래일 기준 (asOfDate, 휴장이면 그 전 거래일), 그날 못 구하는 조건은 오류", async () => {
+    type D = Data & { conditions: string[]; basDd: string; note?: string; error?: string };
+    const y = (await TOOL_IMPL.screen_stocks(ctx, { asOfDate: "2026-11-27", todayChange: "up" })).data as D;
+    expect(y.top.rows.map((x) => x[0]).sort()).toEqual(["SK하이닉스", "삼성전자"]); // 11/27 등락: 삼성 +2, SK +2, NAVER -2
+    expect(y.basDd).toBe("20261127");
+    expect(y.conditions[0]).toBe("11/27 장 기준 (지난 거래일)");
+    expect(y.note).toContain("'오늘'은 11/27 장");
+    const weekend = (await TOOL_IMPL.screen_stocks(ctx, { asOfDate: "2026-11-29", todayChange: "down" })).data as D;
+    expect(weekend.basDd).toBe("20261127"); // 일요일 → 그 전 거래일
+    expect(weekend.top.rows.map((x) => x[0])).toEqual(["NAVER"]);
+    const same = (await TOOL_IMPL.screen_stocks(ctx, { asOfDate: "2026-11-30", todayChange: "up" })).data as D;
+    expect(same.basDd).toBe("20261130");
+    expect(same.conditions[0]).not.toContain("지난 거래일");
+    const blocked = (await TOOL_IMPL.screen_stocks(ctx, { asOfDate: "2026-11-27", aboveMa: 20, ml: "top" })).data as D;
+    expect(blocked.error).toContain("이평선·ML 등급 조건을 쓸 수 없어요");
+  });
+
   it("만능 검색: 가격 3일 연속 상승 AND 외국인 3일 연속 순매수", async () => {
     const r = (await TOOL_IMPL.screen_stocks(ctx, { priceDirection: "up", priceDays: 3, investor: "foreign", investorSide: "buy", investorDays: 3 })).data as Data;
     expect(r.top.rows.map((x) => x[0])).toEqual(["삼성전자"]);
