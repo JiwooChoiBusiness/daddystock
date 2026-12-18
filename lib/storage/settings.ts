@@ -13,7 +13,8 @@ export interface SignalFilter {
 
 export interface DashSettings {
   maLines: MaConfig[];
-  indicators: { rsi: boolean; macd: boolean; disparity: boolean };
+  /** boll 볼린저(3일·3표준편차, 가격 칸 선) · obv OBV 칸(MACD 위) — 2026-12-18 추가, 기본 켜짐 */
+  indicators: { rsi: boolean; macd: boolean; disparity: boolean; boll: boolean; obv: boolean };
   /** 이격도 기준 MA 기간 */
   disparityBase: number;
   signal: SignalFilter;
@@ -24,15 +25,18 @@ export interface DashSettings {
   mlOverlay: boolean;
 }
 
-export const CHART_BARS_OPTIONS = [20, 40, 60, 120] as const;
+/** 처음 보이는 봉 개수: 직접 입력 (2026-12-18 — 20·40·60·120 중 고르던 것), 범위 */
+export const CHART_BARS_MIN = 5;
+export const CHART_BARS_MAX = 250;
+export const clampChartBars = (n: number) => Math.max(CHART_BARS_MIN, Math.min(CHART_BARS_MAX, Math.round(n)));
 
 export const DEFAULT_SETTINGS: DashSettings = {
   maLines: MA_PRESETS[0].lines,
-  indicators: { rsi: true, macd: true, disparity: false },
+  indicators: { rsi: true, macd: true, disparity: false, boll: true, obv: true },
   disparityBase: 20,
   signal: { confirmBars: 1, minGapPct: 0.1 },
   theme: "dark",
-  chartBars: 20,
+  chartBars: 40, // 안 정한 사람 기본 (2026-12-18: 20 → 40)
   mlOverlay: false,
 };
 
@@ -46,6 +50,7 @@ export function mergeSettings(stored: Partial<DashSettings>): DashSettings {
     ...stored,
     indicators: { ...DEFAULT_SETTINGS.indicators, ...stored.indicators },
     signal: { ...DEFAULT_SETTINGS.signal, ...stored.signal },
+    chartBars: typeof stored.chartBars === "number" && Number.isFinite(stored.chartBars) ? clampChartBars(stored.chartBars) : DEFAULT_SETTINGS.chartBars,
   };
 }
 

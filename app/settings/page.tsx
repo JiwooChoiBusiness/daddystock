@@ -6,7 +6,9 @@ import KakaoSection from "@/components/settings/KakaoSection";
 import AdminLogs from "@/components/settings/AdminLogs";
 import { useStorageValue } from "@/lib/hooks/useStorage";
 import {
-  CHART_BARS_OPTIONS,
+  CHART_BARS_MAX,
+  CHART_BARS_MIN,
+  clampChartBars,
   EMPTY_STORED_SETTINGS,
   SETTINGS_KEY,
   mergeSettings,
@@ -85,7 +87,8 @@ function sanitizeImport(payload: unknown): {
     }
     if (s.indicators && typeof s.indicators === "object") {
       const i = s.indicators as Record<string, unknown>;
-      st.indicators = { rsi: !!i.rsi, macd: !!i.macd, disparity: !!i.disparity };
+      // 볼린저·OBV는 2026-12-18 추가 — 예전 백업 파일엔 없으니 없으면 켜짐(기본값)
+      st.indicators = { rsi: !!i.rsi, macd: !!i.macd, disparity: !!i.disparity, boll: i.boll === undefined ? true : !!i.boll, obv: i.obv === undefined ? true : !!i.obv };
     }
     if (typeof s.disparityBase === "number") {
       st.disparityBase = Math.max(5, Math.min(120, Math.round(s.disparityBase)));
@@ -100,8 +103,8 @@ function sanitizeImport(payload: unknown): {
       }
     }
     if (s.theme === "dark" || s.theme === "light") st.theme = s.theme;
-    if (typeof s.chartBars === "number" && (CHART_BARS_OPTIONS as readonly number[]).includes(s.chartBars)) {
-      st.chartBars = s.chartBars;
+    if (typeof s.chartBars === "number" && Number.isFinite(s.chartBars)) {
+      st.chartBars = clampChartBars(s.chartBars);
     }
     out.settings = st;
   }
@@ -257,19 +260,8 @@ export default function SettingsPage() {
         <div className="mt-2 rounded-2xl bg-surface p-4">
           <div className="text-[15px]">처음 보이는 봉 개수</div>
           <p className="mt-0.5 text-[12px] text-tertiary">종목 차트를 열면 최근 봉이 이만큼 확대돼 보여요 · 손가락으로 밀거나 오므려 더 볼 수 있어요</p>
-          <div className="mt-3 flex gap-1 rounded-xl bg-base p-1">
-            {CHART_BARS_OPTIONS.map((n) => (
-              <button
-                key={n}
-                onClick={() => update({ chartBars: n })}
-                className={`h-9 flex-1 rounded-lg text-[14px] font-semibold ${
-                  settings.chartBars === n ? "bg-fill text-primary" : "text-tertiary"
-                }`}
-              >
-                {n}개
-              </button>
-            ))}
-          </div>
+          {/* 직접 입력 (2026-12-18 — 20·40·60·120 중 고르던 것). 입력을 마치면(바깥 누르기·완료) 저장 */}
+          <ChartBarsInput key={settings.chartBars} value={settings.chartBars} onSave={(n) => update({ chartBars: n })} />
         </div>
       </section>
 
@@ -387,5 +379,37 @@ export default function SettingsPage() {
         </div>
       )}
     </main>
+  );
+}
+
+/** 처음 보이는 봉 개수 입력: 숫자만, 범위 밖이면 끝값으로, 비우면 원래대로 */
+function ChartBarsInput({ value, onSave }: { value: number; onSave: (n: number) => void }) {
+  const [draft, setDraft] = useState(String(value));
+  const commit = () => {
+    const n = Number(draft);
+    if (!draft.trim() || !Number.isFinite(n)) return setDraft(String(value));
+    const v = clampChartBars(n);
+    setDraft(String(v));
+    if (v !== value) onSave(v);
+  };
+  return (
+    <div className="mt-3 flex items-center gap-2">
+      <input
+        type="number"
+        inputMode="numeric"
+        min={CHART_BARS_MIN}
+        max={CHART_BARS_MAX}
+        value={draft}
+        onChange={(e) => setDraft(e.target.value.replace(/[^0-9]/g, ""))}
+        onBlur={commit}
+        onKeyDown={(e) => e.key === "Enter" && (e.currentTarget as HTMLInputElement).blur()}
+        aria-label="처음 보이는 봉 개수"
+        className="tabular h-11 w-24 rounded-xl bg-base px-3 text-right text-[16px] font-semibold text-primary outline-none"
+      />
+      <span className="text-[15px] text-primary">개</span>
+      <span className="ml-auto text-[12px] text-tertiary">
+        {CHART_BARS_MIN}~{CHART_BARS_MAX}개 · 기본 40개
+      </span>
+    </div>
   );
 }

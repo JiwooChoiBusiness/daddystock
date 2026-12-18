@@ -20,7 +20,7 @@ import {
   type UTCTimestamp,
 } from "lightweight-charts";
 import type { Candle, Interval, MaConfig, Series, Signal } from "@/lib/types";
-import type { MacdResult } from "@/lib/indicators";
+import { crossings, type BollingerResult, type MacdResult, type ObvResult } from "@/lib/indicators";
 import { INTERVAL_SPECS } from "@/lib/yahoo/limits";
 import { MA_PALETTE } from "@/lib/presets";
 import { signalKey, signalsToMarkers } from "./markers";
@@ -45,6 +45,10 @@ export interface ChartIndicators {
   rsi?: Series;
   macd?: MacdResult;
   disparity?: Series;
+  /** 볼린저밴드 (가격 칸 선 3개, 2026-12-18) */
+  boll?: BollingerResult;
+  /** OBV 14일 평균 + 9일 시그널 (MACD 위 칸, 2026-12-18) */
+  obv?: ObvResult;
 }
 
 export interface StockChartApi {
@@ -77,6 +81,8 @@ interface StockChartProps {
   initialBars: number;
   /** [ML] 5거래일 뒤 전망: 상위(1)·주의(-1)와 그쪽 '보통 가격' — 마지막 봉 오른쪽 5영업일에 연한 가로 띠 */
   mlHint?: { dir: 1 | -1; price: number } | null;
+  /** 상장주식수 — KRX 자료가 없는 날 시가총액을 '약'으로 (정보 상자) */
+  shares?: number;
 }
 
 export const VOLUME_PANE_HEIGHT = 80;
@@ -88,6 +94,28 @@ const DOWN_ALPHA = "rgba(52, 133, 250, 0.4)";
 function cssVar(name: string): string {
   return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 }
+
+const isLight = () => document.documentElement.dataset.theme === "light";
+/** OBV 두 선: 서로 반대되는 색 (하늘 ↔ 주황), 라이트 모드는 진하게 */
+const obvColors = () => (isLight() ? { line: "#0284C7", signal: "#EA580C" } : { line: "#38BDF8", signal: "#FB923C" });
+
+/** 두 선이 엇갈린 봉에 화살표 (아래→위 ▲ 빨강·아래쪽, 위→아래 ▼ 파랑·위쪽) — MACD·OBV 칸 (2026-12-18) */
+function crossMarkers(candles: Candle[], a: Series, b: Series, gmtoffset: number) {
+  const gc = cssVar("--signal-gc"), dc = cssVar("--signal-dc");
+  return crossings(a, b).map(({ index, dir }) => ({
+    time: (candles[index].time + gmtoffset) as UTCTimestamp,
+    position: dir === "up" ? ("belowBar" as const) : ("aboveBar" as const),
+    shape: dir === "up" ? ("arrowUp" as const) : ("arrowDown" as const),
+    color: dir === "up" ? gc : dc,
+    size: 0.7,
+  }));
+}
+
+const eokText = (won: number) => {
+  const eok = won / 1e8;
+  return eok >= 10000 ? `${(eok / 10000).toLocaleString("ko-KR", { maximumFractionDigits: 1 })}조` : `${Math.round(eok).toLocaleString("ko-KR")}억`;
+};
+const WEEK = "일월화수목금토";
 
 /** 시리즈 값과 캔들 시각을 짝지어 null 워밍업 구간 제거 */
 function lineData(candles: Candle[], series: Series, gmtoffset: number) {
@@ -117,8 +145,19 @@ export default function StockChart({
   candleHeight,
   initialBars,
   mlHint,
+  shares,
 }: StockChartProps) {
   const containerRef = useRef<HTMLDivElement>(null);
+  const infoRef = useRef<HTMLDivElement>(null);
+  // 정보 상자(차트를 누른 봉의 시·고·저·종·거래대금·시가총액)가 읽는 최신 값 — 십자선 콜백은 마운트 때 한 번만 등록
+  const infoDataRef = useRef<{ candles: Candle[]; byTime: Map<number, number>; gmtoffset: number; interval: Interval; currency: string; shares?: number }>({
+    candles: [], byTime: new Map(), gmtoffset: 0, interval: "1d", currency: "KRW",
+  });
+  const obvLineRef = useRef<ISeriesApi<"Line"> | null>(null);
+  const obvSignalRef = useRef<ISeriesApi<"Line"> | null>(null);
+  const obvMarkersRef = useRef<ISeriesMarkersPluginApi<UTCTimestamp> | null>(null);
+  const macdMarkersRef = useRef<ISeriesMarkersPluginApi<UTCTimestamp> | null>(null);
+  const bollRefs = useRef<ISeriesApi<"Line">[]>([]);
   const chartRef = useRef<IChartApi | null>(null);
   const candleSeriesRef = useRef<ISeriesApi<"Candlestick"> | null>(null);
   const volumeSeriesRef = useRef<ISeriesApi<"Histogram"> | null>(null);
@@ -146,6 +185,7 @@ export default function StockChart({
 
   const hasRsi = !!indicators.rsi;
   const hasMacd = !!indicators.macd;
+  const hasObv = !!indicators.obv;
   const hasDisparity = !!indicators.disparity;
 
   // 차트 + pane 구성 생성 (리마운트 시에만 실행)
@@ -204,6 +244,23 @@ export default function StockChart({
       heights.push(INDICATOR_PANE_HEIGHT);
       pane++;
     }
+    // OBV: MACD 바로 위 칸 (14일 평균 + 9일 시그널, 반대되는 색)
+    if (hasObv) {
+      const oc = obvColors();
+      obvLineRef.current = chart.addSeries(
+        LineSeries,
+        { color: oc.line, lineWidth: 1, priceLineVisible: false, lastValueVisible: false, priceFormat: { type: "volume" } },
+        pane
+      );
+      obvSignalRef.current = chart.addSeries(
+        LineSeries,
+        { color: oc.signal, lineWidth: 1, priceLineVisible: false, lastValueVisible: false, priceFormat: { type: "volume" } },
+        pane
+      );
+      obvMarkersRef.current = createSeriesMarkers(obvLineRef.current) as ISeriesMarkersPluginApi<UTCTimestamp>;
+      heights.push(INDICATOR_PANE_HEIGHT);
+      pane++;
+    }
     if (hasMacd) {
       macdHistRef.current = chart.addSeries(
         HistogramSeries,
@@ -212,14 +269,15 @@ export default function StockChart({
       );
       macdLineRef.current = chart.addSeries(
         LineSeries,
-        { color: cssVar("--accent"), lineWidth: 2, priceLineVisible: false, lastValueVisible: false },
+        { color: cssVar("--accent"), lineWidth: 1, priceLineVisible: false, lastValueVisible: false }, // 얇게 (2026-12-18)
         pane
       );
       macdSignalRef.current = chart.addSeries(
         LineSeries,
-        { color: cssVar("--ma-1"), lineWidth: 2, priceLineVisible: false, lastValueVisible: false },
+        { color: cssVar("--ma-1"), lineWidth: 1, priceLineVisible: false, lastValueVisible: false },
         pane
       );
+      macdMarkersRef.current = createSeriesMarkers(macdLineRef.current) as ISeriesMarkersPluginApi<UTCTimestamp>;
       heights.push(INDICATOR_PANE_HEIGHT);
       pane++;
     }
@@ -286,6 +344,43 @@ export default function StockChart({
       }, 0);
     });
 
+    // 차트를 누른(십자선) 봉 정보 상자: 시·고·저·종·등락, 국내 일봉은 거래대금·시가총액 (2026-12-18 아버지 요청)
+    chart.subscribeCrosshairMove((param) => {
+      const box = infoRef.current;
+      if (!box) return;
+      const d = infoDataRef.current;
+      const i = param.time != null && param.point ? d.byTime.get(param.time as number) : undefined;
+      const c = i != null ? d.candles[i] : undefined;
+      if (!c || i == null) {
+        box.style.display = "none";
+        return;
+      }
+      const krw = d.currency === "KRW";
+      const price = (v: number) => (krw ? Math.round(v).toLocaleString("ko-KR") : v.toFixed(2));
+      const t = new Date((c.time + d.gmtoffset) * 1000);
+      const intraday = INTERVAL_SPECS[d.interval].timeVisible;
+      const date = `${t.getUTCMonth() + 1}/${t.getUTCDate()}${intraday ? ` ${String(t.getUTCHours()).padStart(2, "0")}:${String(t.getUTCMinutes()).padStart(2, "0")}` : `(${WEEK[t.getUTCDay()]})`}`;
+      const prev = d.candles[i - 1]?.close;
+      const chg = prev ? ((c.close - prev) / prev) * 100 : null;
+      const tone = chg == null || chg === 0 ? "" : chg > 0 ? "text-up" : "text-down";
+      const line1 = `<b>${date}</b> 시 ${price(c.open)} 고 ${price(c.high)} 저 ${price(c.low)} 종 <b>${price(c.close)}</b>${chg == null ? "" : ` <span class="${tone}">${chg > 0 ? "+" : ""}${chg.toFixed(2)}%</span>`}`;
+      let line2 = "";
+      if (krw && d.interval === "1d") {
+        // 거래대금: KRX 마감 자료(정확) / 없으면 거래량×평균가로 '약' · 시가총액: KRX 자료 / 없으면 상장주식수×종가로 '약'
+        const tv = c.tradeValue ? eokText(c.tradeValue) : c.volume ? `약 ${eokText(c.volume * ((c.high + c.low + c.close) / 3))}` : null;
+        const cap = c.mktcap ? eokText(c.mktcap) : d.shares ? `약 ${eokText(d.shares * c.close)}` : null;
+        line2 = [tv && `거래대금 <b>${tv}</b>`, cap && `시가총액 <b>${cap}</b>`].filter(Boolean).join(" · ");
+      } else if (c.volume) {
+        line2 = `거래량 ${Math.round(c.volume).toLocaleString("ko-KR")}`;
+      }
+      box.innerHTML = line1 + (line2 ? `<br>${line2}` : "");
+      // 누른 곳이 왼쪽이면 상자는 오른쪽에 (봉을 가리지 않게)
+      const left = param.point!.x < chart.timeScale().width() / 2;
+      box.style.left = left ? "" : "14px";
+      box.style.right = left ? "56px" : "";
+      box.style.display = "block";
+    });
+
     if (process.env.NODE_ENV !== "production") {
       // 개발 편의: 콘솔/자동화에서 차트 인스턴스 접근용
       (window as unknown as Record<string, unknown>).__chart = chart;
@@ -308,6 +403,11 @@ export default function StockChart({
       macdLineRef.current = null;
       macdSignalRef.current = null;
       macdHistRef.current = null;
+      macdMarkersRef.current = null;
+      obvLineRef.current = null;
+      obvSignalRef.current = null;
+      obvMarkersRef.current = null;
+      bollRefs.current = [];
       disparityRef.current = null;
       // dispose된 차트를 감싼 focusBar 클로저가 남지 않도록
       if (apiRef) apiRef.current = null;
@@ -406,6 +506,42 @@ export default function StockChart({
         return s;
       });
 
+    infoDataRef.current = {
+      candles,
+      byTime: new Map(candles.map((c, i) => [c.time + gmtoffset, i])),
+      gmtoffset,
+      interval,
+      currency,
+      shares,
+    };
+
+    // 볼린저밴드: 가격 칸에 위·가운데·아래 선 (다크 흰색 / 라이트 진한 회색, 가운데는 점선). 켜고 끄는 데 리마운트 없이 다시 그림
+    bollRefs.current.forEach((x) => chart.removeSeries(x));
+    bollRefs.current = [];
+    if (indicators.boll) {
+      const color = cssVar("--text-primary");
+      const parts: [Series, LineStyle][] = [
+        [indicators.boll.upper, LineStyle.Solid],
+        [indicators.boll.middle, LineStyle.Dashed],
+        [indicators.boll.lower, LineStyle.Solid],
+      ];
+      bollRefs.current = parts.map(([data, style]) => {
+        const line = chart.addSeries(
+          LineSeries,
+          { color, lineWidth: 1, lineStyle: style, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false, autoscaleInfoProvider: () => null },
+          0
+        );
+        line.setData(lineData(candles, data, gmtoffset));
+        return line;
+      });
+    }
+
+    if (obvLineRef.current && obvSignalRef.current && indicators.obv) {
+      obvLineRef.current.setData(lineData(candles, indicators.obv.line, gmtoffset));
+      obvSignalRef.current.setData(lineData(candles, indicators.obv.signal, gmtoffset));
+      obvMarkersRef.current?.setMarkers(crossMarkers(candles, indicators.obv.line, indicators.obv.signal, gmtoffset));
+    }
+
     if (rsiRef.current && indicators.rsi) {
       rsiRef.current.setData(lineData(candles, indicators.rsi, gmtoffset));
     }
@@ -418,6 +554,7 @@ export default function StockChart({
           color: p.value >= 0 ? UP_ALPHA : DOWN_ALPHA,
         }))
       );
+      macdMarkersRef.current?.setMarkers(crossMarkers(candles, indicators.macd.macdLine, indicators.macd.signalLine, gmtoffset));
     }
     if (disparityRef.current && indicators.disparity) {
       disparityRef.current.setData(lineData(candles, indicators.disparity, gmtoffset));
@@ -521,15 +658,27 @@ export default function StockChart({
         chart.timeScale().setVisibleLogicalRange(range);
       }, 0);
     }
-  }, [candles, gmtoffset, currency, interval, maSeries, indicators, signals, selectedSignal, levels, datasetId, rangeMemoryRef, initialBars, mlHint]);
+  }, [candles, gmtoffset, currency, interval, maSeries, indicators, signals, selectedSignal, levels, datasetId, rangeMemoryRef, initialBars, mlHint, shares]);
 
   const totalHeight =
     candleHeight +
     VOLUME_PANE_HEIGHT +
     (hasRsi ? INDICATOR_PANE_HEIGHT : 0) +
     (hasMacd ? INDICATOR_PANE_HEIGHT : 0) +
+    (hasObv ? INDICATOR_PANE_HEIGHT : 0) +
     (hasDisparity ? INDICATOR_PANE_HEIGHT : 0);
 
   // 왼쪽 여백: 캔들·선이 화면 끝에 붙어 잘려 보이지 않도록 살짝 띄운다
-  return <div ref={containerRef} className="chart-touch ml-3" style={{ height: totalHeight }} />;
+  return (
+    <div className="relative">
+      <div ref={containerRef} className="chart-touch ml-3" style={{ height: totalHeight }} />
+      {/* 차트를 누른 봉 정보 (십자선 따라 갱신, 숫자만 넣음) */}
+      <div
+        ref={infoRef}
+        aria-live="polite"
+        className="tabular pointer-events-none absolute top-1 z-10 hidden max-w-[calc(100%-70px)] rounded-lg bg-surface/90 px-2 py-1 text-[11.5px] leading-snug text-secondary shadow-sm [&_b]:font-semibold [&_b]:text-primary"
+        style={{ left: 14 }}
+      />
+    </div>
+  );
 }

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ChartResponse } from "@/lib/types";
 import type { KrxSnapshot } from "./snapshot";
-import { applyKrxOverlay } from "./chartOverlay";
+import { applyKrxOverlay, attachKrxValues } from "./chartOverlay";
 
 // 야후 KRX 일봉: 00:00 UTC(= 09:00 KST) 시각, gmtoffset 32400
 const t = (iso: string) => Date.parse(`${iso}T00:00:00Z`) / 1000;
@@ -46,5 +46,20 @@ describe("applyKrxOverlay", () => {
   it("국내 종목이 아니면 그대로", () => {
     const c = chart();
     expect(applyKrxOverlay(c, "AAPL", [snap("20261130", 1, 2)])).toBe(c);
+  });
+});
+
+describe("attachKrxValues (차트 정보 상자의 거래대금·시가총액)", () => {
+  it("KRX 자료가 있는 날 봉에 거래대금·시가총액, 최신 시가총액÷종가로 상장주식수", () => {
+    const s1 = snap("20261126", 3030, 2890);
+    s1.rows[0] = { ...s1.rows[0], tradeValue: 5e9 };
+    const s2 = snap("20261127", 2830, 2885);
+    s2.rows[0] = { ...s2.rows[0], tradeValue: 7e9, mktcap: 2885 * 1_000_000 };
+    const out = attachKrxValues(chart(), "004270.KS", [s2, s1]);
+    expect(out.candles[0]).toMatchObject({ tradeValue: 5e9 });
+    expect(out.candles[0].mktcap).toBeUndefined(); // 그날 시가총액 자료 없음 → 화면에서 '약'
+    expect(out.candles[1]).toMatchObject({ tradeValue: 7e9, mktcap: 2885e6 });
+    expect(out.meta.shares).toBe(1_000_000);
+    expect(attachKrxValues(chart(), "AAPL", [s2])).toEqual(chart()); // 해외 종목은 그대로
   });
 });

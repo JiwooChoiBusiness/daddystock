@@ -5,7 +5,7 @@ import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import type { Interval, Signal } from "@/lib/types";
 import { INTERVAL_ORDER, INTERVAL_SPECS, isInterval } from "@/lib/yahoo/limits";
 import { useChartData } from "@/lib/hooks/useChartData";
-import { disparity, macd, rsi, sma, ema } from "@/lib/indicators";
+import { bollinger, disparity, macd, obvLines, rsi, sma, ema } from "@/lib/indicators";
 import { formatBarDate, formatChange, formatMarketTime, formatPrice } from "@/lib/format";
 import { getKrxName } from "@/lib/krx/search";
 import { sigma20 } from "@/lib/ml/band";
@@ -182,6 +182,9 @@ function StockPageInner({ symbol }: { symbol: string }) {
     const out: ChartIndicators = {};
     if (settings.indicators.rsi) out.rsi = rsi(closes, 14);
     if (settings.indicators.macd) out.macd = macd(closes);
+    // 2026-12-18 추가: 볼린저(3일·3표준편차, 가격 칸) · OBV(14일 평균 + 9일 시그널, MACD 위 칸)
+    if (settings.indicators.boll) out.boll = bollinger(closes, 3, 3);
+    if (settings.indicators.obv) out.obv = obvLines(candles, 14, 9);
     if (settings.indicators.disparity) {
       out.disparity = disparity(closes, sma(closes, settings.disparityBase));
     }
@@ -226,7 +229,7 @@ function StockPageInner({ symbol }: { symbol: string }) {
   }, [daily.data, dailySignals]);
 
   // pane 구성/테마가 바뀌면 차트 리마운트 (색상·pane은 마운트 시점에 결정 — StockChart 주석 참고)
-  const paneKey = `${settings.indicators.rsi}-${settings.indicators.macd}-${settings.indicators.disparity}-${settings.theme}`;
+  const paneKey = `${settings.indicators.rsi}-${settings.indicators.obv}-${settings.indicators.macd}-${settings.indicators.disparity}-${settings.theme}`;
 
   function onToggleWatchlist() {
     const result = toggleWatchlist(symbol, displayName);
@@ -410,7 +413,9 @@ function StockPageInner({ symbol }: { symbol: string }) {
         </button>
         {(
           [
+            ["boll", "볼린저"],
             ["rsi", "RSI"],
+            ["obv", "OBV"],
             ["macd", "MACD"],
             ["disparity", "이격도"],
           ] as const
@@ -488,6 +493,7 @@ function StockPageInner({ symbol }: { symbol: string }) {
               candleHeight={300}
               initialBars={settings.chartBars}
               mlHint={mlHint}
+              shares={chartState.data.meta.shares}
             />
             {chartState.loading && (
               <div className="absolute inset-x-0 top-0 h-0.5 animate-pulse bg-accent" />

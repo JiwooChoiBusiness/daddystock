@@ -5,6 +5,10 @@ export interface Candle {
   low: number;
   close: number;
   volume: number;
+  /** 그날 거래대금(원) — 국내 일봉, 저장된 KRX 마감 자료가 있는 최근 날만 (차트 정보 상자용) */
+  tradeValue?: number;
+  /** 그날 시가총액(원) — 국내 일봉, KRX 자료에 있는 날만 */
+  mktcap?: number;
 }
 
 export type Interval = "1d" | "1wk" | "1mo" | "5m" | "15m" | "60m";
@@ -17,6 +21,8 @@ export interface ChartMeta {
   gmtoffset: number; // 거래소 UTC 오프셋(초) — 차트 표시용 시프트
   regularMarketPrice: number;
   regularMarketTime: number; // epoch 초
+  /** 상장주식수 (최신 KRX 시가총액 ÷ 종가) — KRX 자료가 없는 날의 시가총액을 '약'으로 계산할 때 */
+  shares?: number;
 }
 
 export interface ChartResponse {
