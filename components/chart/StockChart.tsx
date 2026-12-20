@@ -45,7 +45,7 @@ export interface ChartIndicators {
   rsi?: Series;
   macd?: MacdResult;
   disparity?: Series;
-  /** 볼린저밴드 두 개 (가격 칸, 위·아래 선만): short 3일·시가·3배(실선) · long 20일·종가·2배(점선) — 2026-12-20 */
+  /** '볼린저' 버튼 (가격 칸, 위·아래 선만): short 3일 시가 평균 ±3%(실선) · long 볼린저 20일·종가·2배(점선) — 2026-12-20 */
   boll?: { short: BollingerResult; long: BollingerResult };
   /** OBV 14일 평균 + 9일 시그널 (MACD 위 칸, 2026-12-18) */
   obv?: ObvResult;
@@ -535,7 +535,7 @@ export default function StockChart({
       shares,
     };
 
-    // 볼린저밴드 두 개: 위·아래 선만 (가운데 평균선은 이평선과 겹쳐 뺌). 3일·시가 = 실선, 20일·종가 = 점선.
+    // '볼린저' 선 두 쌍: 위·아래 선만 (가운데 평균선은 이평선과 겹쳐 뺌). 3일 시가 평균 ±3% = 실선, 볼린저 20일·종가 = 점선.
     // 켜고 끄는 데 리마운트 없이 다시 그림
     bollRefs.current.forEach((x) => chart.removeSeries(x));
     bollRefs.current = [];

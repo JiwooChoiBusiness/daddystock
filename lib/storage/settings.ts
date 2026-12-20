@@ -13,7 +13,7 @@ export interface SignalFilter {
 
 export interface DashSettings {
   maLines: MaConfig[];
-  /** boll 볼린저 두 개(3일·시가·3배 + 20일·종가·2배, 가격 칸 선) · obv OBV 칸(MACD 위) — 2026-12-18 추가, 기본 켜짐 */
+  /** boll 가격 칸 선(3일 시가 평균 ±3% + 볼린저 20일·종가·2배) · obv OBV 칸(MACD 위) — 2026-12-18 추가, 기본 켜짐 */
   indicators: { rsi: boolean; macd: boolean; disparity: boolean; boll: boolean; obv: boolean };
   /** 이격도 기준 MA 기간 */
   disparityBase: number;
