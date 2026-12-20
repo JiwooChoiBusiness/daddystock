@@ -46,7 +46,7 @@ export interface ChartIndicators {
   rsi?: Series;
   macd?: MacdResult;
   disparity?: Series;
-  /** '볼린저' 버튼 (가격 칸, 위·아래 선만): short 3일 시가 평균 ±3%(실선) · long 볼린저 20일·종가·2배(점선) — 2026-12-20 */
+  /** '볼린저' 버튼 (가격 칸, 위·아래 선만, 둘 다 점선·색으로 구분): short 볼린저 3일·시가·3배 · long 볼린저 20일·종가·2배 — 2026-12-20 */
   boll?: { short: BollingerResult; long: BollingerResult };
   /** OBV 14일 평균 + 9일 시그널 (MACD 위 칸, 2026-12-18) */
   obv?: ObvResult;
@@ -128,9 +128,14 @@ function eokCount(v: number): string {
   return `${v < 0 ? "-" : ""}${(a / 1e8).toLocaleString("ko-KR", { maximumFractionDigits: a >= 1e10 ? 0 : 1 })}억`;
 }
 
-/** 볼린저 선 색: 다크 흰색 · 라이트 진한 회색, 봉보다 튀지 않게 살짝 흐리게 (짧은 밴드가 조금 더 진함) */
-const bollColor = (strong: boolean) =>
-  isLight() ? (strong ? "rgba(17, 24, 39, 0.7)" : "rgba(17, 24, 39, 0.5)") : strong ? "rgba(255, 255, 255, 0.8)" : "rgba(255, 255, 255, 0.6)";
+/**
+ * 볼린저 선 색 (둘 다 점선, 색으로 구분 — 2026-12-20 아버지 요청)
+ * 3일·시가 = 흰색(라이트 진한 회색) · 20일·종가 = 연두(라이트 진한 올리브). 이평선 팔레트(주황·보라·초록·분홍·하늘·카키)와 안 겹치게
+ */
+const bollColor = (which: "short" | "long") =>
+  which === "short"
+    ? isLight() ? "rgba(17, 24, 39, 0.75)" : "rgba(255, 255, 255, 0.85)"
+    : isLight() ? "rgba(77, 124, 15, 0.85)" : "rgba(190, 242, 100, 0.85)";
 
 const WEEK = "일월화수목금토";
 
@@ -511,7 +516,7 @@ export default function StockChart({
           {
             color: resolveMaColor(m.config.color),
             lineWidth: 1, // 얇게 (봉이 잘 보이게)
-            lineStyle: m.config.type === "EMA" ? LineStyle.Dashed : LineStyle.Solid,
+            lineStyle: LineStyle.Solid, // 이평선은 SMA·EMA 모두 실선 (점선은 볼린저용, 2026-12-20 아버지 요청)
             priceLineVisible: false,
             lastValueVisible: false,
             crosshairMarkerVisible: false,
@@ -533,17 +538,17 @@ export default function StockChart({
       shares,
     };
 
-    // '볼린저' 선 두 쌍: 위·아래 선만 (가운데 평균선은 이평선과 겹쳐 뺌). 3일 시가 평균 ±3% = 실선, 볼린저 20일·종가 = 점선.
+    // '볼린저' 선 두 쌍: 위·아래 선만 (가운데 평균선은 이평선과 겹쳐 뺌). 둘 다 점선, 3일·시가 = 흰색 · 20일·종가 = 연두.
     // 켜고 끄는 데 리마운트 없이 다시 그림
     bollRefs.current.forEach((x) => chart.removeSeries(x));
     bollRefs.current = [];
     if (indicators.boll) {
       const { short, long } = indicators.boll;
       const parts: [Series, LineStyle, string][] = [
-        [short.upper, LineStyle.Solid, bollColor(true)],
-        [short.lower, LineStyle.Solid, bollColor(true)],
-        [long.upper, LineStyle.Dashed, bollColor(false)],
-        [long.lower, LineStyle.Dashed, bollColor(false)],
+        [short.upper, LineStyle.Dashed, bollColor("short")],
+        [short.lower, LineStyle.Dashed, bollColor("short")],
+        [long.upper, LineStyle.Dashed, bollColor("long")],
+        [long.lower, LineStyle.Dashed, bollColor("long")],
       ];
       bollRefs.current = parts.map(([data, style, color]) => {
         const line = chart.addSeries(

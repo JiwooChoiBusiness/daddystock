@@ -1,6 +1,6 @@
 // 차트 추가 지표 (2026-12-18): 볼린저(표준편차 3일·3배), OBV 14일 평균 + 9일 시그널, 두 선 크로스
 import { describe, expect, it } from "vitest";
-import { bollinger, crossings, envelope, obv, obvLines } from "./index";
+import { bollinger, crossings, obv, obvLines } from "./index";
 
 describe("볼린저밴드 (표준편차 방식)", () => {
   it("가운데 = 3일 평균, 위·아래 = 평균 ± 3 × 표준편차(모집단)", () => {
@@ -13,18 +13,6 @@ describe("볼린저밴드 (표준편차 방식)", () => {
     expect(b.middle[3]).toBeCloseTo(12);
     const flat = bollinger([5, 5, 5], 3, 3);
     expect(flat.upper[2]).toBe(5); // 변동이 없으면 세 선이 겹침
-  });
-});
-
-describe("엔벨로프 (3일 평균 ±3%)", () => {
-  it("가운데 = 3일 평균, 위·아래 = 평균 × 1.03 / 0.97", () => {
-    const e = envelope([100, 110, 120, 130], 3, 3);
-    expect(e.upper.slice(0, 2)).toEqual([null, null]);
-    expect(e.middle[2]).toBeCloseTo(110);
-    expect(e.upper[2]).toBeCloseTo(113.3);
-    expect(e.lower[2]).toBeCloseTo(106.7);
-    expect(e.upper[3]).toBeCloseTo(123.6);
-    expect(e.lower[3]).toBeCloseTo(116.4);
   });
 });
 

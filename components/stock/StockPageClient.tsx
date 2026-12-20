@@ -5,7 +5,7 @@ import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import type { Interval, Signal } from "@/lib/types";
 import { INTERVAL_ORDER, INTERVAL_SPECS, isInterval } from "@/lib/yahoo/limits";
 import { useChartData } from "@/lib/hooks/useChartData";
-import { bollinger, disparity, envelope, macd, obvLines, rsi, sma, ema } from "@/lib/indicators";
+import { bollinger, disparity, macd, obvLines, rsi, sma, ema } from "@/lib/indicators";
 import { dayValues, eokText, formatBarDate, formatChange, formatMarketTime, formatPrice } from "@/lib/format";
 import { getKrxName } from "@/lib/krx/search";
 import { sigma20 } from "@/lib/ml/band";
@@ -191,9 +191,10 @@ function StockPageInner({ symbol }: { symbol: string }) {
     if (settings.indicators.rsi) out.rsi = rsi(closes, 14);
     if (settings.indicators.macd) out.macd = macd(closes);
     // 2026-12-18 추가: 볼린저(가격 칸) · OBV(14일 평균 + 9일 시그널, MACD 위 칸)
-    // 2026-12-20 아버지 요청: 실선 = 3일 시가 평균 ±3% (3일 표준편차 밴드는 너무 들쭉날쭉해서 바꿈) + 점선 = 볼린저 20일·종가·2배
+    // 2026-12-20 아버지 HTS 설정 그대로: 볼린저(이동평균 3, 승수 3.0, 시가) + 볼린저(이동평균 20, 승수 2.0, 종가)
+    // (한때 3일 쪽을 '시가 평균 ±3%'로 바꿨다가 HTS와 같게 되돌림)
     if (settings.indicators.boll) {
-      out.boll = { short: envelope(candles.map((c) => c.open), 3, 3), long: bollinger(closes, 20, 2) };
+      out.boll = { short: bollinger(candles.map((c) => c.open), 3, 3), long: bollinger(closes, 20, 2) };
     }
     if (settings.indicators.obv) out.obv = obvLines(candles, 14, 9);
     if (settings.indicators.disparity) {
