@@ -6,7 +6,7 @@ import type { Interval, Signal } from "@/lib/types";
 import { INTERVAL_ORDER, INTERVAL_SPECS, isInterval } from "@/lib/yahoo/limits";
 import { useChartData } from "@/lib/hooks/useChartData";
 import { bollinger, disparity, envelope, macd, obvLines, rsi, sma, ema } from "@/lib/indicators";
-import { formatBarDate, formatChange, formatMarketTime, formatPrice } from "@/lib/format";
+import { dayValues, eokText, formatBarDate, formatChange, formatMarketTime, formatPrice } from "@/lib/format";
 import { getKrxName } from "@/lib/krx/search";
 import { sigma20 } from "@/lib/ml/band";
 import MlChartCard, { mlChartHint, useMlGrade } from "@/components/ml/MlChartCard";
@@ -165,6 +165,14 @@ function StockPageInner({ symbol }: { symbol: string }) {
     return formatChange(meta.regularMarketPrice, candles[candles.length - 2].close, meta.currency);
   }, [daily.data, meta]);
 
+  // 가격 옆 오늘(마지막 거래일) 거래대금·시가총액 — 국내 종목만, 보고 있는 주기와 상관없이 일봉 기준 (2026-12-20 아버지 요청)
+  const todayValues = useMemo(() => {
+    const candles = daily.data?.candles;
+    if (!krxCode || !candles?.length) return null;
+    const v = dayValues(candles[candles.length - 1], daily.data?.meta.shares);
+    return v.tradeValue || v.mktcap ? v : null;
+  }, [krxCode, daily.data]);
+
   // 지표 계산 (표시 중인 주기의 캔들 기준, 전부 순수 함수)
   const candles = chartState.data?.candles;
   const maSeries = useMemo(() => {
@@ -316,18 +324,42 @@ function StockPageInner({ symbol }: { symbol: string }) {
       <section className="px-5 pt-1">
         {meta ? (
           <>
-            <div className="tabular text-[30px] font-bold leading-tight">
-              {formatPrice(meta.regularMarketPrice, meta.currency)}
-            </div>
-            {change && (
-              <div
-                className={`tabular mt-0.5 text-[15px] font-medium ${
-                  change.direction === "up" ? "text-up" : change.direction === "down" ? "text-down" : "text-secondary"
-                }`}
-              >
-                {change.text}
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <div className="tabular text-[30px] font-bold leading-tight">
+                  {formatPrice(meta.regularMarketPrice, meta.currency)}
+                </div>
+                {change && (
+                  <div
+                    className={`tabular mt-0.5 text-[15px] font-medium ${
+                      change.direction === "up" ? "text-up" : change.direction === "down" ? "text-down" : "text-secondary"
+                    }`}
+                  >
+                    {change.text}
+                  </div>
+                )}
               </div>
-            )}
+              {todayValues && (
+                <dl className="tabular shrink-0 pt-1 text-right" aria-label="오늘 거래대금과 시가총액">
+                  {(
+                    [
+                      ["거래대금", todayValues.tradeValue],
+                      ["시가총액", todayValues.mktcap],
+                    ] as const
+                  ).map(([label, v]) =>
+                    v ? (
+                      <div key={label} className="flex items-baseline justify-end gap-2 leading-[1.6]">
+                        <dt className="text-[12px] text-tertiary">{label}</dt>
+                        <dd className="text-[15px] font-semibold text-primary">
+                          {v.approx && <span className="mr-0.5 text-[12px] font-normal text-tertiary">약</span>}
+                          {eokText(v.won)}
+                        </dd>
+                      </div>
+                    ) : null
+                  )}
+                </dl>
+              )}
+            </div>
             <div className="mt-1 text-[12px] text-tertiary">
               {formatMarketTime(meta.regularMarketTime, meta.gmtoffset)} 기준 · {meta.exchange}
             </div>

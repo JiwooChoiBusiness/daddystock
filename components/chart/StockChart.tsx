@@ -25,6 +25,7 @@ import { INTERVAL_SPECS } from "@/lib/yahoo/limits";
 import { MA_PALETTE } from "@/lib/presets";
 import { signalKey, signalsToMarkers } from "./markers";
 import { nextBusinessTimes } from "@/lib/ml/band";
+import { dayValues, dayValueText } from "@/lib/format";
 
 /** 저장된 팔레트 hex → 현재 테마의 실제 색 (라이트 모드 저명도 버전 반영) */
 function resolveMaColor(color: string): string {
@@ -131,10 +132,6 @@ function eokCount(v: number): string {
 const bollColor = (strong: boolean) =>
   isLight() ? (strong ? "rgba(17, 24, 39, 0.7)" : "rgba(17, 24, 39, 0.5)") : strong ? "rgba(255, 255, 255, 0.8)" : "rgba(255, 255, 255, 0.6)";
 
-const eokText = (won: number) => {
-  const eok = won / 1e8;
-  return eok >= 10000 ? `${(eok / 10000).toLocaleString("ko-KR", { maximumFractionDigits: 1 })}조` : `${Math.round(eok).toLocaleString("ko-KR")}억`;
-};
 const WEEK = "일월화수목금토";
 
 /** 시리즈 값과 캔들 시각을 짝지어 null 워밍업 구간 제거 */
@@ -386,9 +383,10 @@ export default function StockChart({
       const line1 = `<b>${date}</b> 시 ${price(c.open)} 고 ${price(c.high)} 저 ${price(c.low)} 종 <b>${price(c.close)}</b>${chg == null ? "" : ` <span class="${tone}">${chg > 0 ? "+" : ""}${chg.toFixed(2)}%</span>`}`;
       let line2 = "";
       if (krw && d.interval === "1d") {
-        // 거래대금: KRX 마감 자료(정확) / 없으면 거래량×평균가로 '약' · 시가총액: KRX 자료 / 없으면 상장주식수×종가로 '약'
-        const tv = c.tradeValue ? eokText(c.tradeValue) : c.volume ? `약 ${eokText(c.volume * ((c.high + c.low + c.close) / 3))}` : null;
-        const cap = c.mktcap ? eokText(c.mktcap) : d.shares ? `약 ${eokText(d.shares * c.close)}` : null;
+        // 거래대금·시가총액: KRX 마감 자료(정확) / 없으면 '약' (lib/format dayValues — 가격 옆 표시와 같은 계산)
+        const v = dayValues(c, d.shares);
+        const tv = v.tradeValue && dayValueText(v.tradeValue);
+        const cap = v.mktcap && dayValueText(v.mktcap);
         line2 = [tv && `거래대금 <b>${tv}</b>`, cap && `시가총액 <b>${cap}</b>`].filter(Boolean).join(" · ");
       } else if (c.volume) {
         line2 = `거래량 ${Math.round(c.volume).toLocaleString("ko-KR")}`;

@@ -1,5 +1,39 @@
 // 가격/등락/시각 표시 포맷 (표시 계층 전용 — 엔진은 이 파일을 모른다)
 
+import type { Candle } from "@/lib/types";
+
+/** 원 → "3,200만" / "2.5억" / "25억" / "3,489억" / "1,003.8조" (10억 미만은 소수 한 자리) */
+export function eokText(won: number): string {
+  const eok = won / 1e8;
+  if (eok >= 10000) return `${(eok / 10000).toLocaleString("ko-KR", { maximumFractionDigits: 1 })}조`;
+  if (eok >= 10) return `${Math.round(eok).toLocaleString("ko-KR")}억`;
+  if (eok >= 1) return `${eok.toLocaleString("ko-KR", { maximumFractionDigits: 1 })}억`;
+  return `${Math.round(won / 1e4).toLocaleString("ko-KR")}만`;
+}
+
+export interface DayValue {
+  won: number;
+  /** true = KRX 마감 자료가 없어 계산한 근사값 ('약') */
+  approx: boolean;
+}
+
+/**
+ * 그날(일봉) 거래대금·시가총액 (2026-12-18 차트 정보 상자, 12-20 가격 옆에도).
+ * KRX 마감 자료(최근 40거래일, 장 마감 저녁에 들어옴)가 있으면 정확, 없으면 '약':
+ * 거래대금 ≈ 거래량 × (고+저+종)/3 · 시가총액 ≈ 상장주식수 × 종가(장중이면 현재가)
+ */
+export function dayValues(c: Candle, shares?: number): { tradeValue: DayValue | null; mktcap: DayValue | null } {
+  const tradeValue = c.tradeValue
+    ? { won: c.tradeValue, approx: false }
+    : c.volume
+      ? { won: c.volume * ((c.high + c.low + c.close) / 3), approx: true }
+      : null;
+  const mktcap = c.mktcap ? { won: c.mktcap, approx: false } : shares ? { won: shares * c.close, approx: true } : null;
+  return { tradeValue, mktcap };
+}
+
+export const dayValueText = (v: DayValue) => `${v.approx ? "약 " : ""}${eokText(v.won)}`;
+
 export function formatPrice(value: number, currency: string): string {
   if (currency === "KRW") return `${Math.round(value).toLocaleString("ko-KR")}원`;
   const formatted = value.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
