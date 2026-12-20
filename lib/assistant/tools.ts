@@ -21,7 +21,7 @@ import {
   type MlScoreSnapshot,
   type StockMetaSnapshot,
 } from "@/lib/krx/snapshot";
-import { countKrxTradingDays } from "@/lib/market/krxCalendar";
+import { countKrxTradingDays, isKrxOpenDate, krxClosedReason } from "@/lib/market/krxCalendar";
 import signalStats from "./signalStats.json";
 import { STATE_LABEL } from "@/lib/ml/policy";
 import { publishedGrades } from "@/lib/ml/orchestrator";
@@ -476,16 +476,33 @@ async function screenAsOf(ctx: Ctx, input: Record<string, unknown>, asOf: string
   if (data?.error) return r;
   const label = `${Number(target.slice(4, 6))}/${Number(target.slice(6))}`;
   const conds = Array.isArray(data.conditions) ? (data.conditions as string[]).filter((c) => c !== "조건 없음 (전체)") : [];
+  const closed = closedDayNote(asOf, target);
   return {
     ...r,
     data: {
       ...data,
+      ...(closed ? { closed } : {}),
       basDd: target,
       asOf: target,
       conditions: [`${label} 장 기준 (지난 거래일)`, ...conds],
       note: [typeof data.note === "string" ? data.note : "", `표·카드의 '오늘'은 ${label} 장이에요`].filter(Boolean).join(". "),
     },
   };
+}
+
+/**
+ * 물은 날이 장이 안 열린 날이면 답 맨 앞에 붙일 안내 (2026-12-20 아버지 요청: '12월12일'(토)에 12/11 결과만 말없이 나옴)
+ * "12/12(토)는 휴장일(주말)이라 바로 전 거래일 12/11 장 기준으로 찾았어요." 개장일인데 자료가 없으면 그렇다고
+ */
+export function closedDayNote(asked: string, used: string): string | null {
+  if (!/^\d{8}$/.test(asked) || asked === used) return null;
+  const iso = `${asked.slice(0, 4)}-${asked.slice(4, 6)}-${asked.slice(6)}`;
+  const md = (dd: string) => `${Number(dd.slice(4, 6))}/${Number(dd.slice(6))}`;
+  const wd = "일월화수목금토"[new Date(`${iso}T00:00:00Z`).getUTCDay()];
+  const reason = isKrxOpenDate(iso) ? null : krxClosedReason(iso);
+  return reason
+    ? `${md(asked)}(${wd})는 휴장일(${reason})이라 바로 전 거래일 ${md(used)} 장 기준으로 찾았어요.`
+    : `${md(asked)}(${wd}) 시세 자료가 없어서 바로 전 거래일 ${md(used)} 장 기준으로 찾았어요.`;
 }
 
 /** 여러 조건을 겹쳐 거르는 만능 검색 (모든 조건 AND) */

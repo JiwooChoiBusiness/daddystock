@@ -30,8 +30,21 @@ export class GenerationBudget {
 
 // 인스턴스별로 짧게 기억한다. 일시적인 모델 장애와 개별 키의 한도는 구분한다.
 const paused = new Map<string, number>();
-export function deferModel(model: string) {
-  paused.set(model, Date.now() + 120_000);
+export function deferModel(model: string, ms = 120_000) {
+  paused.set(model, Math.max(paused.get(model) ?? 0, Date.now() + ms));
+}
+
+/** 빠른 검색에서 시간 초과·서버 오류가 난 모델은 30분 동안 맨 뒤로
+ *  (2026-12-20 아버지 기록: 53개 중 49개가 1·2순위 모델을 15초씩 기다린 뒤 3순위가 1~2초 만에 답 — 평균 24초, 한 번은 55초 넘어 실패) */
+export const QUICK_PAUSE_MS = 30 * 60_000;
+
+/** 빠른 검색 모델 순서: 쉬는 모델은 빼지 않고 맨 뒤로 (앞 모델이 다 안 되면 마지막에라도 시도) */
+export function quickModels(models: string[], trace: Trace) {
+  for (const [id, until] of paused) if (until <= Date.now()) paused.delete(id);
+  const late = models.filter(id => paused.has(id));
+  if (!late.length || late.length === models.length) return models;
+  trace.deferredModels = late;
+  return [...models.filter(id => !paused.has(id)), ...late];
 }
 
 export function recoveredModel(model: string) {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { __test, addDataNote, dataDateInfo, fillInvestorSide, fixLowHighDays, fixDateHeader, fixFoundLine, needsLookup, stripUnaskedTradeValue, thresholdToScreen, tidyAnswer, timeoutText, tradeQuestion } from "./gemini";
+import { __test, addDataNote, dataDateInfo, fillInvestorSide, fixAsOfDate, fixHighLowWords, fixLowHighDays, fixDateHeader, fixFoundLine, needsLookup, stripUnaskedTradeValue, thresholdToScreen, tidyAnswer, timeoutText, tradeQuestion } from "./gemini";
 
 describe("Gemini 모델 자동 선택", () => {
   it("정식 Flash·Flash-Lite만 고르고 미리보기·특수 모델은 뺀다", () => {
@@ -75,6 +75,11 @@ describe("묻지 않은 거래대금 조건 빼기 (2026-12-12 평가 기록)", 
     expect(stripUnaskedTradeValue("screen_stocks", args, "거래 대굼 50억")).toBe(args);
     expect(stripUnaskedTradeValue("find_streak_movers", args, "아무 질문")).toBe(args);
     expect(stripUnaskedTradeValue("screen_stocks", args, "거래가 많은 종목 중 고가에서 5% 하락")).toBe(args);
+  });
+  it("'50억'처럼 금액만 말해도 거래대금 (2026-12-18 19:57 '5%갭 상승 50억'), 시총·순매수 금액은 아님", () => {
+    const a = { minGapPct: 5, minTradeValueEok: 50 };
+    expect(stripUnaskedTradeValue("screen_stocks", a, "5%갭  상승  50억")).toBe(a);
+    expect(stripUnaskedTradeValue("screen_stocks", a, "시총 5000억 이상 5%갭 상승")).toEqual({ minGapPct: 5 });
   });
   it("'2거래일'·'거래량 3배'·'순매수 10억'은 거래대금을 말한 게 아님 (질문 해석 원칙)", () => {
     for (const q of ["2거래일 동안 5% 상승", "거래량 3배 늘어난 종목", "외국인 순매수 10억 이상"]) {
@@ -195,5 +200,55 @@ describe("N일·N개월 중 저점/고점 기간 바로잡기 (2026-12-18 17:52 
     expect(fixLowHighDays("screen_stocks", fromLow, "20일중 저점에서 10% 오른 종목")).toEqual(fromLow);
     expect(fixLowHighDays("screen_stocks", {}, "20일 저점 대비 5% 안쪽")).toEqual({});
     expect(fixLowHighDays("rank_period_returns", { days: 20 }, "20일중 저점")).toEqual({ days: 20 });
+  });
+});
+
+describe("날짜 바로잡기 (2026-12-20 아버지 기록: 2025-12-18로 '없어요' 3번, '5일전에 15%'를 5일 누적으로)", () => {
+  const sat = new Date("2026-12-19T12:00:00Z"); // 토 21시 KST — 마지막 개장일 12/18(금)
+  it("'M월 D일'이 있으면 그 날짜, 연도는 가장 최근 그날", () => {
+    expect(fixAsOfDate("screen_stocks", { maxCloseVsHighPct: -5, asOfDate: "2025-12-18" }, "12월18일에 고가에서 -5%하락 하고 15%오른 종목", sat).asOfDate).toBe("2026-12-18");
+    expect(fixAsOfDate("screen_stocks", { maxFromHighPct: -5, asOfDate: "2026-12-18" }, "12월16일 고가에서 -5%종가", sat).asOfDate).toBe("2026-12-16");
+    expect(fixAsOfDate("screen_stocks", { minGapPct: 5 }, "12월 12일에 5%갭상승", sat).asOfDate).toBe("2026-12-12");
+    expect(fixAsOfDate("screen_stocks", { minGapPct: 5 }, "1월 5일 5%갭상승", sat).asOfDate).toBe("2026-01-05");
+    expect(fixAsOfDate("screen_stocks", { minGapPct: 5 }, "12월 25일 5%갭상승", new Date("2026-12-20T03:00:00Z")).asOfDate).toBe("2025-12-25"); // 아직 안 온 날 → 작년
+  });
+  it("날짜 말이 없으면 AI가 넣은 날짜의 연도만 고침", () => {
+    expect(fixAsOfDate("screen_stocks", { maCross: "golden", asOfDate: "2025-12-18" }, "오늘 골든크로스 종목중 외국인이 3일연속 순매수", sat).asOfDate).toBe("2026-12-18");
+    expect(fixAsOfDate("screen_stocks", { maCross: "golden" }, "그리고 골든크로스인것", sat)).toEqual({ maCross: "golden" });
+  });
+  it("'N일전에'는 거래일로 N일 전 그날 하루, 'N일 동안 합쳐서'로 풀었으면 그날 등락으로", () => {
+    expect(fixAsOfDate("screen_stocks", { periodDays: 5, minPeriodReturnPct: 15, sortBy: "periodDesc" }, "5일전에 15%이상 오른종목", sat))
+      .toEqual({ asOfDate: "2026-12-11", minTodayChangePct: 15 });
+    expect(fixAsOfDate("screen_stocks", { minTodayChangePct: 20, asOfDate: "2026-12-16" }, "3일전에 20%이상", sat).asOfDate).toBe("2026-12-15");
+    expect(fixAsOfDate("screen_stocks", { minTodayChangePct: 20 }, "2일 전 20% 이상", sat).asOfDate).toBe("2026-12-16");
+    // 장중(개장일 낮)이면 오늘이 기준: 12/21(월) 11시의 '1일전' = 12/18(금)
+    expect(fixAsOfDate("screen_stocks", { minTodayChangePct: 5 }, "1일전에 5%", new Date("2026-12-21T02:00:00Z")).asOfDate).toBe("2026-12-18");
+  });
+  it("'5일전이 최저가'·'최근 3일전에'·'20일 전에 비해'·'부터'·'작년'은 그대로", () => {
+    const low = { minLowDaysAgo: 5, maxLowDaysAgo: 5 };
+    expect(fixAsOfDate("screen_stocks", low, "5일전이 최저가", sat)).toEqual(low);
+    expect(fixAsOfDate("screen_stocks", { maCross: "golden", crossWithinDays: 3 }, "죄근 3일전에 골든크로스", sat)).toEqual({ maCross: "golden", crossWithinDays: 3 });
+    expect(fixAsOfDate("screen_stocks", { periodDays: 20, minPeriodReturnPct: 10 }, "20일 전에 비해 10% 오른", sat)).toEqual({ periodDays: 20, minPeriodReturnPct: 10 });
+    expect(fixAsOfDate("screen_stocks", { periodFrom: "2026-12-16" }, "12월16일부터 오늘까지 오른 종목", sat)).toEqual({ periodFrom: "2026-12-16" });
+    expect(fixAsOfDate("screen_stocks", { asOfDate: "2025-12-18" }, "작년 12월18일 상한가", sat)).toEqual({ asOfDate: "2025-12-18" });
+    expect(fixAsOfDate("rank_period_returns", { days: 5 }, "5일전에 15%", sat)).toEqual({ days: 5 });
+  });
+});
+
+describe("'고가에서 -5%'·'N% 오른' 해석 고정 (2026-12-20 06:44·19:19 아버지 기록)", () => {
+  it("'고가'는 그날 고가 대비 종가", () => {
+    expect(fixHighLowWords("screen_stocks", { maxFromHighPct: -5 }, "12월16일 고가에서-5%")).toEqual({ maxCloseVsHighPct: -5 });
+    expect(fixHighLowWords("screen_stocks", { maxFromHighPct: -5, highDays: 3 }, "12월16일 고가에서 -5%종가")).toEqual({ maxCloseVsHighPct: -5 });
+  });
+  it("고점·최고가·N일 고가·52주는 기간 최고가 그대로", () => {
+    for (const q of ["고점에서 20% 빠진", "최고가 대비 -10%", "20일 고가 대비 -10%", "52주 고가에서 30% 하락"]) {
+      expect(fixHighLowWords("screen_stocks", { maxFromHighPct: -10 }, q)).toEqual({ maxFromHighPct: -10 });
+    }
+  });
+  it("저점·바닥 말 없이 'N% 오른'이면 그날 등락", () => {
+    expect(fixHighLowWords("screen_stocks", { maxCloseVsHighPct: -5, minFromLowPct: 15 }, "12월18일에 고가에서 -5%하락 하고 15%오른 종목"))
+      .toEqual({ maxCloseVsHighPct: -5, minTodayChangePct: 15 });
+    expect(fixHighLowWords("screen_stocks", { minFromLowPct: 15, lowDays: 20 }, "20일 저점에서 15% 오른")).toEqual({ minFromLowPct: 15, lowDays: 20 });
+    expect(fixHighLowWords("screen_stocks", { minFromLowPct: 15 }, "바닥 찍고 15% 반등")).toEqual({ minFromLowPct: 15 });
   });
 });

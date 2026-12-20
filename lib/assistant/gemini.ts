@@ -3,7 +3,7 @@
 // 환경변수: GEMINI_API_KEY (필수, 여러 개면 쉼표로 이어서 — 앞이 우선), GEMINI_MODELS (선택, 쉼표 구분·앞이 우선).
 // GEMINI_MODELS가 없으면 모델 목록 API로 쓸 수 있는 Flash 계열을 찾아 최신순 체인을 만든다 (모델 이름이 자주 바뀌어서).
 import { describeToolStep, loadCtx, TOOL_DECLS, TOOL_IMPL, TOOL_TITLE, type ToolResult, type ToolStep } from "./tools";
-import { krxTradingDay } from "@/lib/market/krxCalendar";
+import { kstDateString, krxOpenOnOrBefore, krxTradingDay, krxTradingDaysBefore } from "@/lib/market/krxCalendar";
 import { describePattern, encodePattern, parsePattern, requestedCount } from "./candleMatch";
 import { readCandles, type CandleImage, type CandleRead } from "./candleReader";
 import { parseCandleQuery, refineCandleQuery } from "./candleQuery";
@@ -12,7 +12,7 @@ import { analyze, analysisText, type Analysis } from "./analysis";
 import { analysisConfig } from "./planner";
 import { aboutScreenStock } from "./stockContext";
 import { AnalysisTimeout, analysisContext, bounded } from "./analysisContext";
-import { analysisModels, deferModel, recoveredModel, GenerationBudget, OutOfTime } from "./generation";
+import { analysisModels, deferModel, quickModels, QUICK_PAUSE_MS, recoveredModel, GenerationBudget, OutOfTime } from "./generation";
 import { automaticSummary, hasEvidence, SUMMARY_GUIDE, summaryInput, summaryText, type SummaryInput, type SummaryKind, type SummaryTicket } from "./summary";
 
 const BASE = "https://generativelanguage.googleapis.com/v1beta/models";
@@ -128,7 +128,7 @@ const SYSTEM = `너는 'daddystock' 국장 대시보드의 데이터 비서야. 
   · "평균 거래량보다 5~9배" → volumeBasis volume, minVolRatio 5, maxVolRatio 9 (거래대금이면 volumeBasis value)
   · "3일 연속 하락하고 거래량이 감소" → priorDownStreak 3 또는 priceDirection down·priceDays 3 + volumeDownDays 3
   · "외국인과 기관이 동시에 100억 이상 순매수" → minForeignNetEok 100, minInstNetEok 100 (기간 합이면 netDays) · "외국인+기관 합이 100억" → minForeignInstNetEok 100
-  · "어제 5% 갭상승한 종목"·"그저께 거래대금 100억 넘은 종목"처럼 조건 전체를 지난날 기준으로 보면 asOfDate에 그 달력 날짜(오늘 날짜에서 계산, YYYY-MM-DD). 그날이 최신 마감일과 같으면 안 넣어도 돼. "어제 음봉 오늘 양봉"처럼 날짜별 모양은 asOfDate 말고 봉 순서 조건
+  · "어제 5% 갭상승한 종목"·"그저께 거래대금 100억 넘은 종목"처럼 조건 전체를 지난날 기준으로 보면 asOfDate에 그 달력 날짜(오늘 날짜에서 계산, YYYY-MM-DD). 그날이 최신 마감일과 같으면 안 넣어도 돼. "5일전에 15% 오른"처럼 'N일전에'는 거래일로 N일 전 그날 하루(기간 누적 아님)라 asOfDate로. "어제 음봉 오늘 양봉"처럼 날짜별 모양은 asOfDate 말고 봉 순서 조건
   · "10일동안 -20%"·"20일 동안 20% 하락" → periodDays 10(20), maxPeriodReturnPct -20 (기준 %가 있으면 순위 rank_period_returns가 아니라 이것. 순위는 '가장 많이 오른·내린'처럼 기준 없이 줄 세울 때만) · "시가총액 1천억 이상" → minMktcapEok 1000 (1조는 10000)
   · "20일 동안 3~5% 상승" → periodDays 20, minPeriodReturnPct 3, maxPeriodReturnPct 5 · "2일 동안 5~10% 상승"(합쳐서) → periodDays 2, minPeriodReturnPct 5, maxPeriodReturnPct 10 (짧은 기간도 periodDays. '매일'·'연속으로 각각'이라고 할 때만 changeSeq)
   · "저점에서 10% 상승"·"바닥에서 10% 오른" → minFromLowPct 10 (기간을 안 말하면 lowDays 20, 답에서 '최근 20거래일 최저가 기준'이라고 밝혀) · "6개월 저점에서 5% 안쪽" → lowDays 120, maxFromLowPct 5 (기간 수익률·아랫꼬리와 다름)
@@ -670,7 +670,7 @@ export async function ask(history: ChatTurn[], opts: AskOptions = {}): Promise<A
       .catch(() => {});
   };
   const available = opts.model ? [opts.model] : await modelChain();
-  const models = budget && !opts.model ? analysisModels(available, run.trace) : available;
+  const models = opts.model ? available : budget ? analysisModels(available, run.trace) : quickModels(available, run.trace);
   // 번역: 가장 가벼운 모델 먼저, 안 되면 첫 모델
   const translators = [...new Set([models.find(id => id.endsWith("-flash-lite")) ?? models[models.length - 1], models[0]])];
   // 사용자 말이 연달아 오면 앞 것은 답을 못 받은 질문 → 빼서 앞 숫자가 섞이지 않게. 오래된 턴은 잘라서 토큰 일정하게
@@ -807,10 +807,14 @@ export async function ask(history: ChatTurn[], opts: AskOptions = {}): Promise<A
               model, tokens, steps, elapsedMs: Date.now() - started, calls: callLog,
             };
           }
+          recoveredModel(model);
           const dds = [...results.values()].map((r) => (r.data as { basDd?: unknown } | null)?.basDd).filter((d): d is string => typeof d === "string");
+          // 물은 날이 휴장일이면 답 맨 앞에 안내 (tools closedDayNote)
+          const closed = [...results.values()].map((r) => (r.data as { closed?: unknown } | null)?.closed).find((c): c is string => typeof c === "string");
           const usedDd = lastDd ?? ctx.days.at(-1)?.basDd;
           const dated = addDataNote(fixDateHeader(budget ? summaryText(text) : text, dds), usedDd === latestDd ? dateInfo : null);
-          return { text: withCarryNote(fixFoundLine(tidyAnswer(dated), lastConds), carryNote) || "답을 만들지 못했어요. 다르게 물어봐 주세요.", analysis,
+          const body = withCarryNote(fixFoundLine(tidyAnswer(dated), lastConds), carryNote);
+          return { text: (closed && body && !body.includes("휴장") ? `${closed}\n\n${body}` : body) || "답을 만들지 못했어요. 다르게 물어봐 주세요.", analysis,
             ...(budget && waves ? { summary: "ai" as const } : {}), cards, lastQuery, model, tokens, steps, elapsedMs: Date.now() - started, basDd: lastDd ?? ctx.days.at(-1)?.basDd, conditions: lastConds ?? undefined, calls: callLog };
         }
         convo.push(content); // 모델 응답 그대로 (서명 등 포함)
@@ -823,7 +827,7 @@ export async function ask(history: ChatTurn[], opts: AskOptions = {}): Promise<A
           // "10일동안 -20%"처럼 기준 숫자가 있는데 순위 도구를 고르면 기준 검색으로 (2026-12-17 아버지: 892종목이 다 나옴)
           const fixed = chart ? { name: callName, args: chart.args } : thresholdToScreen(callName, stripUnaskedTradeValue(callName, rawArgs, tradeQ), lastQ);
           const name = fixed.name; // 실제로 부르는 도구 (응답 이름은 모델이 부른 callName 그대로)
-          const args = chart?.args ?? fixLowHighDays(name, fillInvestorSide(name, fixed.args, lastQ), lastQ);
+          const args = chart?.args ?? fixAsOfDate(name, fixHighLowWords(name, fixLowHighDays(name, fillInvestorSide(name, fixed.args, lastQ), lastQ), lastQ), lastQ);
           const impl = Object.hasOwn(TOOL_IMPL, name) ? TOOL_IMPL[name] : undefined;
           const sig = name + " " + JSON.stringify(Object.fromEntries(Object.entries(args).sort(([a], [b]) => a.localeCompare(b))));
           return { name, callName, agents, testRule, chart, args, impl, sig };
@@ -949,7 +953,10 @@ export async function ask(history: ChatTurn[], opts: AskOptions = {}): Promise<A
       lastErr = e;
       if (e instanceof OutOfTime || e instanceof AnalysisTimeout) { lastErr = new OutOfTime(); break; }
       if (e instanceof RateLimited) {
-        if (e.scope === "model") skip.add(model); // 다른 키로 같은 모델을 또 기다리지 않음
+        if (e.scope === "model") {
+          skip.add(model); // 다른 키로 같은 모델을 또 기다리지 않음
+          if (!budget) deferModel(model, QUICK_PAUSE_MS); // 다음 질문들도 30분 동안 이 모델을 맨 뒤로 (종합 분석은 생성 쪽에서 2분)
+        }
         continue;
       }
       if (budget && previous) break;
@@ -1038,6 +1045,75 @@ export function fixLowHighDays(name: string, args: Record<string, unknown>, ques
   return out;
 }
 
+/**
+ * '고가에서 -5%'는 그날 고가 대비 종가 (2026-12-20 06:44·06:46 아버지: 20일·3일 최고가 대비로 찾아 1,835·665종목).
+ * 'N% 오른'인데 저점·바닥 말이 없으면 그날 등락 (12/20 19:19: '15%오른'을 20일 저점 대비 15%로 — 같은 꼴 19:12는 그날 15%)
+ */
+export function fixHighLowWords(name: string, args: Record<string, unknown>, question: string): Record<string, unknown> {
+  if (name !== "screen_stocks") return args;
+  const q = question.replace(/\s+/g, "").replace(/\d{1,2}월\d{1,2}일/g, ""); // '12월16일 고가'의 '16일 고가'는 기간이 아님
+  const out = { ...args };
+  if (out.maxFromHighPct != null && out.maxCloseVsHighPct == null && /(?<![최신])고가/.test(q) &&
+      !/고점|최고|신고|\d+(?:거래)?일(?:중|동안|간)?(?:의)?고가|52주/.test(q)) {
+    out.maxCloseVsHighPct = -Math.abs(Number(out.maxFromHighPct));
+    delete out.maxFromHighPct;
+    delete out.highDays;
+  }
+  if (out.minFromLowPct != null && out.minTodayChangePct == null && !/저점|바닥|최저|저가|신저|반등|회복|올라온/.test(q)) {
+    out.minTodayChangePct = Number(out.minFromLowPct);
+    delete out.minFromLowPct;
+    delete out.lowDays;
+  }
+  return out;
+}
+
+const MONTH_DAY = /(\d{1,2})\s*월\s*(\d{1,2})\s*일/g;
+// '5일전에 15%', '3일 전 20%' — '5일전이 최저가'(저점이 며칠 전), '20일 전에 비해'(기간 비교)는 아님
+const DAYS_AGO = /(\d{1,2})\s*(?:거래)?일\s*전\s*(?:(?:에|어|날)(?!\s*(?:비해|비하|보다|대비|비교))|\s(?=[+-]?\d))/;
+/**
+ * 날짜를 코드가 바로잡음 (asOfDate, 2026-12-20 아버지 기록)
+ * - 'M월 D일'이 하나 있으면 그 날짜 (연도는 오늘 이전 가장 최근 그날) — AI가 2025-12-18로 넣어 '없어요' 3번, 12월16일을 12/18로 1번
+ * - 'N일전에'는 거래일로 N일 전 그날 하루 (기준 = 오늘이 개장일이면 오늘, 아니면 마지막 개장일. 토 12/19의 '5일전' = 12/11)
+ *   AI가 'N일 동안 합쳐서'로 풀었으면(periodDays=N) 그날 등락으로 바꿈 — 12/19 '5일전에 15%이상'이 '5일 누적 15%' 166종목
+ * - 날짜 말이 없는데 AI가 넣은 날짜는 연도만 가장 최근 그날로
+ * '작년·2025년'처럼 연도를 말하면 건드리지 않음
+ */
+export function fixAsOfDate(name: string, args: Record<string, unknown>, question: string, now: Date = new Date()): Record<string, unknown> {
+  if (name !== "screen_stocks" || /작년|지난\s*해|\d{4}\s*년/.test(question)) return args;
+  const today = kstDateString(now);
+  const recent = (mmdd: string) => (`${today.slice(0, 4)}-${mmdd}` <= today ? `${today.slice(0, 4)}-${mmdd}` : `${Number(today.slice(0, 4)) - 1}-${mmdd}`);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const out = { ...args };
+  const dates = [...question.matchAll(MONTH_DAY)].filter(([, mo, da]) => +mo >= 1 && +mo <= 12 && +da >= 1 && +da <= 31);
+  // '12월16일부터 오늘까지'처럼 기간의 시작이면 그날 기준 검색이 아님
+  const span = out.periodFrom != null || /부터|이후|이래|까지/.test(question);
+  if (dates.length === 1 && !span) {
+    out.asOfDate = recent(`${pad(+dates[0][1])}-${pad(+dates[0][2])}`);
+    return out;
+  }
+  if (dates.length) return out;
+  const ago = DAYS_AGO.exec(question);
+  if (ago && !/[최죄]근\s*$/.test(question.slice(0, ago.index)) && !Object.keys(out).some((k) => /DaysAgo$/.test(k))) {
+    const n = Number(ago[1]);
+    if (n >= 1 && n <= 60) {
+      out.asOfDate = krxTradingDaysBefore(krxOpenOnOrBefore(today), n);
+      if (Number(out.periodDays) === n && (out.minPeriodReturnPct != null || out.maxPeriodReturnPct != null)) {
+        if (out.minPeriodReturnPct != null && out.minTodayChangePct == null) out.minTodayChangePct = out.minPeriodReturnPct;
+        if (out.maxPeriodReturnPct != null && out.maxTodayChangePct == null) out.maxTodayChangePct = out.maxPeriodReturnPct;
+        for (const k of ["periodDays", "minPeriodReturnPct", "maxPeriodReturnPct"]) delete out[k];
+        if (out.sortBy === "periodDesc" || out.sortBy === "periodAsc") delete out.sortBy;
+      }
+      if (Number(out.crossWithinDays) === n) delete out.crossWithinDays;
+      return out;
+    }
+  }
+  if (typeof out.asOfDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(out.asOfDate)) {
+    const fixed = recent(out.asOfDate.slice(5));
+    if (fixed !== out.asOfDate) out.asOfDate = fixed;
+  }
+  return out;
+}
+
 const TRADE_KEYS = ["minTradeValueEok", "minAvgTradeValueEok"] as const;
 // '거래대금'을 말한 질문만 — '2거래일', '거래량 3배', '외국인 순매수 10억'은 거래대금 제한이 아님 (질문 해석 원칙)
 // '거래대그이·거래대굼'처럼 잘못 친 것도 (2026-12-18: 아버지 '거래대그이 100억'에 AI가 붙인 조건을 서버가 빼서 58종목 + 답 글은 '100억 이상'이라 함)
@@ -1118,9 +1194,15 @@ export function thresholdToScreen(name: string, args: Record<string, unknown>, q
   };
 }
 
+// '5%갭 상승 50억'처럼 금액만 말해도 거래대금 (2026-12-18 19:57 아버지: 서버가 조건을 빼 45종목인데 답 글은 '거래대금 50억 이상 45개').
+// 시총·순매수 금액이면 아님
+const BARE_EOK = /\d\s*억/;
+const NOT_TRADE_EOK = /시총|시가\s*총액|순매[수도]|매수|매도/;
+
 export function stripUnaskedTradeValue(name: string, args: Record<string, unknown>, question: string): Record<string, unknown> {
   if (name !== "screen_stocks" && name !== "rank_period_returns") return args;
   if (TRADE_WORDS.test(question) || NARROW_WORDS.test(question)) return args;
+  if (BARE_EOK.test(question) && !NOT_TRADE_EOK.test(question)) return args;
   if (!TRADE_KEYS.some((k) => args[k] != null)) return args;
   const out = { ...args };
   for (const k of TRADE_KEYS) delete out[k];

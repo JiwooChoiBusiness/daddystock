@@ -1,5 +1,20 @@
 import { describe, expect, it } from "vitest";
-import { countKrxTradingDays, kstDateString, krxTradingDay, previousKrxTradingDay, previousKrxTradingDays } from "./krxCalendar";
+import { countKrxTradingDays, kstDateString, krxClosedReason, krxOpenOnOrBefore, krxTradingDay, krxTradingDaysBefore, previousKrxTradingDay, previousKrxTradingDays } from "./krxCalendar";
+
+describe("휴장 이유·거래일 세기 (2026-12-20 데이터 비서)", () => {
+  it("휴장 이유", () => {
+    expect(krxClosedReason("2026-12-12")).toBe("주말");
+    expect(krxClosedReason("2026-12-25")).toBe("성탄절");
+    expect(krxClosedReason("2026-07-17")).toBe("제헌절");
+    expect(krxClosedReason("2026-12-18")).toBeNull();
+  });
+  it("가장 최근 개장일·거래일로 N일 전", () => {
+    expect(krxOpenOnOrBefore("2026-12-19")).toBe("2026-12-18");
+    expect(krxOpenOnOrBefore("2026-12-18")).toBe("2026-12-18");
+    expect(krxTradingDaysBefore("2026-12-18", 5)).toBe("2026-12-11");
+    expect(krxTradingDaysBefore("2026-12-28", 1)).toBe("2026-12-24"); // 12/25 성탄절·주말 건너뜀
+  });
+});
 
 describe("previousKrxTradingDay", () => {
   const at = (date: string) => new Date(`${date}T08:10:00+09:00`);

@@ -56,6 +56,8 @@ describe("데이터 비서 도구", () => {
     expect(y.note).toContain("'오늘'은 11/27 장");
     const weekend = (await TOOL_IMPL.screen_stocks(ctx, { asOfDate: "2026-11-29", todayChange: "down" })).data as D;
     expect(weekend.basDd).toBe("20261127"); // 일요일 → 그 전 거래일
+    expect((weekend as D & { closed?: string }).closed).toBe("11/29(일)는 휴장일(주말)이라 바로 전 거래일 11/27 장 기준으로 찾았어요.");
+    expect((y as D & { closed?: string }).closed).toBeUndefined();
     expect(weekend.top.rows.map((x) => x[0])).toEqual(["NAVER"]);
     const same = (await TOOL_IMPL.screen_stocks(ctx, { asOfDate: "2026-11-30", todayChange: "up" })).data as D;
     expect(same.basDd).toBe("20261130");
