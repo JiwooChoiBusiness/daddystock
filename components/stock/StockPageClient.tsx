@@ -182,8 +182,11 @@ function StockPageInner({ symbol }: { symbol: string }) {
     const out: ChartIndicators = {};
     if (settings.indicators.rsi) out.rsi = rsi(closes, 14);
     if (settings.indicators.macd) out.macd = macd(closes);
-    // 2026-12-18 추가: 볼린저(3일·3표준편차, 가격 칸) · OBV(14일 평균 + 9일 시그널, MACD 위 칸)
-    if (settings.indicators.boll) out.boll = bollinger(closes, 3, 3);
+    // 2026-12-18 추가: 볼린저(가격 칸) · OBV(14일 평균 + 9일 시그널, MACD 위 칸)
+    // 2026-12-20 아버지 요청: 볼린저 두 개 — 3일·시가·3배 + 20일·종가·2배 (HTS 설정 그대로)
+    if (settings.indicators.boll) {
+      out.boll = { short: bollinger(candles.map((c) => c.open), 3, 3), long: bollinger(closes, 20, 2) };
+    }
     if (settings.indicators.obv) out.obv = obvLines(candles, 14, 9);
     if (settings.indicators.disparity) {
       out.disparity = disparity(closes, sma(closes, settings.disparityBase));

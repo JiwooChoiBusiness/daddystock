@@ -45,8 +45,8 @@ export interface ChartIndicators {
   rsi?: Series;
   macd?: MacdResult;
   disparity?: Series;
-  /** 볼린저밴드 (가격 칸 선 3개, 2026-12-18) */
-  boll?: BollingerResult;
+  /** 볼린저밴드 두 개 (가격 칸, 위·아래 선만): short 3일·시가·3배(실선) · long 20일·종가·2배(점선) — 2026-12-20 */
+  boll?: { short: BollingerResult; long: BollingerResult };
   /** OBV 14일 평균 + 9일 시그널 (MACD 위 칸, 2026-12-18) */
   obv?: ObvResult;
 }
@@ -99,17 +99,37 @@ const isLight = () => document.documentElement.dataset.theme === "light";
 /** OBV 두 선: 서로 반대되는 색 (하늘 ↔ 주황), 라이트 모드는 진하게 */
 const obvColors = () => (isLight() ? { line: "#0284C7", signal: "#EA580C" } : { line: "#38BDF8", signal: "#FB923C" });
 
-/** 두 선이 엇갈린 봉에 화살표 (아래→위 ▲ 빨강·아래쪽, 위→아래 ▼ 파랑·위쪽) — MACD·OBV 칸 (2026-12-18) */
+/**
+ * 두 선이 엇갈린 봉에 화살표 — MACD·OBV 칸 (2026-12-18)
+ * 아래→위 ▲(골든색)는 엇갈린 값 바로 아래, 위→아래 ▼(데드색)는 바로 위에 찍는다.
+ * 봉 위·아래(aboveBar/belowBar)에 붙이면 라이브러리가 칸 위아래에 화살표 자리를 비워 둬서
+ * 100px 칸의 선이 납작하게 눌렸다 (2026-12-20) → 값 위치에 찍고 createSeriesMarkers(..., { autoScale: false })
+ */
 function crossMarkers(candles: Candle[], a: Series, b: Series, gmtoffset: number) {
   const gc = cssVar("--signal-gc"), dc = cssVar("--signal-dc");
   return crossings(a, b).map(({ index, dir }) => ({
     time: (candles[index].time + gmtoffset) as UTCTimestamp,
-    position: dir === "up" ? ("belowBar" as const) : ("aboveBar" as const),
+    position: dir === "up" ? ("atPriceTop" as const) : ("atPriceBottom" as const),
+    price: a[index] as number,
     shape: dir === "up" ? ("arrowUp" as const) : ("arrowDown" as const),
     color: dir === "up" ? gc : dc,
     size: 0.7,
   }));
 }
+
+/**
+ * 1억 이상 숫자는 "6.3억"으로 짧게 (OBV 눈금 632,596,651 → 6.3억, 2026-12-20).
+ * 차트 전체 localization.priceFormatter가 칸별 priceFormat보다 먼저 적용돼서 거기서 처리.
+ * 주가·대부분의 거래량은 1억 미만이라 그대로 보인다. 축 글자가 짧아지면 모든 칸의 그림 폭도 넓어진다.
+ */
+function eokCount(v: number): string {
+  const a = Math.abs(v);
+  return `${v < 0 ? "-" : ""}${(a / 1e8).toLocaleString("ko-KR", { maximumFractionDigits: a >= 1e10 ? 0 : 1 })}억`;
+}
+
+/** 볼린저 선 색: 다크 흰색 · 라이트 진한 회색, 봉보다 튀지 않게 살짝 흐리게 (짧은 밴드가 조금 더 진함) */
+const bollColor = (strong: boolean) =>
+  isLight() ? (strong ? "rgba(17, 24, 39, 0.7)" : "rgba(17, 24, 39, 0.5)") : strong ? "rgba(255, 255, 255, 0.8)" : "rgba(255, 255, 255, 0.6)";
 
 const eokText = (won: number) => {
   const eok = won / 1e8;
@@ -257,7 +277,7 @@ export default function StockChart({
         { color: oc.signal, lineWidth: 1, priceLineVisible: false, lastValueVisible: false, priceFormat: { type: "volume" } },
         pane
       );
-      obvMarkersRef.current = createSeriesMarkers(obvLineRef.current) as ISeriesMarkersPluginApi<UTCTimestamp>;
+      obvMarkersRef.current = createSeriesMarkers(obvLineRef.current, [], { autoScale: false }) as ISeriesMarkersPluginApi<UTCTimestamp>;
       heights.push(INDICATOR_PANE_HEIGHT);
       pane++;
     }
@@ -277,7 +297,7 @@ export default function StockChart({
         { color: cssVar("--ma-1"), lineWidth: 1, priceLineVisible: false, lastValueVisible: false },
         pane
       );
-      macdMarkersRef.current = createSeriesMarkers(macdLineRef.current) as ISeriesMarkersPluginApi<UTCTimestamp>;
+      macdMarkersRef.current = createSeriesMarkers(macdLineRef.current, [], { autoScale: false }) as ISeriesMarkersPluginApi<UTCTimestamp>;
       heights.push(INDICATOR_PANE_HEIGHT);
       pane++;
     }
@@ -454,8 +474,8 @@ export default function StockChart({
       },
       localization: {
         priceFormatter: isKrw
-          ? (p: number) => Math.round(p).toLocaleString("ko-KR")
-          : (p: number) => p.toFixed(2),
+          ? (p: number) => (Math.abs(p) >= 1e8 ? eokCount(p) : Math.round(p).toLocaleString("ko-KR"))
+          : (p: number) => (Math.abs(p) >= 1e8 ? eokCount(p) : p.toFixed(2)),
         timeFormatter: crosshairTimeFormatter,
       },
     });
@@ -515,17 +535,19 @@ export default function StockChart({
       shares,
     };
 
-    // 볼린저밴드: 가격 칸에 위·가운데·아래 선 (다크 흰색 / 라이트 진한 회색, 가운데는 점선). 켜고 끄는 데 리마운트 없이 다시 그림
+    // 볼린저밴드 두 개: 위·아래 선만 (가운데 평균선은 이평선과 겹쳐 뺌). 3일·시가 = 실선, 20일·종가 = 점선.
+    // 켜고 끄는 데 리마운트 없이 다시 그림
     bollRefs.current.forEach((x) => chart.removeSeries(x));
     bollRefs.current = [];
     if (indicators.boll) {
-      const color = cssVar("--text-primary");
-      const parts: [Series, LineStyle][] = [
-        [indicators.boll.upper, LineStyle.Solid],
-        [indicators.boll.middle, LineStyle.Dashed],
-        [indicators.boll.lower, LineStyle.Solid],
+      const { short, long } = indicators.boll;
+      const parts: [Series, LineStyle, string][] = [
+        [short.upper, LineStyle.Solid, bollColor(true)],
+        [short.lower, LineStyle.Solid, bollColor(true)],
+        [long.upper, LineStyle.Dashed, bollColor(false)],
+        [long.lower, LineStyle.Dashed, bollColor(false)],
       ];
-      bollRefs.current = parts.map(([data, style]) => {
+      bollRefs.current = parts.map(([data, style, color]) => {
         const line = chart.addSeries(
           LineSeries,
           { color, lineWidth: 1, lineStyle: style, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false, autoscaleInfoProvider: () => null },

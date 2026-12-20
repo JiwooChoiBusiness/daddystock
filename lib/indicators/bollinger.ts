@@ -9,7 +9,7 @@ export interface BollingerResult {
 
 /**
  * 볼린저밴드 (표준편차 방식): 가운데 = period일 단순평균, 위·아래 = 평균 ± k × 표준편차(그 period일, 모집단).
- * 차트 기본값 3일·3표준편차 (2026-12-18 아버지 요청)
+ * 종목 차트는 두 개를 그림: 3일·시가·3배 + 20일·종가·2배 (2026-12-20 아버지 요청)
  */
 export function bollinger(values: number[], period = 3, k = 3): BollingerResult {
   const middle = sma(values, period);
