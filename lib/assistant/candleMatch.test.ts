@@ -138,6 +138,14 @@ describe("봉 사이 간격 (2026-12-23 '색 순서만 맞추는 게 아니라 �
     const p = normalize(photoV);
     expect(similarity(p, p)).toBe(100);
   });
+  it("앞 봉들이 납작한 종목은 평균 차이가 작아도 닮은 게 아님 (배포 뒤 점검: V자 사진에 롯데칠성 85.2%)", () => {
+    const v = parsePattern("음:89,89,38,38 음:55,55,13,13 음:24,24,0,0 양:20,63,20,63 양:63,100,63,100")!;
+    const low: [number, number, number, number][] = [[1020, 1026, 1012, 1018], [1019, 1025, 1010, 1017], [1018, 1024, 1008, 1016], [1019, 1030, 1000, 1024], [1033, 1090, 1030, 1086]];
+    const r = matchAll(new Map([["납작", mk(low)]]), v);
+    expect(r).toHaveLength(1);
+    expect(r[0].near).toBe(false);
+    expect(r[0].sim).toBeLessThan(80);
+  });
   it("봉이 많으면 간격은 개수로", () => {
     const ten = parsePattern("양:79,100,74,81 음:78,91,25,32 양:20,52,2,50 도:58,78,57,59 음:51,52,21,25 양:12,31,0,22 양:18,43,8,42 음:51,63,36,36 양:45,59,32,58 음:50,52,14,22")!;
     expect(describeGaps(ten)).toBe("갭상승 3곳, 갭하락 4곳, 붙음 2곳");

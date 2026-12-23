@@ -98,7 +98,7 @@ describe("차트 사진 읽기 정리", () => {
     const part = composeImageAnswer(read, { basDd: "20261214", count: 30, near: 2, nearGaps: "1/2", top: rows });
     expect(part).toContain("봉 사이 간격까지 모두 맞는 종목은 없어서, 간격 2곳 중 1곳이 맞고 모양이 닮은 2개를 먼저 보여 드려요. 가장 닮은 건 에이(91%), 비(88%)예요.");
     const far = composeImageAnswer(read, { basDd: "20261214", count: 30, near: 0, nearGaps: null, top: rows });
-    expect(far).toContain("모양과 간격까지 닮은 종목은 오늘 없어요. 봉 색 순서만 같은 종목은 30개고, 그중 가장 가까운 건 에이(91%), 비(88%), 씨(80%)예요.");
+    expect(far).toContain("모양과 간격까지 닮은 종목은 오늘 없어요. 봉 색 순서가 같은 종목은 30개고, 그중 모양이 가장 가까운 건 에이(91%), 비(88%), 씨(80%)예요.");
     const none = composeImageAnswer({ ...read, total: 3, stockName: undefined, rangePct: null }, { basDd: "20261214", count: 0 });
     expect(none).toContain("사진 속 봉 3개)");
     expect(none).toContain("찾지 못했어요");

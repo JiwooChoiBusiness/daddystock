@@ -1,6 +1,6 @@
 // 차트 사진 속 봉 모양과 '오늘 기준' 같은 모양인 종목 찾기 (2026-12-14 아버지 요청: 음음양 사진 → 오늘 음음양, 긴 모양도 그대로)
 // 순수 함수: 봉 모양 문자열 ↔ 봉, 정규화, 색 맞춤, 모양 거리, 전체 종목 순위.
-// 모양 비교: 봉 N개를 그 구간의 최저가 0 ~ 최고가 100으로 맞춰 높이(시가·종가 가중 1, 고가·저가 0.5) + 봉 사이 간격 + 몸통 길이의 차이 → 닮음 % = 100 − 차이.
+// 모양 비교: 봉 N개를 그 구간의 최저가 0 ~ 최고가 100으로 맞춰 봉 높이 40%·몸통 길이 25%·봉 사이 간격 25%·꼬리 10% 차이의 제곱 평균 → 닮음 % = 100 − 차이.
 // 2026-12-23: 높이 평균만 보니 '음음양'이면 262~421종목이 다 '닮은 종목'이고, 봉이 뚝뚝 떨어진 사진에 봉끼리 겹친 종목이 1등으로 나옴 → 간격을 따로 재고, 간격까지 닮은 것(near)을 가름.
 // 사진의 가격 눈금은 참고 정보. 폰·AI 판독 모두 같은 0~100 모양 좌표로 비교한다.
 
@@ -88,13 +88,20 @@ export function describeGaps(p: Bar[]): string {
   return ["갭상승", "갭하락", "붙음"].filter(count).map((w) => `${w} ${count(w)}곳`).join(", ");
 }
 
-/** 닮음 % (두 쪽 모두 normalize): 높이 40%·간격 30%·몸통 길이 30%. 실제 시세 12일로 점검 — 85 이상이면 눈으로도 닮음, 82 아래는 달라 보임 */
+const middle = (b: Bar) => (b.o + b.c) / 2;
+const body = (b: Bar) => b.c - b.o;
+/** 닮음 % (두 쪽 모두 normalize): 봉 높이 40%·몸통 길이 25%·간격 25%·꼬리 10%, 차이는 제곱 평균 —
+ *  그냥 평균이면 봉 네 개가 납작한 종목도 V자 사진과 85%가 나옴 (한두 봉이 크게 다른 게 묻힘) */
 export function similarity(p: Bar[], d: Bar[]): number {
-  const off = (a: number[], b: number[]) => (a.length ? a.reduce((t, x, i) => t + Math.abs(x - b[i]), 0) / a.length / 100 : 0);
-  const body = (b: Bar[]) => b.map((x) => x.c - x.o);
-  return 100 * (1 - (0.4 * shapeDistance(p, d) + 0.3 * off(gapsOf(p), gapsOf(d)) + 0.3 * off(body(p), body(d))));
+  const sq = (a: number[], b: number[]) => (a.length ? a.reduce((t, x, i) => t + (x - b[i]) ** 2, 0) / a.length : 0);
+  const wicks = (b: Bar[]) => b.flatMap((x) => [x.h, x.l]);
+  return Math.max(0, 100 - Math.sqrt(0.4 * sq(p.map(middle), d.map(middle)) + 0.25 * sq(p.map(body), d.map(body)) + 0.25 * sq(gapsOf(p), gapsOf(d)) + 0.1 * sq(wicks(p), wicks(d))));
 }
+/** 가장 크게 어긋난 봉의 차이 (봉 높이·몸통 길이, 0~100) */
+export const worstBar = (p: Bar[], d: Bar[]): number => Math.max(...p.map((b, i) => Math.max(Math.abs(middle(b) - middle(d[i])), Math.abs(body(b) - body(d[i])))));
+// 실제 시세 12일치를 아버지 사진 모양 5개로 그려 본 결과: 85 이상이고 가장 어긋난 봉이 35 안이면 눈으로도 닮음, 82 아래는 달라 보임
 export const NEAR_SIM = 85;
+export const NEAR_WORST = 35;
 
 /** 변동 폭이 다를 때 깎는 정도 (0 ~ 0.1): 4배 이상 차이면 0.1 */
 export function rangePenalty(patternPct: number | null | undefined, dataPct: number): number {
@@ -115,7 +122,7 @@ export interface MatchRow {
   sim: number; // 닮음 % (0~100, 소수 1자리)
   miss: number; // 색이 다른 봉 수
   gapHit: number; // 사진과 맞는 봉 사이 간격 수 (봉 N개면 N−1곳 중)
-  near: boolean; // 모양과 간격까지 닮음 (닮음 85 이상 + 간격이 모두 맞음. 그런 종목이 없으면 가장 많이 맞는 것 — 절반 넘게)
+  near: boolean; // 모양과 간격까지 닮음 (닮음 85 이상, 크게 어긋난 봉 없음 + 간격이 모두 맞음. 그런 종목이 없으면 가장 많이 맞는 것 — 절반 넘게)
   rangePct: number; // 그 구간 최저가 → 최고가 %
   bars: Bar[]; // 그 구간 0~100 (카드 미니 차트용)
 }
@@ -127,6 +134,7 @@ export function matchAll(series: Map<string, Series>, pattern: PatternBar[], opt
   const p = normalize(pattern);
   const pGaps = gapsOf(p);
   const out: MatchRow[] = [];
+  const alike: MatchRow[] = [];
   for (const [code, s] of series) {
     const t = s.A.length - 1;
     if (t - n + 1 < 0) continue;
@@ -147,9 +155,10 @@ export function matchAll(series: Map<string, Series>, pattern: PatternBar[], opt
     const rangePct = (hi / lo - 1) * 100;
     const sim = Math.round(Math.max(0, similarity(p, d) - 100 * rangePenalty(opts.rangePct, rangePct)) * 10) / 10;
     const gapHit = gapsOf(d).filter((g, i) => gapFits(pGaps[i], g)).length;
-    out.push({ code, sim, miss, gapHit, near: false, rangePct: Math.round(rangePct * 10) / 10, bars: d.map((b) => ({ o: Math.round(b.o), h: Math.round(b.h), l: Math.round(b.l), c: Math.round(b.c) })) });
+    const row: MatchRow = { code, sim, miss, gapHit, near: false, rangePct: Math.round(rangePct * 10) / 10, bars: d.map((b) => ({ o: Math.round(b.o), h: Math.round(b.h), l: Math.round(b.l), c: Math.round(b.c) })) };
+    out.push(row);
+    if (sim >= NEAR_SIM && worstBar(p, d) <= NEAR_WORST) alike.push(row);
   }
-  const alike = out.filter((r) => r.sim >= NEAR_SIM);
   const best = Math.max(0, ...alike.map((r) => r.gapHit));
   if (best > (n - 1) / 2) for (const r of alike) r.near = r.gapHit === best;
   return out.sort((a, b) => a.miss - b.miss || Number(b.near) - Number(a.near) || b.sim - a.sim);

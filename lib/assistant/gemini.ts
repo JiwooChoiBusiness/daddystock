@@ -488,7 +488,7 @@ export function composeImageAnswer(read: Pick<CandleRead, "total" | "candles" | 
     const num = (v: number) => v.toLocaleString("ko-KR");
     const near = data.near ?? 0, rest = data.count - near;
     const [hit, all] = (data.nearGaps ?? "").split("/").map(Number);
-    if (!near) lines.push(`모양과 간격까지 닮은 종목은 오늘 없어요. 봉 색 순서만 같은 종목은 ${num(data.count)}개고, 그중 가장 가까운 건 ${best}예요.`);
+    if (!near) lines.push(`모양과 간격까지 닮은 종목은 오늘 없어요. 봉 색 순서가 같은 종목은 ${num(data.count)}개고, 그중 모양이 가장 가까운 건 ${best}예요.`);
     else {
       lines.push(hit < all
         ? `봉 사이 간격까지 모두 맞는 종목은 없어서, 간격 ${all}곳 중 ${hit}곳이 맞고 모양이 닮은 ${num(near)}개를 먼저 보여 드려요. 가장 닮은 건 ${best}예요.`

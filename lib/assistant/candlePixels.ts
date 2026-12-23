@@ -229,7 +229,7 @@ export function readAnyScheme(img: Rgba, n: number, tune: Partial<Tune> = {}): P
     ...abroad,
     confident: false,
     confidence: abroad.confidence === "low" ? "low" : "review",
-    reason: abroad.confidence === "high" ? "초록·빨강 해외식 차트예요. 초록을 양봉, 빨강을 음봉으로 읽었어요" : abroad.reason,
+    reason: `초록·빨강 해외식 차트로 보고 초록을 양봉, 빨강을 음봉으로 읽었어요${abroad.reason && abroad.confidence === "low" ? `. ${abroad.reason}` : ""}`,
   };
 }
 
