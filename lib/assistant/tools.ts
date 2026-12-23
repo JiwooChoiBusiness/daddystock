@@ -5,7 +5,7 @@ import type { KrxDailyRow, KrxMarket } from "@/lib/krx/openapi";
 import { HISTORY_DAYS, isIndividualStock, selectMovers, type StreakRow } from "@/lib/krx/movers";
 import { selectFlowStreaks, SUBJECT_LABEL, type FlowRow, type FlowSnapshot, type FlowStreakRow, type FlowSubject } from "@/lib/krx/flows";
 import { recentDisclosures } from "@/lib/naver/disclosures";
-import { applyFlows, applyHistory, buildSeries, historyDaysNeeded, needsFlows, needsHistory, type HistArgs, normSeq, adjustedCloses, flowSortValue } from "./historyConds";
+import { applyFlows, applyHistory, buildSeries, historyDaysNeeded, needsFlows, needsHistory, type HistArgs, normSeq, normSeqPcts, oneDayOnly, adjustedCloses, flowSortValue } from "./historyConds";
 import { applyColors, describePattern, encodePattern, matchAll, parsePattern, type PatternBar } from "./candleMatch";
 import { selectReversals } from "@/lib/krx/patterns";
 import {
@@ -21,7 +21,7 @@ import {
   type MlScoreSnapshot,
   type StockMetaSnapshot,
 } from "@/lib/krx/snapshot";
-import { countKrxTradingDays, isKrxOpenDate, krxClosedReason } from "@/lib/market/krxCalendar";
+import { countKrxTradingDays, isKrxOpenDate, krxClosedReason, krxTradingDaysBefore } from "@/lib/market/krxCalendar";
 import signalStats from "./signalStats.json";
 import { STATE_LABEL } from "@/lib/ml/policy";
 import { publishedGrades } from "@/lib/ml/orchestrator";
@@ -119,6 +119,21 @@ const inMarket = (m: KrxMarket, want?: unknown) => !want || want === "ALL" || m 
 const clampDays = (n: unknown) => Math.min(5, Math.max(2, Math.round(Number(n) || 2)));
 const clampLimit = (n: unknown, def = 10) => Math.min(20, Math.max(1, Math.round(Number(n) || def)));
 const latest = (ctx: Ctx) => ctx.days.at(-1)?.basDd;
+
+/**
+ * 기준일에 처음 거래된 종목 (전 거래일 시세에 없던 종목) — 등락률이 전날 종가가 아니라 공모가(기준가) 대비라
+ * '고가에서 -5% 하락 후 15% 오른' 답 4번이 모두 상장 첫날 종목을 맨 위로 보여 줌 (2026-12-18~23 다비오 180%·인터엑스·데스틴파워·엠디에스코리아).
+ * 전날 자료가 빠졌거나 덜 받은 날이면 (한꺼번에 20종목 넘게 새로 나오면) 표시하지 않음
+ */
+export function firstDayCodes(days: { basDd: string; rows: { code: string }[] }[]): Set<string> {
+  const [prev, last] = days.slice(-2);
+  if (!prev?.rows.length || !last || krxTradingDaysBefore(iso(last.basDd), 1).replace(/-/g, "") !== prev.basDd) return new Set();
+  const had = new Set(prev.rows.map((r) => r.code));
+  const fresh = last.rows.filter((r) => !had.has(r.code)).map((r) => r.code);
+  return new Set(fresh.length <= 20 ? fresh : []);
+}
+const FIRST_DAY = "상장 첫날";
+const firstDayNote = (names: string[]) => `${names.slice(0, 5).join("·")}${names.length > 5 ? ` 외 ${names.length - 5}종목` : ""}: ${FIRST_DAY}이라 등락률이 공모가 대비예요`;
 
 type PublicGrade = "상위" | "주의" | "보류" | "보통";
 const gradeCache = new WeakMap<MlScoreSnapshot, Map<string, PublicGrade>>();
@@ -397,9 +412,12 @@ function summary(ctx: Ctx): ToolResult {
   const topValue = [...last].sort((a, b) => (b.tradeValue ?? 0) - (a.tradeValue ?? 0)).slice(0, 5);
   const gainers = [...last].filter((r) => (r.tradeValue ?? 0) >= 1e9).sort((a, b) => b.changePct - a.changePct).slice(0, 5);
   const losers = [...last].filter((r) => (r.tradeValue ?? 0) >= 1e9).sort((a, b) => a.changePct - b.changePct).slice(0, 5);
+  const firstDay = firstDayCodes(ctx.days);
+  const fresh = [...new Map([...topValue, ...gainers, ...losers].filter((r) => firstDay.has(r.code)).map((r) => [r.code, r.name])).values()];
   return {
     data: {
       basDd: latest(ctx),
+      ...(fresh.length ? { dataNotes: [firstDayNote(fresh)] } : {}),
       market: { 코스피: byMarket("KOSPI"), 코스닥: byMarket("KOSDAQ") },
       tradeValueTop5: table(["종목", "등락%", "거래대금억"], topValue.map((r) => [r.name, r.changePct, eokNum(r.tradeValue ?? 0)])),
       gainersTop5_value10억이상: table(["종목", "등락%"], gainers.map((r) => [r.name, r.changePct])),
@@ -665,6 +683,8 @@ async function screen(ctx: Ctx, input: Record<string, unknown>): Promise<ToolRes
     minLowerWickPct: num(a.minLowerWickPct) ?? undefined,
     maxLowVsOpenPct: num(a.maxLowVsOpenPct) ?? undefined,
     maxCloseVsHighPct: num(a.maxCloseVsHighPct) ?? undefined,
+    minCloseVsLowPct: num(a.minCloseVsLowPct) ?? undefined,
+    maxCloseVsLowPct: num(a.maxCloseVsLowPct) ?? undefined,
     minLowerWickToBody: num(a.minLowerWickToBody) ?? undefined,
     minUpperWickToBody: num(a.minUpperWickToBody) ?? undefined,
     minGapPct: num(a.minGapPct) ?? undefined,
@@ -690,6 +710,7 @@ async function screen(ctx: Ctx, input: Record<string, unknown>): Promise<ToolRes
     minFromHighPct: num(a.minFromHighPct) ?? undefined,
     maxFromHighPct: num(a.maxFromHighPct) ?? undefined,
     candleSeq: normSeq(a.candleSeq, "양음도*") ?? undefined,
+    seqPcts: normSeqPcts(a.seqPcts, normSeq(a.candleSeq, "양음도*")?.length ?? 0) ?? undefined,
     seqBreaksFirst: a.seqBreaksFirst === true || undefined,
     changeSeq: normSeq(a.changeSeq, "상하*") ?? undefined,
     seqUpMinPct: num(a.seqUpMinPct) ?? undefined,
@@ -725,7 +746,7 @@ async function screen(ctx: Ctx, input: Record<string, unknown>): Promise<ToolRes
     const series = buildSeries(hist, codes);
     // 최근 상장 등으로 필요한 날수만큼 자료가 없는 종목 — 조건에 '안 맞음'이 아니라 '계산 못 함' (2026-12-12 검토)
     const short = [...codes].filter((c) => (series.get(c)?.A.length ?? 0) < Math.min(need, hist.length)).length;
-    if (short > 0) dataNotes.push(`최근 상장 등으로 ${short}종목은 필요한 ${Math.min(need, hist.length)}거래일 자료가 모자라 계산에서 빠졌어요`);
+    if (short > 0 && !oneDayOnly(h)) dataNotes.push(`최근 상장 등으로 ${short}종목은 필요한 ${Math.min(need, hist.length)}거래일 자료가 모자라 계산에서 빠졌어요`);
     const res = applyHistory(series, h);
     keep(res.keep);
     conds.push(...res.conds);
@@ -802,6 +823,7 @@ async function screen(ctx: Ctx, input: Record<string, unknown>): Promise<ToolRes
   if (pc) columns.push("기간수익률%", "기간평균거래대금억");
   if (invSum && !invFromFlows) columns.push(invLabel);
   const extraNames = [...extraCols.keys()].slice(0, 3);
+  const firstDay = firstDayCodes(ctx.days);
   columns.push(...extraNames);
   columns.push("ML");
   const rowOf = (r: KrxDailyRow) => {
@@ -829,8 +851,11 @@ async function screen(ctx: Ctx, input: Record<string, unknown>): Promise<ToolRes
     }
     const g = gradeOf(ctx, r.code);
     if (g) bits.push(`ML ${g}`);
+    if (firstDay.has(r.code)) bits.unshift(FIRST_DAY);
     return bits.join(" · ");
   };
+  const newNames = list.filter((r) => firstDay.has(r.code)).map((r) => r.name);
+  if (newNames.length) dataNotes.push(firstDayNote(newNames));
   const periods = pc ? list.map((r) => per(r.code, r.market)?.periodPct).filter((v): v is number => v != null) : [];
   return {
     data: {
@@ -1447,6 +1472,8 @@ export const TOOL_DECLS = [
         minLowerWickPct: S("NUMBER", "아랫꼬리 최소 % (빠졌다 회복한 폭)"),
         maxLowVsOpenPct: S("NUMBER", "장중 저가가 시가 대비 % 이하 (음수, '시가대비 5% 하락한 저가' → -5)"),
         maxCloseVsHighPct: S("NUMBER", "종가가 장중 고가 대비 % 이하 (음수, '고가에서 5% 하락' → -5)"),
+        minCloseVsLowPct: S("NUMBER", "종가가 그날 장중 저가보다 % 이상 높음 ('오늘 저가보다 5% 이상 위 종가'·'오늘 저점에서 10% 오른' → 10)"),
+        maxCloseVsLowPct: N,
         minLowerWickToBody: S("NUMBER", "아랫꼬리가 몸통의 N배 이상 (망치형)"),
         minUpperWickToBody: S("NUMBER", "윗꼬리가 몸통의 N배 이상"),
         minGapPct: S("NUMBER", "시가 갭 최소 %"),
@@ -1472,6 +1499,7 @@ export const TOOL_DECLS = [
         minFromHighPct: N,
         maxFromHighPct: S("NUMBER", "오늘 종가가 기간 최고가 대비 % 이하 ('고점에서 20% 빠진' → -20)"),
         candleSeq: S("STRING", "봉 순서 (오래된→오늘, 오늘로 끝남): 양 양봉, 음 음봉, 도 도지(몸통 아주 작음), * 아무거나. 예 '음음양', '음음음도'"),
+        seqPcts: S("STRING", "candleSeq 봉마다 그날 등락 폭 % (쉼표로 봉 수만큼, 안 말한 봉은 *): '15%양봉 음봉 음봉' → candleSeq 양음음 + seqPcts '15,*,*'"),
         seqBreaksFirst: S("BOOLEAN", "candleSeq 마지막 봉 종가가 첫 봉 몸통 위를 넘음 ('마지막 양봉이 첫 음봉을 넘어서는')"),
         changeSeq: S("STRING", "전날 대비 등락 순서 (오래된→오늘): 상 오름, 하 내림, * 아무거나. 예 '하하상상'"),
         seqUpMinPct: S("NUMBER", "changeSeq '상' 날마다 최소 % ('2일 연속 5~10% 상승' → 5)"),

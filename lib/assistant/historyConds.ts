@@ -27,6 +27,9 @@ export interface HistArgs {
   // 2026-12-10 아버지 질문에서: "시가대비 5% 하락한 저가", "고가에서 5% 하락", "아랫꼬리가 몸통보다 3배"
   maxLowVsOpenPct?: number; // 장중 저가가 시가보다 N% 이상 낮았음 (음수, 예: -5)
   maxCloseVsHighPct?: number; // 종가가 장중 고가보다 N% 이상 낮음 (음수)
+  // 2026-12-22·23 아버지: "오늘 저가 보다 5%이상 종가", "오늘 저점에서 10% 오른" — 그날 저가와 비교하는 조건이 없어 2일·20일 최저가로 찾던 것 (44 → 77, 40 → 1,649종목)
+  minCloseVsLowPct?: number; // 종가가 그날 장중 저가보다 N% 이상 높음
+  maxCloseVsLowPct?: number;
   minLowerWickToBody?: number; // 아랫꼬리 길이 ÷ 몸통 길이 N배 이상 (망치형)
   minUpperWickToBody?: number;
   minGapPct?: number; // 시가 갭 (전날 종가 대비 %)
@@ -54,6 +57,7 @@ export interface HistArgs {
   maxFromHighPct?: number; // "고점에서 20% 이상 빠진" → -20
   // 봉 순서: "음봉 음봉 양봉", "음봉 음봉 음봉 양봉도지", "2일 하락 후 2일 연속 5~10% 상승", "장악형"
   candleSeq?: string; // 오래된 → 오늘: 양(종가>시가) 음(종가<시가) 도(도지: 몸통이 그날 고가−저가의 15% 이하) *(아무거나)
+  seqPcts?: (number | null)[]; // candleSeq 봉마다 그날 등락 최소 폭 % (양수, 안 말한 봉은 null): "15%양봉 음봉 음봉" → [15, null, null]. 음봉이면 −N% 이하
   seqBreaksFirst?: boolean; // candleSeq 마지막 봉 종가가 첫 봉 몸통 위(시가·종가 중 큰 값)를 넘음
   changeSeq?: string; // 오래된 → 오늘: 상(전날보다 오름) 하(내림) *(아무거나)
   seqUpMinPct?: number; // changeSeq '상' 날마다 등락률 N% 이상
@@ -88,7 +92,7 @@ export interface HistArgs {
 
 export const HIST_KEYS: (keyof HistArgs)[] = [
   "maCross", "maTurn", "priorDays", "minPriorReturnPct", "maxPriorReturnPct", "priorDownStreak", "priorUpStreak", "lowestInDays", "highestInDays",
-  "candle", "prevCandle", "minBodyPct", "minUpperWickPct", "minLowerWickPct", "maxLowVsOpenPct", "maxCloseVsHighPct", "minLowerWickToBody", "minUpperWickToBody",
+  "candle", "prevCandle", "minBodyPct", "minUpperWickPct", "minLowerWickPct", "maxLowVsOpenPct", "maxCloseVsHighPct", "minCloseVsLowPct", "maxCloseVsLowPct", "minLowerWickToBody", "minUpperWickToBody",
   "minGapPct", "maxGapPct", "minVolRatio", "maxVolRatio",
   "volumeDownDays", "volumeUpDays",
   "minFromLowPct", "maxFromLowPct", "minLowDaysAgo", "maxLowDaysAgo", "minFromHighPct", "maxFromHighPct",
@@ -99,6 +103,11 @@ export const HIST_KEYS: (keyof HistArgs)[] = [
 export const FLOW_KEYS: (keyof HistArgs)[] = ["minForeignNetEok", "minInstNetEok", "minIndividualNetEok", "minForeignInstNetEok", "maxForeignNetEok", "maxInstNetEok"];
 
 export const needsHistory = (a: HistArgs) => HIST_KEYS.some((k) => a[k] != null);
+
+/** 하루(와 전날)만 보면 되는 조건 — 이것뿐이면 갓 상장한 종목도 계산되므로 '25거래일 자료가 모자라 빠졌다'고 하지 않음 (2026-12-23) */
+const ONE_DAY_KEYS = new Set<keyof HistArgs>(["candle", "minBodyPct", "minUpperWickPct", "minLowerWickPct", "maxLowVsOpenPct", "maxCloseVsHighPct", "minCloseVsLowPct", "maxCloseVsLowPct",
+  "minLowerWickToBody", "minUpperWickToBody", "minGapPct", "maxGapPct"]);
+export const oneDayOnly = (a: HistArgs) => HIST_KEYS.every((k) => a[k] == null || ONE_DAY_KEYS.has(k));
 export const needsFlows = (a: HistArgs) => FLOW_KEYS.some((k) => a[k] != null);
 
 /** 필요한 일수 (이평선·평균 계산 여유 포함) */
@@ -179,6 +188,17 @@ export function normSeq(v: unknown, chars: string): string | null {
   if (typeof v !== "string") return null;
   const t = v.replace(/봉|일|[\s,·→>\-]/g, "").replace(/\?/g, "*");
   return t.length >= 2 && t.length <= 10 && [...t].every((c) => chars.includes(c)) ? t : null;
+}
+
+/** 봉마다 %: "15,*,*" 또는 [15, null, null] → [15, null, null]. 봉 수가 다르거나 숫자가 하나도 없으면 null */
+export function normSeqPcts(v: unknown, len: number): (number | null)[] | null {
+  const parts = Array.isArray(v) ? v : typeof v === "string" ? v.split(",") : null;
+  if (!parts || parts.length !== len) return null;
+  const out = parts.map((x) => {
+    const n = Math.abs(parseFloat(String(x ?? "")));
+    return Number.isFinite(n) && n > 0 ? n : null;
+  });
+  return out.some((x) => x != null) ? out : null;
 }
 
 /** 이평선 기간 2~120일 (그 밖이면 null) */
@@ -424,6 +444,18 @@ export function applyHistory(series: Map<string, Series>, a: HistArgs): HistResu
   };
   dropCond(a.maxLowVsOpenPct, "장중 저가가 시가보다", "시가대비저가%", (s, t) => (s.l[t] / s.o[t] - 1) * 100);
   dropCond(a.maxCloseVsHighPct, "종가가 장중 고가보다", "고가대비종가%", (s, t) => (s.A[t] / s.h[t] - 1) * 100);
+  if (a.minCloseVsLowPct != null || a.maxCloseVsLowPct != null) {
+    const lo = a.minCloseVsLowPct, hi = a.maxCloseVsLowPct;
+    const c = col("저가대비종가%");
+    tests.push((s, code) => {
+      const t = s.A.length - 1;
+      if (t < 0 || !(s.o[t] > 0) || !(s.l[t] > 0)) return false;
+      const x = (s.A[t] / s.l[t] - 1) * 100;
+      c.set(code, r1(x));
+      return (lo == null || x >= lo) && (hi == null || x <= hi);
+    });
+    conds.push(`종가가 그날 장중 저가보다 ${range(lo, hi)} 높음`);
+  }
   // 꼬리 ÷ 몸통 배수 (몸통이 거의 없으면 꼬리가 있는 한 통과)
   const ratioCond = (v: number | undefined, which: "lower" | "upper", label: string, colName: string, back = 0) => {
     if (v == null || !(v > 0)) return;
@@ -578,6 +610,7 @@ export function applyHistory(series: Map<string, Series>, a: HistArgs): HistResu
   // 봉 순서 (오래된 → 오늘)
   const cs = normSeq(a.candleSeq, "양음도*");
   if (cs) {
+    const pcts = normSeqPcts(a.seqPcts, cs.length);
     tests.push((s) => {
       const t = s.A.length - 1;
       const k = cs.length;
@@ -588,12 +621,18 @@ export function applyHistory(series: Map<string, Series>, a: HistArgs): HistResu
         const ch = cs[j];
         const doji = rng > 0 ? Math.abs(c - o) <= rng * 0.15 : Math.abs(c - o) < 1e-9;
         if (ch === "양" ? !(c > o) : ch === "음" ? !(c < o) : ch === "도" ? !doji : false) return false;
+        const p = pcts?.[j];
+        if (p != null) {
+          const chg = s.chg[i];
+          if (ch === "음" ? !(chg <= -p) : ch === "양" ? !(chg >= p) : !(Math.abs(chg) >= p)) return false;
+        }
       }
       const f = t - k + 1;
       return !a.seqBreaksFirst || s.A[t] > Math.max(s.o[f], s.A[f]);
     });
     const word: Record<string, string> = { 양: "양봉", 음: "음봉", 도: "도지", "*": "아무 봉" };
-    conds.push(`봉 순서 ${[...cs].map((c) => word[c]).join(" → ")}(오늘)${a.seqBreaksFirst ? " · 마지막 봉 종가가 첫 봉 몸통 위를 넘음" : ""}`);
+    const pctOf = (c: string, j: number) => (pcts?.[j] == null ? "" : c === "음" ? `(${pcts[j]}% 이상 하락)` : c === "양" ? `(${pcts[j]}% 이상 상승)` : `(${pcts[j]}% 이상 움직임)`);
+    conds.push(`봉 순서 ${[...cs].map((c, j) => word[c] + pctOf(c, j)).join(" → ")}(오늘)${a.seqBreaksFirst ? " · 마지막 봉 종가가 첫 봉 몸통 위를 넘음" : ""}`);
   }
   const vs = normSeq(a.changeSeq, "상하*");
   if (vs) {
