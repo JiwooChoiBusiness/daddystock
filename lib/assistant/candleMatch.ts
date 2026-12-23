@@ -1,6 +1,7 @@
 // 차트 사진 속 봉 모양과 '오늘 기준' 같은 모양인 종목 찾기 (2026-12-14 아버지 요청: 음음양 사진 → 오늘 음음양, 긴 모양도 그대로)
 // 순수 함수: 봉 모양 문자열 ↔ 봉, 정규화, 색 맞춤, 모양 거리, 전체 종목 순위.
-// 모양 비교: 봉 N개를 그 구간의 최저가 0 ~ 최고가 100으로 맞춰 시가·종가(가중 1)·고가·저가(가중 0.5) 차이의 평균 → 닮음 % = 100 − 차이.
+// 모양 비교: 봉 N개를 그 구간의 최저가 0 ~ 최고가 100으로 맞춰 높이(시가·종가 가중 1, 고가·저가 0.5) + 봉 사이 간격 + 몸통 길이의 차이 → 닮음 % = 100 − 차이.
+// 2026-12-23: 높이 평균만 보니 '음음양'이면 262~421종목이 다 '닮은 종목'이고, 봉이 뚝뚝 떨어진 사진에 봉끼리 겹친 종목이 1등으로 나옴 → 간격을 따로 재고, 간격까지 닮은 것(near)을 가름.
 // 사진의 가격 눈금은 참고 정보. 폰·AI 판독 모두 같은 0~100 모양 좌표로 비교한다.
 
 export type Color = "양" | "음" | "도";
@@ -72,6 +73,29 @@ export function shapeDistance(p: Bar[], d: Bar[]): number {
   return sum / (p.length * 3 * 100);
 }
 
+/** 봉 사이 간격: 그날 시가 − 앞 봉 종가 (0~100 눈금, 봉 N개면 N−1곳). + 갭상승, − 갭하락 */
+export const gapsOf = (b: Bar[]): number[] => b.slice(1).map((x, i) => Math.round((x.o - b[i].c) * 100) / 100);
+const GAP_SEEN = 8; // 눈에 띄게 떨어진 정도
+const GAP_TOL = 10; // 사진 판독 오차(±5씩)만큼은 같은 간격으로
+/** 두 간격이 같다고 볼 수 있나: 10 안(큰 간격은 그 절반 안), 사진에서 뚜렷이 떨어졌으면 방향도 같아야 */
+export const gapFits = (p: number, d: number): boolean => Math.abs(p - d) <= Math.max(GAP_TOL, Math.abs(p) * 0.5) && (Math.abs(p) < GAP_SEEN || p * d > 0);
+export const gapWord = (g: number): string => (g >= GAP_SEEN ? "갭상승" : g <= -GAP_SEEN ? "갭하락" : "붙음");
+/** 사진 모양의 봉 사이를 쉬운 말로: "갭하락 → 붙음" (6봉까지), 더 길면 개수로 */
+export function describeGaps(p: Bar[]): string {
+  const words = gapsOf(normalize(p)).map(gapWord);
+  if (words.length <= 5) return words.join(" → ");
+  const count = (w: string) => words.filter((x) => x === w).length;
+  return ["갭상승", "갭하락", "붙음"].filter(count).map((w) => `${w} ${count(w)}곳`).join(", ");
+}
+
+/** 닮음 % (두 쪽 모두 normalize): 높이 40%·간격 30%·몸통 길이 30%. 실제 시세 12일로 점검 — 85 이상이면 눈으로도 닮음, 82 아래는 달라 보임 */
+export function similarity(p: Bar[], d: Bar[]): number {
+  const off = (a: number[], b: number[]) => (a.length ? a.reduce((t, x, i) => t + Math.abs(x - b[i]), 0) / a.length / 100 : 0);
+  const body = (b: Bar[]) => b.map((x) => x.c - x.o);
+  return 100 * (1 - (0.4 * shapeDistance(p, d) + 0.3 * off(gapsOf(p), gapsOf(d)) + 0.3 * off(body(p), body(d))));
+}
+export const NEAR_SIM = 85;
+
 /** 변동 폭이 다를 때 깎는 정도 (0 ~ 0.1): 4배 이상 차이면 0.1 */
 export function rangePenalty(patternPct: number | null | undefined, dataPct: number): number {
   if (patternPct == null || !(patternPct > 0) || !(dataPct > 0)) return 0;
@@ -90,15 +114,18 @@ export interface MatchRow {
   code: string;
   sim: number; // 닮음 % (0~100, 소수 1자리)
   miss: number; // 색이 다른 봉 수
+  gapHit: number; // 사진과 맞는 봉 사이 간격 수 (봉 N개면 N−1곳 중)
+  near: boolean; // 모양과 간격까지 닮음 (닮음 85 이상 + 간격이 모두 맞음. 그런 종목이 없으면 가장 많이 맞는 것 — 절반 넘게)
   rangePct: number; // 그 구간 최저가 → 최고가 %
   bars: Bar[]; // 그 구간 0~100 (카드 미니 차트용)
 }
 
-/** 전체 종목에서 마지막 N봉(오늘로 끝남)이 사진 모양과 닮은 순서. 색이 다른 봉이 allowMiss 개 이하인 것만 */
+/** 전체 종목에서 마지막 N봉(오늘로 끝남)이 사진 모양과 닮은 순서. 색이 다른 봉이 allowMiss 개 이하인 것만. 간격까지 닮은 것(near)이 먼저 */
 export function matchAll(series: Map<string, Series>, pattern: PatternBar[], opts: { allowMiss?: number; rangePct?: number | null } = {}): MatchRow[] {
   const n = pattern.length;
   const allow = Math.max(0, Math.min(3, Math.round(opts.allowMiss ?? 0)));
   const p = normalize(pattern);
+  const pGaps = gapsOf(p);
   const out: MatchRow[] = [];
   for (const [code, s] of series) {
     const t = s.A.length - 1;
@@ -118,10 +145,14 @@ export function matchAll(series: Map<string, Series>, pattern: PatternBar[], opt
     if (miss > allow) continue;
     const d = normalize(win);
     const rangePct = (hi / lo - 1) * 100;
-    const dist = shapeDistance(p, d) + rangePenalty(opts.rangePct, rangePct);
-    out.push({ code, sim: Math.round(Math.max(0, 1 - dist) * 1000) / 10, miss, rangePct: Math.round(rangePct * 10) / 10, bars: d.map((b) => ({ o: Math.round(b.o), h: Math.round(b.h), l: Math.round(b.l), c: Math.round(b.c) })) });
+    const sim = Math.round(Math.max(0, similarity(p, d) - 100 * rangePenalty(opts.rangePct, rangePct)) * 10) / 10;
+    const gapHit = gapsOf(d).filter((g, i) => gapFits(pGaps[i], g)).length;
+    out.push({ code, sim, miss, gapHit, near: false, rangePct: Math.round(rangePct * 10) / 10, bars: d.map((b) => ({ o: Math.round(b.o), h: Math.round(b.h), l: Math.round(b.l), c: Math.round(b.c) })) });
   }
-  return out.sort((a, b) => a.miss - b.miss || b.sim - a.sim);
+  const alike = out.filter((r) => r.sim >= NEAR_SIM);
+  const best = Math.max(0, ...alike.map((r) => r.gapHit));
+  if (best > (n - 1) / 2) for (const r of alike) r.near = r.gapHit === best;
+  return out.sort((a, b) => a.miss - b.miss || Number(b.near) - Number(a.near) || b.sim - a.sim);
 }
 
 /** 색만 고치기 ('세 번째는 음봉이야'): colors 길이가 같을 때만. 몸통 방향이 색과 어긋나면 시가·종가를 바꿈 */

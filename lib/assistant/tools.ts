@@ -6,7 +6,7 @@ import { HISTORY_DAYS, isIndividualStock, selectMovers, type StreakRow } from "@
 import { selectFlowStreaks, SUBJECT_LABEL, type FlowRow, type FlowSnapshot, type FlowStreakRow, type FlowSubject } from "@/lib/krx/flows";
 import { recentDisclosures } from "@/lib/naver/disclosures";
 import { applyFlows, applyHistory, buildSeries, historyDaysNeeded, needsFlows, needsHistory, type HistArgs, normSeq, normSeqPcts, oneDayOnly, adjustedCloses, flowSortValue } from "./historyConds";
-import { applyColors, describePattern, encodePattern, matchAll, parsePattern, type PatternBar } from "./candleMatch";
+import { applyColors, describeGaps, describePattern, encodePattern, matchAll, parsePattern, type PatternBar } from "./candleMatch";
 import { selectReversals } from "@/lib/krx/patterns";
 import {
   loadDerived,
@@ -35,6 +35,8 @@ export interface Card {
   chg?: number;
   tv?: number;
   per?: number;
+  /** 차트 모양 찾기: 모양과 봉 사이 간격까지 닮음 (아니면 봉 색 순서만 같음) */
+  near?: boolean;
   /** 미니 봉 차트를 이 봉들로 (0~100 시가·고가·저가·종가) — 차트 모양 찾기에서 맞춘 구간 */
   bars?: [number, number, number, number][];
 }
@@ -1316,10 +1318,14 @@ async function matchCandles(ctx: Ctx, a: Record<string, unknown>): Promise<ToolR
   const widened = explicit == null && allow > 0 && rows.length > 0;
   if (widened) notes.push(`색이 딱 맞는 종목이 없어 봉 색이 ${allow}개까지 다른 것도 넣었어요`);
   if (!rows.length && explicit == null) allow = 0;
+  const near = rows.filter((r) => r.near);
+  const gapAll = n - 1;
+  const gapBest = near[0]?.gapHit ?? 0;
   const requested = num(a.limit);
   const shown = requested == null ? rows : rows.slice(0, Math.max(1, Math.round(requested)));
   const conds = [
     `봉 ${n}개 모양 (${describePattern(pattern)}, 마지막이 오늘)`,
+    `봉 사이 ${describeGaps(pattern)}`,
     ...(allow ? [`봉 색 ${allow}개까지 달라도${widened ? " (딱 맞는 종목이 없어 넓힘)" : ""}`] : explicit === 0 ? ["봉 색 모두 일치"] : []),
     ...(a.market && a.market !== "ALL" ? [a.market === "KOSPI" ? "코스피" : "코스닥"] : []),
     ...(a.ml === "top" || a.ml === "caution" ? [a.ml === "top" ? "ML 상위" : "ML 주의"] : []),
@@ -1334,18 +1340,20 @@ async function matchCandles(ctx: Ctx, a: Record<string, unknown>): Promise<ToolR
       conditions: conds,
       pattern: encodePattern(pattern),
       count: rows.length,
+      near: near.length, // 모양과 봉 사이 간격까지 닮은 종목 (나머지 count − near 개는 봉 색 순서만 같음)
+      nearGaps: near.length ? `${gapBest}/${gapAll}` : null,
       compared: series.size,
       ...(notes.length ? { note: notes.join(". ") } : {}),
       top: table(
-        ["종목", "닮음%", "색다름", "오늘%", "거래대금억", "구간변동%"],
+        ["종목", "닮음%", "색다름", "오늘%", "거래대금억", "구간변동%", "맞은간격", "간격까지닮음"],
         shown.slice(0, 20).map((r) => {
           const row = byCode.get(r.code)!;
-          return [row.name, r.sim, r.miss, Math.round(row.changePct * 100) / 100, eokNum(row.tradeValue ?? 0), r.rangePct];
+          return [row.name, r.sim, r.miss, Math.round(row.changePct * 100) / 100, eokNum(row.tradeValue ?? 0), r.rangePct, `${r.gapHit}/${gapAll}`, r.near ? "예" : "아니오"];
         }),
       ),
     },
     cards: {
-      title: `닮은 모양 (봉 ${n}개, 오늘까지) ${rows.length.toLocaleString("ko-KR")}종목${shown.length < rows.length ? ` 중 상위 ${shown.length}개` : ""}`,
+      title: `닮은 모양 (봉 ${n}개, 오늘까지) ${near.length && near.length < rows.length ? `${near.length.toLocaleString("ko-KR")}종목 · 색 순서만 같은 것까지 ` : ""}${rows.length.toLocaleString("ko-KR")}종목${shown.length < rows.length ? ` 중 상위 ${shown.length}개` : ""}`,
       pattern,
       items: shown.map((r) => {
         const row = byCode.get(r.code)!;
@@ -1353,7 +1361,8 @@ async function matchCandles(ctx: Ctx, a: Record<string, unknown>): Promise<ToolR
           code: r.code,
           name: row.name,
           market: row.market,
-          sub: `닮음 ${r.sim}% · 오늘 ${pct(row.changePct, 2)}${r.miss ? ` · 색 ${r.miss}개 다름` : ""}`,
+          sub: `닮음 ${r.sim}% · 오늘 ${pct(row.changePct, 2)}${r.miss ? ` · 색 ${r.miss}개 다름` : ""}${r.gapHit === gapAll ? " · 간격 맞음" : ` · 간격 ${gapAll}곳 중 ${r.gapHit}곳`}`,
+          near: r.near,
           chg: row.changePct,
           tv: eokNum(row.tradeValue ?? 0),
           bars: r.bars.map((b) => [b.o, b.h, b.l, b.c] as [number, number, number, number]),

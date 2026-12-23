@@ -24,7 +24,7 @@ import type { SummaryKind, SummaryTicket } from "@/lib/assistant/summary";
 // 데이터 비서: 우리 데이터(연속·수급·반등 패턴·ML 등급·종목 시세)를 조회해 짧게 답한다. 이어지는 질문 가능.
 // 폰은 전체 화면 + 왼쪽 서랍(지난 대화), 태블릿·PC는 큰 창 + 접히는 사이드바. 대화는 이 기기 IndexedDB에만 저장(lib/storage/chats).
 
-type Card = { code: string; name: string; market: "KOSPI" | "KOSDAQ"; sub: string; chg?: number; tv?: number; per?: number; bars?: [number, number, number, number][] };
+type Card = { code: string; name: string; market: "KOSPI" | "KOSDAQ"; sub: string; chg?: number; tv?: number; per?: number; near?: boolean; bars?: [number, number, number, number][] };
 /** 차트 사진에서 읽은 봉 (0~100) — 목록 위에 '읽은 모양'으로 */
 type PatternBar = { color: string; o: number; h: number; l: number; c: number };
 type Cards = { title: string; items: Card[]; pattern?: PatternBar[] };
@@ -282,10 +282,15 @@ function CardList({ cards, onPick }: { cards: Cards; onPick: (c: Card) => void }
   const [page, setPage] = useState(0);
   const [sort, setSort] = useState<SortKey>("base");
   const [q, setQ] = useState("");
+  const [loose, setLoose] = useState(false);
   const many = cards.items.length > PER_PAGE;
   const hasPer = cards.items.some((c) => c.per != null);
   const sorts: [SortKey, string][] = [["base", "기본"], ["chg", "오늘 등락"], ["tv", "거래대금"], ...(hasPer ? ([["per", "기간 수익률"]] as [SortKey, string][]) : [])];
-  const filtered = q ? cards.items.filter((c) => c.name.includes(q) || c.code.includes(q)) : cards.items;
+  // 차트 모양 찾기: 모양·간격까지 닮은 것만 먼저, 누르면 봉 색 순서만 같은 것까지 (2026-12-23)
+  const nearN = cards.items.filter((c) => c.near).length;
+  const tiers = nearN > 0 && nearN < cards.items.length;
+  const pool = tiers && !loose ? cards.items.filter((c) => c.near) : cards.items;
+  const filtered = q ? pool.filter((c) => c.name.includes(q) || c.code.includes(q)) : pool;
   const sorted = sort === "base" ? filtered : [...filtered].sort((a, b) => (b[sort] ?? -Infinity) - (a[sort] ?? -Infinity));
   const pages = Math.max(1, Math.ceil(sorted.length / PER_PAGE));
   const cur = Math.min(page, pages - 1);
@@ -309,6 +314,23 @@ function CardList({ cards, onPick }: { cards: Cards; onPick: (c: Card) => void }
           </div>
         )}
       </div>
+      {tiers && (
+        <div className="mt-1.5 flex gap-1" role="group" aria-label="닮은 정도">
+          {([[false, "간격까지 닮은 것", nearN], [true, "색만 같은 것도", cards.items.length]] as const).map(([v, label, n]) => (
+            <button
+              key={label}
+              onClick={() => {
+                setLoose(v);
+                setPage(0);
+              }}
+              aria-pressed={loose === v}
+              className={`min-h-9 flex-1 rounded-xl px-2 text-[12.5px] ${loose === v ? "bg-fill font-semibold text-primary" : "bg-surface text-tertiary"}`}
+            >
+              {label} <span className="tabular">{n.toLocaleString("ko-KR")}</span>
+            </button>
+          ))}
+        </div>
+      )}
       {many && (
         <div className="mt-1.5 flex flex-wrap items-center gap-1">
           {sorts.map(([k, label]) => (

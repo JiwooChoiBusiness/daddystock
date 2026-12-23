@@ -83,3 +83,30 @@ describe("직접 고치기", () => {
     expect(olderBar(undefined).o).toBeGreaterThanOrEqual(0);
   });
 });
+
+describe("해외식 차트 (초록 상승·빨강 하락)", () => {
+  const palettes = { 초록빨강: { up: [38, 166, 91], down: [226, 60, 60] }, 트레이딩뷰: { up: [8, 153, 129], down: [242, 54, 69] }, 옛청록: { up: [38, 166, 154], down: [239, 83, 80] } } as const;
+  it.each(Object.entries(palettes))("%s: 초록을 양봉, 빨강을 음봉으로 읽고 '확인'으로", (_, p) => {
+    const palette = { up: [...p.up], down: [...p.down] } as unknown as NamuOpts["palette"];
+    for (const o of [{ seed: 4, n: 5, dark: true }, { seed: 9, n: 8 }, { seed: 12, n: 20, dark: true }]) {
+      const r = check({ ...o, palette, maCount: 0, gap: 0.03 });
+      expect(r.fits, `${JSON.stringify(o)} ${r.got} / 정답 ${r.want}`).toBe(true);
+      expect(r.read.confidence).toBe("review");
+      expect(r.read.reason).toContain("해외식");
+    }
+  });
+  it("초록 봉 없이 빨강만 계속 내려가는 사진은 '확실'이라 하지 않음", () => {
+    const { img } = namuChart({ seed: 1074, n: 8, width: 720, palette: { up: [90, 170, 50], down: [215, 60, 40] }, maCount: 0 }); // 8봉 모두 하락
+    const { read } = readPhoto(img, null);
+    expect(read.candles).toHaveLength(8);
+    expect(read.confidence).toBe("review");
+    expect(read.reason).toContain("해외식 차트라면");
+  });
+  it("국내 차트는 봉이 다 빨강이고 초록 이평선이 굵어도 해외식으로 보지 않음", () => {
+    for (const seed of [8, 10, 14]) { // 4봉이 모두 양봉인 그림
+      const { img, truth } = namuChart({ seed, n: 4, width: 720, dark: seed !== 14, maThick: 5 });
+      expect(truth.every((t) => t.up)).toBe(true);
+      expect(readPhoto(img, null).read.reason ?? "", `seed ${seed}`).not.toContain("해외식");
+    }
+  });
+});

@@ -4,7 +4,7 @@
 // GEMINI_MODELS가 없으면 모델 목록 API로 쓸 수 있는 Flash 계열을 찾아 최신순 체인을 만든다 (모델 이름이 자주 바뀌어서).
 import { describeToolStep, loadCtx, TOOL_DECLS, TOOL_IMPL, TOOL_TITLE, type ToolResult, type ToolStep } from "./tools";
 import { kstDateString, krxOpenOnOrBefore, krxTradingDay, krxTradingDaysBefore } from "@/lib/market/krxCalendar";
-import { describePattern, encodePattern, parsePattern, requestedCount } from "./candleMatch";
+import { describeGaps, describePattern, encodePattern, parsePattern, requestedCount } from "./candleMatch";
 import { readCandles, type CandleImage, type CandleRead } from "./candleReader";
 import { parseCandleQuery, refineCandleQuery } from "./candleQuery";
 import { Execution, resultCount, source } from "./trace";
@@ -151,7 +151,7 @@ const SYSTEM = `너는 'daddystock' 국장 대시보드의 데이터 비서야. 
 - 차트 모양 찾기: [직전 조회: match_candles …]가 있고 사용자가 그 모양을 고치거나 좁히면 match_candles 를 다시 불러. pattern·rangePct 는 [직전 조회] 것을 글자 그대로 복사하고, 말한 것만 바꿔:
   · "세 번째는 음봉이야" → colors (봉 수만큼, 그 자리만 바꾼 전체 — 예 '음양양' → '음양음') · "마지막 5개로" → last 5 · "색 1개는 달라도" → allowMiss 1 · "90% 이상만" → minSimilarity 90 · "코스닥만" → market KOSDAQ · "거래대금 10억 이상" → minTradeValueEok 10
   · 봉을 더 길게 보려면 사진이 다시 필요해 ("사진을 다시 올리면서 '마지막 15개'라고 말해 주세요"). 사진 없이 "음봉 음봉 양봉"처럼 말로만 물으면 screen_stocks candleSeq.
-  · 답에는 '이렇게 찾았어요: 봉 N개 모양(음봉 → …)'과 가장 닮은 종목 2~3개를 닮음 %와 함께. (수익률만 보는 rank_period_returns 말고 이것) · "100일 이전부터 우상향이고 30~50% 상승" → trend up, trendDays 100 + periodDays 100, minPeriodReturnPct 30, maxPeriodReturnPct 50 · "큰 하락 없이" → maxDrawdownPct 15 · "정배열" → maAligned bull · "우하향" → trend down
+  · 답에는 '이렇게 찾았어요: 봉 N개 모양(음봉 → …)'과 가장 닮은 종목 2~3개를 닮음 %와 함께. 결과의 near = 모양과 봉 사이 간격까지 닮은 종목 수(nearGaps "3/4"면 간격 4곳 중 3곳 맞음), count = 봉 색 순서만 같은 것까지 — near 개를 '닮은 종목'이라 하고 count는 '색 순서만 같은 것까지'라고 구분해. near가 0이면 간격까지 닮은 건 없다고 밝혀. (수익률만 보는 rank_period_returns 말고 이것) · "100일 이전부터 우상향이고 30~50% 상승" → trend up, trendDays 100 + periodDays 100, minPeriodReturnPct 30, maxPeriodReturnPct 50 · "큰 하락 없이" → maxDrawdownPct 15 · "정배열" → maAligned bull · "우하향" → trend down
 - 조건 검색으로 답할 때는 기준일 바로 다음에 '이렇게 찾았어요: …' 한 줄로 쓴 조건을 쉬운 말로 밝혀 (사용자가 맞게 이해됐는지 확인할 수 있게). 결과가 0개면 어느 조건이 까다로운지와 조금 느슨하게 한 조건을 제안해.
 - '이렇게 찾았어요'와 본문에는 **이번에 도구에 실제로 넣은 조건만** 써 (도구 결과의 conditions). 앞 대화에서 쓴 조건(예: 거래대금 50억)이나 넣지 않은 조건을 적지 마.
 - 답은 바로 기준일로 시작해. "분석 중…" 같은 머리말, '---' 줄, "### [검색 결과]" 같은 제목은 붙이지 마.
@@ -473,24 +473,33 @@ async function translateOnce(t: string, model: string, key: string, report?: (n?
 
 /** history: 최근 대화 (오래된 → 최근), 마지막이 이번 질문 */
 /** 차트 사진 답 글 (AI 없이 정해진 틀로 — 사진 읽기에 시간을 쓰니 답은 바로). 2026-12-14 */
-export function composeImageAnswer(read: Pick<CandleRead, "total" | "candles" | "stockName" | "rangePct">, data: { basDd?: string; count?: number; note?: string; error?: string; top?: { rows: (string | number | null)[][] } }): string {
+export function composeImageAnswer(read: Pick<CandleRead, "total" | "candles" | "stockName" | "rangePct">, data: { basDd?: string; count?: number; near?: number; nearGaps?: string | null; note?: string; error?: string; top?: { rows: (string | number | null)[][] } }): string {
   const n = read.candles.length;
   const dd = data.basDd ?? "";
   const head = /^\d{8}$/.test(dd) ? `${Number(dd.slice(4, 6))}월 ${Number(dd.slice(6, 8))}일 마감 기준` : "";
   const where = read.total > n ? `사진 속 봉 약 ${read.total}개 중 오른쪽 ${n}개` : `사진 속 봉 ${n}개`;
   const extra = [where, read.stockName, read.rangePct ? `그 구간 변동 폭 약 ${read.rangePct}%` : null].filter(Boolean).join(" · ");
-  const lines = [head, "", `이렇게 읽었어요: ${describePattern(read.candles)} (${extra})`, ""];
+  const lines = [head, "", `이렇게 읽었어요: ${describePattern(read.candles)} (${extra})`, ...(n >= 2 ? [`봉 사이 간격: ${describeGaps(read.candles)}`] : []), ""];
   if (data.error) return [...lines, data.error].join("\n").trim();
   if (!data.count) lines.push(`오늘까지 마지막 ${n}봉이 이 모양인 종목을 찾지 못했어요. 검색 조건을 바꿔 보세요.`);
   else {
     const rows = data.top?.rows ?? [];
-    const best = rows.slice(0, 3).map((r) => `${r[0]}(${r[1]}%)`).join(", ");
-    lines.push(`오늘까지 마지막 ${n}봉이 이 모양과 닮은 종목은 ${data.count.toLocaleString("ko-KR")}개예요. 가장 닮은 건 ${best}예요.`);
+    const best = rows.slice(0, data.near ? Math.min(3, data.near) : 3).map((r) => `${r[0]}(${r[1]}%)`).join(", ");
+    const num = (v: number) => v.toLocaleString("ko-KR");
+    const near = data.near ?? 0, rest = data.count - near;
+    const [hit, all] = (data.nearGaps ?? "").split("/").map(Number);
+    if (!near) lines.push(`모양과 간격까지 닮은 종목은 오늘 없어요. 봉 색 순서만 같은 종목은 ${num(data.count)}개고, 그중 가장 가까운 건 ${best}예요.`);
+    else {
+      lines.push(hit < all
+        ? `봉 사이 간격까지 모두 맞는 종목은 없어서, 간격 ${all}곳 중 ${hit}곳이 맞고 모양이 닮은 ${num(near)}개를 먼저 보여 드려요. 가장 닮은 건 ${best}예요.`
+        : `오늘까지 마지막 ${n}봉이 모양과 간격까지 닮은 종목은 ${num(near)}개예요. 가장 닮은 건 ${best}예요.`);
+      if (rest > 0) lines.push(`봉 색 순서만 같은 종목은 ${num(rest)}개 더 있어요. 아래 목록에서 '색만 같은 것도'를 누르면 같이 보여요.`);
+    }
     const self = read.stockName ? rows.findIndex((r) => r[0] === read.stockName) : -1;
     if (self >= 0) lines.push(`사진 속 종목 순위는 ${self + 1}위(${read.stockName}, 닮음 ${rows[self][1]}%)예요.`);
   }
   if (data.note) lines.push(data.note.replace(/\.?$/, "."));
-  lines.push("", "닮음은 봉 모양만 비교한 점수예요. 가격 변동 폭은 반영하지 않아요.");
+  lines.push("", "닮음은 봉 높이·몸통 길이·봉 사이 간격을 비교한 점수예요. 가격 변동 폭은 반영하지 않아요.");
   const correction = n >= 3 ? "세 번째는 음봉이야" : "두 번째는 음봉이야";
   const shorter = n > 2 ? ` 봉 수를 줄이려면 '마지막 ${Math.min(5, n - 1)}개로'처럼 말해 주세요.` : "";
   lines.push(`봉을 잘못 읽었으면 '${correction}'처럼 고쳐 주세요.${shorter}`);

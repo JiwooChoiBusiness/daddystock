@@ -16,6 +16,8 @@ export interface NamuOpts {
   clipTop?: boolean; // 가격 칸 위로 삐져나간 꼬리가 잘림
   noise?: number; // JPEG 흉내 (픽셀마다 ±noise)
   bodyRatio?: number; // 몸통 폭 / 봉 간격 (기본 0.7)
+  palette?: { up: RGB; down: RGB }; // 해외식 차트 색 (초록 상승·빨강 하락)
+  gap?: number; // 봉 사이 간격(시가 갭) 크기 — 전날 종가 대비 ±비율 (기본 0.01)
   dojiAt?: number[]; // 정답이 도지인 자리 (0 = 가장 오래된)
 }
 
@@ -38,8 +40,8 @@ export function namuChart(o: NamuOpts): NamuChart {
   const BG: RGB = dark ? [19, 21, 26] : [255, 255, 255];
   const GRID: RGB = dark ? [38, 41, 48] : [238, 238, 240];
   const TEXT: RGB = dark ? [170, 174, 182] : [90, 94, 100];
-  const RED: RGB = dark ? [240, 78, 82] : [232, 51, 58];
-  const BLUE: RGB = dark ? [72, 128, 240] : [47, 107, 220];
+  const RED: RGB = o.palette?.up ?? (dark ? [240, 78, 82] : [232, 51, 58]); // 상승 색
+  const BLUE: RGB = o.palette?.down ?? (dark ? [72, 128, 240] : [47, 107, 220]); // 하락 색
   const data = new Uint8ClampedArray(W * H * 4);
   for (let i = 0; i < W * H; i++) data.set([...BG, 255], i * 4);
   const px = (x: number, y: number, c: RGB, clip?: [number, number]) => {
@@ -88,7 +90,7 @@ export function namuChart(o: NamuOpts): NamuChart {
   const bars: [number, number, number, number][] = [];
   let prev = 1000;
   for (let i = 0; i < N + 60; i++) {
-    const op = prev * (1 + (r() - 0.5) * 0.02);
+    const op = prev * (1 + (r() - 0.5) * 2 * (o.gap ?? 0.01));
     let c = op * (1 + (r() - 0.5) * 0.07);
     if (o.dojiAt?.includes(i - 60)) c = op;
     bars.push([op, Math.max(op, c) * (1 + r() * 0.02), Math.min(op, c) * (1 - r() * 0.02), c]);

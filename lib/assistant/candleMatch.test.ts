@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { colorFits, colorOfBar, describePattern, encodePattern, fixBar, matchAll, normalize, parsePattern, rangePenalty, shapeDistance, type PatternBar, type Series } from "./candleMatch";
+import { colorFits, colorOfBar, describeGaps, describePattern, encodePattern, fixBar, gapFits, gapsOf, matchAll, normalize, parsePattern, rangePenalty, shapeDistance, similarity, type PatternBar, type Series } from "./candleMatch";
 
 /** 결정적 난수 (시험이 매번 같게) */
 function rng(seed: number) {
@@ -108,5 +108,38 @@ describe("차트 모양 찾기", () => {
     }
     expect(top1).toBeGreaterThanOrEqual(34); // 85% 이상
     expect(top5).toBe(40);
+  });
+});
+
+describe("봉 사이 간격 (2026-12-23 '색 순서만 맞추는 게 아니라 간극도')", () => {
+  // 사진: 음 음 음 양 양이 V자로, 봉마다 위아래로 뚝뚝 떨어짐
+  const photoV = parsePattern("음:100,100,62,66 음:55,60,30,34 음:22,26,0,4 양:20,48,16,44 양:58,96,54,92")!;
+  const mk = (bars: [number, number, number, number][]): Series => ({ o: bars.map((b) => b[0]), h: bars.map((b) => b[1]), l: bars.map((b) => b[2]), A: bars.map((b) => b[3]), tv: bars.map(() => 1) });
+  const gappy: [number, number, number, number][] = [[1100, 1100, 1060, 1066], [1053, 1060, 1030, 1033], [1023, 1027, 1000, 1005], [1021, 1049, 1015, 1045], [1059, 1095, 1053, 1091]];
+  const joined: [number, number, number, number][] = [[1100, 1100, 1060, 1066], [1066, 1067, 1030, 1033], [1033, 1034, 1000, 1005], [1005, 1049, 1004, 1045], [1045, 1095, 1044, 1091]]; // 높이는 거의 같고 봉끼리 붙음
+  const flat: [number, number, number, number][] = [[1100, 1100, 1090, 1095], [1095, 1096, 1088, 1092], [1092, 1093, 1000, 1003], [1003, 1010, 1002, 1008], [1008, 1012, 1005, 1010]]; // 색만 같음
+
+  it("간격까지 닮은 종목이 먼저, 붙은 봉은 '색 순서만 같음'으로", () => {
+    const r = matchAll(new Map([["붙음", mk(joined)], ["색만", mk(flat)], ["간격", mk(gappy)]]), photoV);
+    expect(r.map((x) => [x.code, x.near])).toEqual([["간격", true], ["붙음", false], ["색만", false]]);
+    expect(r[0]).toMatchObject({ gapHit: 4 });
+    expect(r[0].sim - r[1].sim).toBeGreaterThan(5);
+    expect(describeGaps(photoV)).toBe("갭하락 → 갭하락 → 갭상승 → 갭상승");
+  });
+  it("다 맞는 종목이 없으면 가장 많이 맞는 것 (절반 넘게), 그것도 없으면 near 없음", () => {
+    const three = gappy.map((b) => [...b] as [number, number, number, number]);
+    three[4][0] = 1045; // 마지막 간격만 붙음
+    expect(matchAll(new Map([["셋", mk(three)], ["색만", mk(flat)]]), photoV).map((x) => [x.code, x.near, x.gapHit])).toEqual([["셋", true, 3], ["색만", false, 0]]);
+    expect(matchAll(new Map([["붙음", mk(joined)], ["색만", mk(flat)]]), photoV).some((x) => x.near)).toBe(false);
+  });
+  it("간격 맞춤: 판독 오차는 봐주고, 뚜렷한 간격은 방향까지", () => {
+    expect([gapFits(0, 9), gapFits(0, 14), gapFits(30, 17), gapFits(30, 12), gapFits(9, 0.5), gapFits(9, -0.5), gapFits(-12, -3)]).toEqual([true, false, true, false, true, false, true]);
+    expect(gapsOf([{ o: 0, h: 10, l: 0, c: 8 }, { o: 12, h: 20, l: 5, c: 6 }])).toEqual([4]);
+    const p = normalize(photoV);
+    expect(similarity(p, p)).toBe(100);
+  });
+  it("봉이 많으면 간격은 개수로", () => {
+    const ten = parsePattern("양:79,100,74,81 음:78,91,25,32 양:20,52,2,50 도:58,78,57,59 음:51,52,21,25 양:12,31,0,22 양:18,43,8,42 음:51,63,36,36 양:45,59,32,58 음:50,52,14,22")!;
+    expect(describeGaps(ten)).toBe("갭상승 3곳, 갭하락 4곳, 붙음 2곳");
   });
 });

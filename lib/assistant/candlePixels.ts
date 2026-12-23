@@ -21,6 +21,21 @@ export function classify(r: number, g: number, b: number): number {
   return NONE;
 }
 
+/** 해외식 차트(초록 = 상승, 빨강 = 하락)로 읽을 때: 초록 → 양(RED 자리), 빨강 → 음(BLUE 자리). 트레이딩뷰 청록(8,153,129 · 38,166,154)까지.
+ *  2026-12-20 아버지가 올린 해외식 차트(음음음양양)를 초록은 못 보고 빨강만 양봉으로 읽어 '양양양' 275종목이 나옴 */
+export function classifyOverseas(r: number, g: number, b: number): number {
+  if (g >= 90 && g - r >= 45 && g - b >= 8) return RED;
+  if (r >= 150 && r - g >= 60 && r - b >= 50) return BLUE;
+  return NONE;
+}
+function tintOverseas(r: number, g: number, b: number): number {
+  const strong = classifyOverseas(r, g, b);
+  if (strong) return strong;
+  if (g >= 120 && g - r >= 14 && g - b >= 4) return RED;
+  if (r >= 120 && r - g >= 14 && r - b >= 10) return BLUE;
+  return NONE;
+}
+
 /** 꼬리용 약한 색: 1px 꼬리는 줄인 사진에서 바탕과 섞여 옅어짐 (실제 나무 화면: 빨강 꼬리 222,199,201 · 파랑 꼬리 207,225,229) — 몸통은 위 classify로만 */
 export function tint(r: number, g: number, b: number): number {
   const strong = classify(r, g, b);
@@ -49,6 +64,8 @@ export interface PixelRead {
   ok: boolean;
   candles: PatternBar[]; // 오래된 → 최근, 0~100 (그 봉들의 최저 0 ~ 최고 100)
   total: number; // 찾은 봉 전체 수
+  green?: number; // 해외식으로 읽었을 때 초록(양) 몸통 수
+  blue?: number; // 국내식으로 읽었을 때 파란(음) 몸통 수 — 있으면 국내 차트
   confident: boolean; // 간격이 고르고 충분히 찾았나 (아니면 AI로 다시)
   confidence: "high" | "review" | "low"; // 자동 검색 / 사용자 확인 / 재판독
   reason?: string;
@@ -191,15 +208,36 @@ export interface Tune {
   thinNear: boolean; // 빈 자리 후보가 여럿이면 이웃 봉 높이에 가까운 것
   shrinkTo: number; // 몸통이 25px 넘는 확대 차트는 몸통이 이 폭 안팎이 되게 줄여서 읽음
   scaled?: number; // (안에서만) 줄인 사진을 읽는 중 — 몇 배 줄였나
+  overseas?: boolean; // 초록 = 양봉, 빨강 = 음봉으로 읽기
 }
 // 2026-12-14 점검(합성 180장 + 실제 나무 화면): kWide 0.5는 '확실한데 틀림'이 1 → 7로 늘어 0.4로. 나머지는 바꿔도 합성 결과가 같고 실제 화면 꼬리·도지에 도움
 export const DEFAULT_TUNE: Tune = { kSmall: 0.4, kWide: 0.4, wickTint: true, coveredMin: 90, thinNear: true, shrinkTo: 20 };
 
+/** 색 방식까지 정해서 읽기: 파란 봉이 하나도 없는데 초록 몸통이 봉 자리에 있으면 해외식(초록 상승·빨강 하락)으로 다시 읽음.
+ *  국내 차트의 초록 이평선은 가늘어서 '열기'로 지워지고, 색 방식은 짐작이라 '확인'으로 낮춰 사용자가 먼저 보게 함 */
+export function readAnyScheme(img: Rgba, n: number, tune: Partial<Tune> = {}): PixelRead {
+  const home = readCandlePixels(img, n, tune);
+  if (home.blue) return home;
+  const abroad = readCandlePixels(img, n, { ...tune, overseas: true });
+  if (!abroad.ok || !abroad.green || abroad.total < home.total) {
+    // 초록 봉이 없어 색만으론 모르지만, 빨간 봉뿐인데 계속 내려가면 해외식 하락일 수 있음 → 먼저 확인
+    const b = home.candles;
+    const falling = home.confidence === "high" && b.length >= 2 && b.every((x) => x.color !== "음") && b[b.length - 1].c < b[0].o;
+    return falling ? { ...home, confident: false, confidence: "review", reason: "빨간 봉인데 계속 내려가요. 해외식 차트라면 봉을 눌러 음봉으로 바꿔 주세요" } : home;
+  }
+  return {
+    ...abroad,
+    confident: false,
+    confidence: abroad.confidence === "low" ? "low" : "review",
+    reason: abroad.confidence === "high" ? "초록·빨강 해외식 차트예요. 초록을 양봉, 빨강을 음봉으로 읽었어요" : abroad.reason,
+  };
+}
+
 /** 질문에 맞춰 읽기: 개수를 적었으면 그만큼, 안 적었으면 기본 10개 — 사진 속 봉이 10개보다 적으면 전부 (봉 3~9개 확대 차트가 늘 '10개 중 N개만'으로 실패하던 것, 2026-12-15) */
 export function readPhoto(img: Rgba, explicit: number | null, def = DEFAULT_COUNT): { read: PixelRead; count: number } {
-  if (explicit != null) return { read: readCandlePixels(img, explicit), count: explicit };
-  const first = readCandlePixels(img, def);
-  if (first.total >= 2 && first.total < def) return { read: readCandlePixels(img, first.total), count: first.total };
+  if (explicit != null) return { read: readAnyScheme(img, explicit), count: explicit };
+  const first = readAnyScheme(img, def);
+  if (first.total >= 2 && first.total < def) return { read: readAnyScheme(img, first.total), count: first.total };
   return { read: first, count: def };
 }
 
@@ -209,7 +247,9 @@ export function readCandlePixels(img: Rgba, n: number, tuneIn: Partial<Tune> = {
   const { width: w, height: h, data } = img;
   const cls = new Uint8Array(w * h);
   const wk = new Uint8Array(w * h); // 꼬리 따라가기용 (옅은 색까지)
-  for (let i = 0, p = 0; i < w * h; i++, p += 4) cls[i] = classify(data[p], data[p + 1], data[p + 2]);
+  const colorOf = tune.overseas ? classifyOverseas : classify;
+  const paleOf = tune.overseas ? tintOverseas : tint;
+  for (let i = 0, p = 0; i < w * h; i++, p += 4) cls[i] = colorOf(data[p], data[p + 1], data[p + 2]);
   const fail = (reason: string): PixelRead => ({ ok: false, candles: [], total: 0, confident: false, confidence: "low", reason });
   const bodyW = bodyWidth(cls, w, h);
   if (bodyW < 3) return fail("빨강·파랑 봉을 찾지 못했어요");
@@ -250,7 +290,7 @@ export function readCandlePixels(img: Rgba, n: number, tuneIn: Partial<Tune> = {
     }
     return best;
   };
-  for (let i = 0, p = 0; i < w * h; i++, p += 4) wk[i] = cls[i] || (tune.wickTint ? tint(data[p], data[p + 1], data[p + 2]) || blend(data[p], data[p + 1], data[p + 2]) : NONE);
+  for (let i = 0, p = 0; i < w * h; i++, p += 4) wk[i] = cls[i] || (tune.wickTint ? paleOf(data[p], data[p + 1], data[p + 2]) || blend(data[p], data[p + 1], data[p + 2]) : NONE);
   // 열기 크기: 몸통 폭의 0.4배(3 이상) — 가는 이평선·꼬리·글자 획이 사라지는 크기. 이보다 낮은 몸통은 아래 '얇은 몸통 찾기'가 채움
   // 줄인 사진은 가는 선·꼬리가 이미 흐려져 3이면 충분 — 몸통 폭 기준(8)으로 열면 4~6px짜리 작은 몸통·거래량 막대까지 지워져
   // 봉 3개 차트에서 거래량 막대를 봉으로 읽던 것 (2026-12-16)
@@ -319,7 +359,7 @@ export function readCandlePixels(img: Rgba, n: number, tuneIn: Partial<Tune> = {
   const aligned = volumeGaps.length >= 3 &&
     volumeGaps.filter((d) => Math.abs(d - volumeStep) <= Math.max(1, volumeStep * 0.15)).length >= volumeGaps.length * 0.7 &&
     xsAll.filter(onGrid).length >= Math.max(2, xsAll.length * 0.6);
-  const step = aligned && Math.abs(priceStep - 2 * volumeStep) <= volumeStep * 0.3 ? volumeStep : priceStep;
+  let step = aligned && Math.abs(priceStep - 2 * volumeStep) <= volumeStep * 0.3 ? volumeStep : priceStep;
   if (!(step > 0)) return fail("봉 간격을 찾지 못했어요");
   // 꼬리 따라가기 도구: 몸통 가운데 열(±1)에서 같은 색이 이어지는 끝. 다른 색 선이 덮어 끊긴 곳(바탕색이 아닌 곳, 몸통 폭 2배·최소 8px까지)은 건너뜀
   const at = (x: number, y: number) => (x >= 0 && x < w && y >= 0 && y < h ? cls[y * w + x] : NONE);
@@ -344,43 +384,13 @@ export function readCandlePixels(img: Rgba, n: number, tuneIn: Partial<Tune> = {
       else return y;
     }
   };
-  // 봉 사슬: 오른쪽 끝 후보에서 시작해 한 칸씩 왼쪽으로, 앞 봉과 위아래로 가장 가까운 덩어리 (가격은 이어지니까 — 머리 글자·눈금 글자가 끼지 않게).
-  // 그 자리에 없으면 빈 자리(null)로 두고 3칸 넘게 비면 멈춤
-  const maxJump = h * 0.4; // 확대한 차트는 이웃 봉끼리도 크게 떨어짐 (2026-12-15: 0.25 → 봉 8개 차트의 첫 봉을 놓침)
   const vdist = (a: Box, b: Box) => Math.max(0, Math.max(a.y0, b.y0) - Math.min(a.y1, b.y1));
-  const chainFrom = (start: Box): (Box | null)[] => {
-    const out: (Box | null)[] = [start];
-    let cur = start, x = cx(start), misses = 0;
-    for (;;) {
-      const want = x - step;
-      if (want < 0) break;
-      // 그 자리 후보 중 앞 봉과 위아래로 가장 가까운 것, 같으면 큰 것(진짜 몸통)
-      const near = merged.filter((b) => Math.abs(cx(b) - want) <= step * 0.4 && vdist(b, cur) <= maxJump).sort((a, b) => vdist(a, cur) - vdist(b, cur) || b.area - a.area);
-      if (near.length) {
-        out.push(near[0]);
-        cur = near[0];
-        x = cx(near[0]);
-        misses = 0;
-      } else {
-        if (++misses > 3) break;
-        out.push(null);
-        x = want;
-      }
-    }
-    while (out.length && out[out.length - 1] === null) out.pop();
-    return out.reverse(); // 오래된 → 최근
-  };
-  const starts = [...merged].sort((a, b) => cx(b) - cx(a)).slice(0, 6);
-  let chain: (Box | null)[] = [];
-  for (const st of starts) {
-    const c = chainFrom(st);
-    if (c.filter(Boolean).length > chain.filter(Boolean).length) chain = c;
-  }
   // 얇은 몸통(도지·작은 봉·선에 거의 가려진 봉) 찾기: 그 자리 몸통 폭 안에서 그 색이 30% 넘고 나머지는 다른 선에 덮인 가로 줄,
   // 몸통 바로 바깥 틈(몸통 끝 +2px ~ 이웃 봉 직전)은 그 색이 아님(같은 색 선 조각·현재가 상자 같은 큰 덩어리가 아니게), 위나 아래로 꼬리가 2px 넘게 있어야.
   // 틈을 넘어서까지 보면 이웃 봉 몸통·바로 옆 현재가 상자에 걸려 진짜 도지를 버림 (점검: 035420·034020)
   const half = Math.floor(bodyW / 2);
-  const flankTo = Math.max(half + 2, Math.min(half + 4, Math.floor(step - half - 2)));
+  const flankEnd = () => Math.max(half + 2, Math.min(half + 4, Math.floor(step - half - 2)));
+  let flankTo = flankEnd();
   const rowFits = (xi: number, y: number, c: number) => {
     let hit = 0, cov = 0, flank = 0;
     for (let dx = -half; dx <= half; dx++) {
@@ -414,8 +424,57 @@ export function readCandlePixels(img: Rgba, n: number, tuneIn: Partial<Tune> = {
     }
     return best;
   };
-  // 빈 자리 채우기: 양옆 봉 사이 높이에서, 그리고 마지막 봉 다음 자리(오늘이 도지일 수 있음)
   const margin = Math.max(bodyW * 4, h * 0.08);
+  // 봉 한 칸이 몸통의 1.8배를 넘으면 (보통 1.2~1.5배) 사이에 얇은 도지가 숨었을 수 있음 — 가운데에서 얇은 봉이 하나라도 나오면 한 칸을 반으로.
+  // 봉이 두셋뿐인 확대 사진은 도지가 빠지면 남은 두 봉 사이를 한 칸으로 알아 '음 도 양'을 '음양'으로 읽던 것 (2026-12-16 사진 두 장)
+  const wide = !aligned && step >= bodyW * 1.8;
+  if (wide) {
+    const full = step;
+    step = full / 2;
+    flankTo = flankEnd();
+    const sorted = [...merged].sort((p, q) => cx(p) - cx(q));
+    const hidden = sorted.slice(1).some((q, i) => {
+      const p = sorted[i];
+      return Math.abs(cx(q) - cx(p) - full) <= full * 0.15 && vdist(p, q) <= h * 0.4 &&
+        !!thinAt((cx(p) + cx(q)) / 2, Math.min(p.y0, q.y0) - margin, Math.max(p.y1, q.y1) + margin, { y0: Math.min(p.y0, q.y0), y1: Math.max(p.y1, q.y1) });
+    });
+    if (!hidden) {
+      step = full;
+      flankTo = flankEnd();
+    }
+  }
+  // 봉 사슬: 오른쪽 끝 후보에서 시작해 한 칸씩 왼쪽으로, 앞 봉과 위아래로 가장 가까운 덩어리 (가격은 이어지니까 — 머리 글자·눈금 글자가 끼지 않게).
+  // 그 자리에 없으면 빈 자리(null)로 두고 3칸 넘게 비면 멈춤
+  const maxJump = h * 0.4; // 확대한 차트는 이웃 봉끼리도 크게 떨어짐 (2026-12-15: 0.25 → 봉 8개 차트의 첫 봉을 놓침)
+  const chainFrom = (start: Box): (Box | null)[] => {
+    const out: (Box | null)[] = [start];
+    let cur = start, x = cx(start), misses = 0;
+    for (;;) {
+      const want = x - step;
+      if (want < 0) break;
+      // 그 자리 후보 중 앞 봉과 위아래로 가장 가까운 것, 같으면 큰 것(진짜 몸통)
+      const near = merged.filter((b) => Math.abs(cx(b) - want) <= step * 0.4 && vdist(b, cur) <= maxJump).sort((a, b) => vdist(a, cur) - vdist(b, cur) || b.area - a.area);
+      if (near.length) {
+        out.push(near[0]);
+        cur = near[0];
+        x = cx(near[0]);
+        misses = 0;
+      } else {
+        if (++misses > 3) break;
+        out.push(null);
+        x = want;
+      }
+    }
+    while (out.length && out[out.length - 1] === null) out.pop();
+    return out.reverse(); // 오래된 → 최근
+  };
+  const starts = [...merged].sort((a, b) => cx(b) - cx(a)).slice(0, 6);
+  let chain: (Box | null)[] = [];
+  for (const st of starts) {
+    const c = chainFrom(st);
+    if (c.filter(Boolean).length > chain.filter(Boolean).length) chain = c;
+  }
+  // 빈 자리 채우기: 양옆 봉 사이 높이에서, 그리고 마지막 봉 다음 자리(오늘이 도지일 수 있음)
   let thin = 0;
   for (let i = 0; i < chain.length; i++) {
     if (chain[i]) continue;
@@ -527,6 +586,7 @@ export function readCandlePixels(img: Rgba, n: number, tuneIn: Partial<Tune> = {
     : !even ? "봉 간격이 고르지 않아요 (빠진 봉이 있을 수 있어요)"
     : !complete ? `요청한 ${n}개 중 ${take.length}개만 읽었어요`
     : unanchored ? "오른쪽 끝이 잘려 마지막 봉 위치를 확인하기 어려워요"
+    : wide && step >= bodyW * 2.2 ? "봉 사이가 넓어요. 빠진 봉이 있는지 확인해 주세요"
     : !regular || total < 3 || take.filter((b) => b.thin).length > n / 2 ? "봉 간격이나 얇은 몸통을 확인해 주세요"
     : undefined;
   const confidence = !reason ? "high" : complete && !missedToday && !volumeMismatch ? "review" : "low";
@@ -543,6 +603,7 @@ export function readCandlePixels(img: Rgba, n: number, tuneIn: Partial<Tune> = {
     reason,
     ...(even ? {} : { gaps: lastSlots.map((b, i) => (b ? -1 : i)).filter((i) => i >= 0) }),
     area,
+    ...(tune.overseas ? { green: filled.filter((b) => !b.thin && b.cls === RED).length } : { blue: filled.filter((b) => !b.thin && b.cls === BLUE).length }),
     debug: { bodyW, k, step: Math.round(step * 10) / 10, boxes: merged.length, volume, thin, xs: chain.map((b) => (b ? `${Math.round(cx(b))}${b.thin ? "t" : ""}${b.cls === RED ? "r" : "b"}${b.y0}-${b.y1}` : "_")).join(" ") },
   };
 }
