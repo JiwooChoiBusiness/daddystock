@@ -2,7 +2,11 @@
 // 컴포넌트는 localStorage를 직접 만지지 않고, React에서는 useStorageValue 훅으로 읽는다.
 // 키는 td.v1.* 네임스페이스 — 스키마가 바뀌면 v2로 마이그레이션.
 
-const PREFIX = "td.v1.";
+import { GUEST_STORAGE_PREFIX, isGuestBrowser } from "@/lib/auth/guestClient";
+
+// 3분 체험 게스트는 다른 이름으로 저장 (화면을 새로 열 때 한 번 정함 — 체험 시작·로그인은 늘 새로 엶)
+let prefix: string | null = null;
+const keyOf = (key: string) => (prefix ??= isGuestBrowser() ? GUEST_STORAGE_PREFIX : "td.v1.") + key;
 
 type Listener = () => void;
 const listeners = new Set<Listener>();
@@ -22,7 +26,7 @@ export function storageGet<T>(key: string, fallback: T): T {
   if (cache.has(key)) return cache.get(key) as T;
   let value: T;
   try {
-    const raw = window.localStorage.getItem(PREFIX + key);
+    const raw = window.localStorage.getItem(keyOf(key));
     value = raw == null ? fallback : (JSON.parse(raw) as T);
   } catch {
     value = fallback;
@@ -36,7 +40,7 @@ export function storageSet<T>(key: string, value: T): void {
   if (typeof window === "undefined") return;
   cache.set(key, value);
   try {
-    window.localStorage.setItem(PREFIX + key, JSON.stringify(value));
+    window.localStorage.setItem(keyOf(key), JSON.stringify(value));
   } catch {
     // 용량 초과 등 — 메모리 캐시로는 계속 동작
   }

@@ -38,7 +38,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
         />
         <link rel="apple-touch-icon" href="/icon-192.png" />
       </head>
-      <body className="mx-auto min-h-dvh max-w-3xl pb-24 pt-[env(safe-area-inset-top)]">
+      <body className="mx-auto min-h-dvh max-w-3xl pb-[calc(6rem+var(--guest-h,0px))] pt-[env(safe-area-inset-top)]">
         <ThemeApplier />
         {/* 관심종목·진입가·설정을 로그인 계정과 맞춤 */}
         <SyncBoot />

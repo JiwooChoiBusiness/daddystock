@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { notFound, NO_STORE, reportViewer } from "@/lib/report/access";
+import { guestUseLimit } from "@/lib/auth/guestLimit";
 import { deleteRuns, getRun, getStrategy, newId, saveRun, saveStrategy, type BulkRun } from "@/lib/lab/store";
 import type { LLogEntry } from "@/lib/lab/llogText";
 import { loadUniverseBars, UNIVERSE_LABEL, type Universe } from "@/lib/lab/data";
@@ -34,6 +35,9 @@ export async function POST(req: NextRequest, ctx: RouteContext<"/api/lab/[id]/bu
   const universe = UNIVERSES.includes(b.universe as Universe) ? (b.universe as Universe) : "top100";
   const codes = Array.isArray(b.codes) ? b.codes.filter((c): c is string => typeof c === "string" && /^[0-9A-Z]{6}$/.test(c)).slice(0, 100) : undefined;
   if (universe === "codes" && !codes?.length) return NextResponse.json({ error: { code: "NO_CODES", message: "종목을 골라 주세요" } }, { status: 400, headers: NO_STORE });
+
+  const over = await guestUseLimit(a.id, "bulk");
+  if (over) return NextResponse.json({ error: { code: "GUEST_LIMIT", message: over } }, { status: 429, headers: NO_STORE });
 
   const label = typeof b.label === "string" && b.label.trim() ? b.label.trim().slice(0, 30) : UNIVERSE_LABEL[universe];
   const vars = varsOf(parse(ver.rule.buy));

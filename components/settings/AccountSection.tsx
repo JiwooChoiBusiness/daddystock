@@ -9,7 +9,7 @@ import { getSyncStatus, subscribeSyncStatus, type SyncStatus } from "@/lib/stora
 const SYNC_OFF: SyncStatus = { state: "off" };
 const hhmm = (t?: number) => (t ? new Date(t).toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit" }) : "");
 
-type Me = { id: string; name: string; loginId: string | null; role: "admin" | "user"; hasPassword: boolean; kakaoLinked: boolean };
+type Me = { id: string; name: string; loginId: string | null; role: "admin" | "user"; hasPassword: boolean; kakaoLinked: boolean; guest?: boolean };
 
 export default function AccountSection({ onToast }: { onToast: (m: string) => void }) {
   const [me, setMe] = useState<Me | null | undefined>(undefined); // undefined = 불러오는 중
@@ -74,6 +74,15 @@ export default function AccountSection({ onToast }: { onToast: (m: string) => vo
   }
 
   if (me === undefined) return <div className="mt-2 h-16 animate-pulse rounded-2xl bg-surface" />;
+
+  if (me?.guest) {
+    return (
+      <div className="mt-2 rounded-2xl bg-surface p-4">
+        <div className="text-[15px] font-semibold">게스트로 체험 중이에요</div>
+        <p className="mt-0.5 text-[12px] leading-relaxed text-tertiary">관심종목과 설정은 이 기기에만 잠깐 남아요. 실험실·모의 계좌·리포트는 체험이 끝나면 지워져요.</p>
+      </div>
+    );
+  }
 
   if (me === null) {
     return (

@@ -161,9 +161,9 @@ export async function startSync(): Promise<void> {
   if (typeof window === "undefined" || account || starting) return;
   starting = true;
   try {
-    const me = (await fetch("/api/auth/me", { cache: "no-store" }).then((r) => r.json())) as { account?: { id: string } | null };
+    const me = (await fetch("/api/auth/me", { cache: "no-store" }).then((r) => r.json())) as { account?: { id: string; guest?: boolean } | null };
     const id = me.account?.id;
-    if (!id) return;
+    if (!id || me.account?.guest) return; // 게스트는 이 기기에만 (계정에 맞출 게 없음)
     wire();
     setStatus({ state: "syncing", at: status.at });
     const prev = lsGet(ACCOUNT_LS);

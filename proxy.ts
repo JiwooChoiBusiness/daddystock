@@ -3,7 +3,8 @@
 // 여기서는 쿠키 서명·만료만 빠르게 확인하고(저장소 조회 없음), 계정을 바꾸는 API는 lib/auth/current.ts로 완전 확인한다.
 import { NextResponse, type NextRequest } from "next/server";
 import { authEnforced, isPublicPath } from "@/lib/auth/paths";
-import { createSessionToken, needsRenewal, SESSION_COOKIE, sessionCookieOptions, verifySessionToken } from "@/lib/auth/session";
+import { guestBlocked } from "@/lib/auth/guest";
+import { createSessionToken, GUEST_COOKIE, needsRenewal, SESSION_COOKIE, sessionCookieOptions, verifyGuestToken, verifySessionToken } from "@/lib/auth/session";
 
 export function proxy(req: NextRequest) {
   const { pathname, search } = req.nextUrl;
@@ -14,11 +15,20 @@ export function proxy(req: NextRequest) {
   const admin = !!secret && req.headers.get("authorization") === `Bearer ${secret}`;
 
   if (!session && !admin && authEnforced() && !isPublicPath(pathname)) {
+    // 3분 체험: 표가 살아 있으면 관리자·카카오 연결만 빼고 통과 (연장 없음)
+    const guestCookie = req.cookies.get(GUEST_COOKIE)?.value;
+    if (verifyGuestToken(guestCookie)) {
+      const why = guestBlocked(req.method, pathname);
+      if (!why) return NextResponse.next();
+      if (pathname.startsWith("/api/")) return NextResponse.json({ error: { code: "GUEST", message: why } }, { status: 403 });
+      return NextResponse.redirect(new URL("/", req.url));
+    }
     if (pathname.startsWith("/api/")) {
       return NextResponse.json({ error: { code: "LOGIN_REQUIRED", message: "로그인이 필요해요" } }, { status: 401 });
     }
     const login = new URL("/login", req.url);
     login.searchParams.set("next", `${pathname}${search}`);
+    if (guestCookie) login.searchParams.set("error", "guest-end");
     return NextResponse.redirect(login);
   }
 

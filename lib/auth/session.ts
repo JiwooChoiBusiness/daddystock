@@ -2,6 +2,7 @@
 // httpOnly 쿠키라 페이지 자바스크립트(F12 콘솔 포함)에서 읽을 수 없고, 서명 때문에 위조·변조가 불가능하다.
 // 서명 키: AUTH_SECRET(있으면) 또는 CRON_SECRET에서 파생. 키가 바뀌면 모두 로그아웃된다.
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
+import { GUEST_SEC, isGuestId } from "./guest";
 
 export const SESSION_COOKIE = "ds_session";
 export const SESSION_DAYS = 90; // 쓸 때마다 연장
@@ -53,6 +54,35 @@ export const needsRenewal = (p: SessionPayload, now = Date.now()) => p.e * 1000 
 export function sessionCookieOptions(secure: boolean) {
   return { httpOnly: true, secure, sameSite: "lax" as const, path: "/", maxAge: SESSION_DAYS * 86400 };
 }
+
+// ── 3분 체험(게스트) 표 — 로그인 쿠키와 따로 두고 연장하지 않는다. 내용 모양이 달라({ g }) 로그인 표로는 절대 통하지 않음 ──
+export const GUEST_COOKIE = "ds_guest";
+
+export function createGuestToken(guestId: string, now = Date.now()): string | null {
+  const k = key();
+  if (!k) return null;
+  const body = b64(JSON.stringify({ g: guestId, e: Math.floor(now / 1000) + GUEST_SEC }));
+  return `${body}.${sign(body, k)}`;
+}
+
+export function verifyGuestToken(token: string | undefined, now = Date.now()): { g: string; e: number } | null {
+  const k = key();
+  if (!k || !token) return null;
+  const [body, sig] = token.split(".");
+  if (!body || !sig) return null;
+  const expected = Buffer.from(sign(body, k));
+  const given = Buffer.from(sig);
+  if (expected.length !== given.length || !timingSafeEqual(expected, given)) return null;
+  try {
+    const p = JSON.parse(Buffer.from(body, "base64url").toString("utf8")) as { g?: unknown; e?: unknown };
+    return typeof p.g === "string" && isGuestId(p.g) && typeof p.e === "number" && p.e * 1000 > now ? { g: p.g, e: p.e } : null;
+  } catch {
+    return null;
+  }
+}
+
+/** 표는 3분이면 끝나지만 쿠키는 하루 남긴다 — 끝난 뒤 들어오면 '체험이 끝났어요'라고 알려 주려고 */
+export const guestCookieOptions = (secure: boolean) => ({ httpOnly: true, secure, sameSite: "lax" as const, path: "/", maxAge: 86400 });
 
 // ── 카카오 본인 확인 표시 (10분) — 비밀번호를 잊었을 때 재설정 허용용 ──
 export const REAUTH_COOKIE = "ds_kakao_reauth";

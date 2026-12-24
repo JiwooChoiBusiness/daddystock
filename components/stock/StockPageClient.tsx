@@ -603,7 +603,7 @@ function StockPageInner({ symbol }: { symbol: string }) {
       )}
 
       {toast && (
-        <div className="fixed inset-x-0 bottom-20 z-50 flex justify-center px-5">
+        <div className="fixed inset-x-0 bottom-[calc(5rem+var(--guest-h,0px))] z-50 flex justify-center px-5">
           <div className="flex items-center gap-3 rounded-xl bg-elevated px-4 py-3 text-[13px] shadow-lg">
             {toast.message}
             {toast.action && (

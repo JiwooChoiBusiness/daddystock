@@ -47,6 +47,7 @@ interface Video {
 interface FeedData {
   configured: { youtube: boolean; news: boolean };
   admin: boolean;
+  guest?: boolean; // 3분 체험 — 공개용 안내 문구를 더 붙임
   all: { id: string; name: string; desc: string }[];
   follow: string[];
   updatedAt: number | null;
@@ -384,6 +385,8 @@ export default function FeedView() {
             </p>
           )}
 
+          {data.guest && <p className="mt-3 text-[12.5px] leading-relaxed text-tertiary">영상 요약과 종목 정리는 AI가 했어요. 실제 영상 내용과 다를 수 있어요.</p>}
+
           {data.digest && (
             <section className="mt-4 rounded-2xl bg-surface px-4 py-3.5">
               <h2 className="text-[12.5px] font-semibold text-tertiary">오늘 한 줄</h2>
@@ -464,8 +467,9 @@ export default function FeedView() {
                   </li>
                 ))}
               </ul>
+              {data.guest && <p className="mt-2 text-[12.5px] leading-relaxed text-tertiary">종목을 10번 이상 말한 채널만 보여 드려요. 과거 결과는 앞으로를 보장하지 않아요.</p>}
             </Section>
-          ) : (
+          ) : data.guest ? null : (
             <p className="mt-6 text-[12.5px] leading-relaxed text-tertiary">채널마다 말한 종목이 그 뒤 어떻게 됐는지는 5거래일이 지나면 여기 모여요.</p>
           )}
 

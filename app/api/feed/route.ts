@@ -3,12 +3,14 @@ import { NO_STORE, reportViewer } from "@/lib/report/access";
 import { loadDigest, loadItems, loadNews, loadPrefs, loadSources, loadStats, savePrefs } from "@/lib/feed/store";
 import { newsConfigured, youtubeConfigured } from "@/lib/feed/fetchers";
 import { DEFAULT_SOURCES, type FeedItem } from "@/lib/feed/types";
+import { isGuestId } from "@/lib/auth/guest";
 import { bigCaps, recentVideos, stockBoard, teaserStocks, type Channel } from "@/lib/feed/view";
 import { loadSnapshot } from "@/lib/krx/snapshot";
 import { isIndividualStock } from "@/lib/krx/movers";
 
 // '인플루언서·소식' (/feed, 2026-12-15 종목 중심): GET 오늘 한 줄 · 많이 나온 종목(채널 수 순, 대형주는 따로) · 같은 얘기끼리 묶은 뉴스 · 최근 영상 · 채널 성적
 // GET ?view=home  홈 '많이 얘기한 종목' 3줄만
+// 3분 체험 게스트(guest: true): 공개용 규칙(2026-12-14) — 언급 10번 이상인 채널 성적만, 화면에 'AI 요약'·'과거 결과' 안내
 // PUT {follow: [채널 id…]} 볼 채널·순서 정하기 (그 뒤 새로 들어온 기본 채널은 저절로 보임)
 const H = 3600_000;
 const LEGACY_SEEN = DEFAULT_SOURCES.map((s) => s.id); // 'seen' 없이 저장된 예전 설정 = 처음 10개 채널을 본 것
@@ -46,6 +48,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ configured, admin: a.role === "admin", basDd, hours: board.hours, stocks: teaserStocks(board.stocks).map(stockOut) }, { headers: NO_STORE });
   }
 
+  const guest = isGuestId(a.id);
   const [stats, news, digest] = await Promise.all([loadStats(), loadNews(), loadDigest()]);
   const byId = new Map(news.map((n) => [n.id, n]));
   const newsOut = (n: (typeof news)[number]) => ({ id: n.id, title: n.title, url: n.url, press: n.press.replace(/^https?:\/\/(www\.)?/, "").replace(/\/.*$/, ""), publishedAt: n.publishedAt });
@@ -55,6 +58,7 @@ export async function GET(req: NextRequest) {
   return NextResponse.json(
     {
       configured,
+      guest,
       admin: a.role === "admin", // 아직 모은 게 없으면 관리자에게만 '준비 중' 화면을 보임
       all: active.map((s) => ({ id: s.id, name: s.name, desc: s.desc })),
       follow,
@@ -68,7 +72,7 @@ export async function GET(req: NextRequest) {
       videos: videos.map((v) => ({ id: v.id, source: v.source, url: v.url, title: v.title, short: v.short, publishedAt: v.publishedAt, status: v.status, summary: v.summary, mentions: (v.mentions ?? []).map((m) => ({ name: m.name, code: m.code, market: m.market, reason: m.reason })) })),
       scores: follow
         .map((id) => ({ id, name: active.find((x) => x.id === id)!.name, s: stats[id] }))
-        .filter((x) => x.s && x.s.n5 > 0)
+        .filter((x) => x.s && x.s.n5 >= (guest ? 10 : 1))
         .map((x) => ({ id: x.id, name: x.name, n5: x.s.n5, up5: x.s.up5, avg5: x.s.avg5, idx5: x.s.idx5 })),
     },
     { headers: NO_STORE },

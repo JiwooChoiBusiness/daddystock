@@ -975,7 +975,7 @@ export default function Assistant() {
       <button
         onClick={() => setOpen(true)}
         aria-label="데이터 비서 열기"
-        className={`fixed bottom-[calc(72px+env(safe-area-inset-bottom))] right-4 z-30 flex h-12 items-center justify-center gap-1.5 rounded-full bg-accent text-[14px] font-bold text-white shadow-lg ${
+        className={`fixed bottom-[calc(72px+var(--guest-h,0px)+env(safe-area-inset-bottom))] right-4 z-30 flex h-12 items-center justify-center gap-1.5 rounded-full bg-accent text-[14px] font-bold text-white shadow-lg ${
           page === "stock" ? "w-12" : "px-4"
         }`}
       >

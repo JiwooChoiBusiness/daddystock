@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { guestUseLimit } from "@/lib/auth/guestLimit";
 import { hitCounter, storeEnabled } from "@/lib/server/objectStore";
 import { notFound, NO_STORE, reportUser } from "@/lib/report/access";
 import { AgentError, runTurn } from "@/lib/report/agent";
@@ -25,6 +26,8 @@ export async function POST(req: NextRequest, ctx: RouteContext<"/api/report/[id]
   const message = typeof body.message === "string" ? body.message.trim().slice(0, 2000) : "";
   const auto = body.auto === true;
   if (!message && !auto) return NextResponse.json({ error: { code: "EMPTY", message: "요청을 입력해 주세요" } }, { status: 400, headers: NO_STORE });
+  const over = await guestUseLimit(a.id, "report");
+  if (over) return NextResponse.json({ error: { code: "GUEST_LIMIT", message: over } }, { status: 429, headers: NO_STORE });
   if (storeEnabled()) {
     const day = new Date(Date.now() + 9 * 3600_000).toISOString().slice(0, 10);
     if ((await hitCounter(`rl:report:${a.id}:${day}`, 26 * 3600)) > DAILY_TURNS) {

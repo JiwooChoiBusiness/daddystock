@@ -7,7 +7,9 @@ import { isTarget } from "@/lib/assistant/strategy";
 import { Execution } from "@/lib/assistant/trace";
 import { reportConfigured } from "@/lib/report/llm";
 import { hitCounter, storeEnabled } from "@/lib/server/objectStore";
-import { currentAccount } from "@/lib/auth/current";
+import { currentViewer } from "@/lib/auth/current";
+import { isGuestId } from "@/lib/auth/guest";
+import { guestUseLimit } from "@/lib/auth/guestLimit";
 import { kstDay, newLogId, savePhotoThumb, uaSummary, writeQLog, type PhotoLog, type QLogEntry } from "@/lib/assistant/qlog";
 import type { AskContext, AssistantReply, Step } from "@/lib/assistant/gemini";
 import type { CandleImage } from "@/lib/assistant/candleReader";
@@ -15,7 +17,7 @@ import type { CandleImage } from "@/lib/assistant/candleReader";
 // 데이터 비서 (Gemini 함수 호출). body: { history: ChatTurn[], stream?: boolean, image?: {mime, data(base64)} } — 마지막이 이번 질문.
 // image: 이번 질문에 붙인 차트 캡처 한 장. 관리자용 축소 이미지는 별도 기록한다.
 // NDJSON: routing → agent/step → done(reply) 또는 error. agent는 실행 상태만 노출한다.
-// 무료 키 보호: 접속(IP)당 시간당 30회, 전체 하루 300회.
+// 무료 키 보호: 접속(IP)당 시간당 30회, 전체 하루 300회. 3분 체험 게스트는 한 사람 5번·모두 합쳐 하루 60번 (가족 몫을 남김).
 // 관리자 시험: Authorization: Bearer CRON_SECRET + x-test-model 헤더면 그 모델만 써서 답한다 (모델 비교용, 오류 내용도 반환).
 export const maxDuration = 120; // 실험실 다종목 검증과 동일. 일반 질문은 기존 55초 제한 유지
 
@@ -105,6 +107,14 @@ export async function POST(req: NextRequest) {
   }
 
   const admin = !!process.env.CRON_SECRET && req.headers.get("authorization") === `Bearer ${process.env.CRON_SECRET}`;
+  const account = await currentViewer(req).catch(() => null);
+  const guest = !!account && isGuestId(account.id);
+  if (guest) {
+    // 전체 횟수보다 먼저 확인 — 거절된 게스트 질문이 가족 몫을 깎지 않게
+    const over = await guestUseLimit(account.id, "assist");
+    if (over) return NextResponse.json({ error: { code: "GUEST_LIMIT", message: over } }, { status: 429 });
+    if (photoLog) delete photoLog.thumb; // 손님 사진은 남기지 않음
+  }
   if (storeEnabled() && !admin) {
     // 관리자(시험 채점 등)는 IP·전체 제한에서 뺀다
     const ip = (req.headers.get("x-forwarded-for") ?? "").split(",")[0].trim() || "unknown";
@@ -121,8 +131,7 @@ export async function POST(req: NextRequest) {
   const startedAt = Date.now();
   const logId = newLogId();
   const run = new Execution();
-  const account = await currentAccount(req).catch(() => null);
-  if (account && !admin && storeEnabled()) {
+  if (account && !guest && !admin && storeEnabled()) {
     const cap = ACCOUNT_DAY[account.role] ?? ACCOUNT_DAY.user;
     const used = await hitCounter(`rl:assist:acct:${account.id}:${kstDay()}`, 2 * 86400);
     if (used > cap) {

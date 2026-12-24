@@ -2,6 +2,8 @@
 // localStorage(약 5MB, 관심종목·진입가와 공유)와 공간을 나누려고 IndexedDB를 쓴다 — 큰 종목 목록도 그대로 저장 가능.
 // 지금 대화(currentId)는 새로고침·화면 이동 뒤에도 이어지고, 지난 대화는 최근 MAX_CHATS개까지 남긴다.
 
+import { GUEST_DB_NAME, isGuestBrowser } from "@/lib/auth/guestClient";
+
 export interface StoredChat<M = unknown> {
   id: string;
   title: string; // 첫 질문
@@ -15,7 +17,7 @@ export interface StoredChat<M = unknown> {
 export const MAX_CHATS = 20;
 export const MAX_MSGS = 40; // 대화 하나에 남길 메시지 수 (오래된 것부터 잘라냄)
 
-const DB_NAME = "daddystock";
+const DB_NAME = "daddystock"; // 3분 체험 게스트는 GUEST_DB_NAME
 const DB_VERSION = 1;
 const CHATS = "chats";
 const META = "meta";
@@ -31,7 +33,7 @@ function db(): Promise<IDBDatabase | null> {
   const opened = new Promise<IDBDatabase | null>((resolve) => {
     if (typeof indexedDB === "undefined") return resolve(null);
     try {
-      const req = indexedDB.open(DB_NAME, DB_VERSION);
+      const req = indexedDB.open(isGuestBrowser() ? GUEST_DB_NAME : DB_NAME, DB_VERSION);
       req.onupgradeneeded = () => {
         const d = req.result;
         if (!d.objectStoreNames.contains(CHATS)) d.createObjectStore(CHATS, { keyPath: "id" });
@@ -45,7 +47,7 @@ function db(): Promise<IDBDatabase | null> {
     }
   });
   dbPromise = opened.then(async (d) => {
-    if (d) await migrateLegacy(d);
+    if (d && !isGuestBrowser()) await migrateLegacy(d);
     return d;
   });
   return dbPromise;

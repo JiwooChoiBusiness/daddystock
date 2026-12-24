@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { notFound, NO_STORE, reportViewer } from "@/lib/report/access";
+import { guestUseLimit } from "@/lib/auth/guestLimit";
 import { hitCounter, storeEnabled } from "@/lib/server/objectStore";
 import { getStrategy, saveStrategy } from "@/lib/lab/store";
 import { ruleText, strategyTurn } from "@/lib/lab/ai";
@@ -20,6 +21,8 @@ export async function POST(req: NextRequest, ctx: RouteContext<"/api/lab/[id]/tu
   const b = (await req.json().catch(() => ({}))) as { text?: unknown; n?: unknown };
   const text = typeof b.text === "string" ? b.text.trim().slice(0, 400) : "";
   if (!text) return NextResponse.json({ error: { code: "EMPTY", message: "하고 싶은 말을 적어 주세요" } }, { status: 400, headers: NO_STORE });
+  const over = await guestUseLimit(a.id, "lab");
+  if (over) return NextResponse.json({ error: { code: "GUEST_LIMIT", message: over } }, { status: 429, headers: NO_STORE });
   if (storeEnabled()) {
     const day = new Date(Date.now() + 9 * 3600 * 1000).toISOString().slice(0, 10);
     if ((await hitCounter(`rl:lab:${a.id}:${day}`, 26 * 3600)) > DAILY) {

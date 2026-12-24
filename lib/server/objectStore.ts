@@ -3,6 +3,7 @@
 // (이전 Vercel Blob은 목록 조회가 월 2,000회 한도를 넘겨 2026-12-03에 막혔다 → 이 모듈로 교체)
 // 환경변수: Vercel Upstash 연동이 넣어주는 KV_REST_API_URL/KV_REST_API_TOKEN (또는 UPSTASH_REDIS_REST_URL/TOKEN)
 import { gunzipSync, gzipSync } from "node:zlib";
+import { GUEST_KEEP_SEC, isGuestKey } from "@/lib/auth/guest";
 
 const url = () => process.env.KV_REST_API_URL ?? process.env.UPSTASH_REDIS_REST_URL;
 const token = () => process.env.KV_REST_API_TOKEN ?? process.env.UPSTASH_REDIS_REST_TOKEN;
@@ -75,6 +76,8 @@ export function clearReadCache() {
 
 export async function putText(key: string, text: string): Promise<void> {
   forget(key);
+  // 3분 체험 게스트 자료는 잠깐만 두고 저절로 지움 — 목록에 안 올려서 정산·알림 작업도 게스트를 모름
+  if (isGuestKey(key)) return putTextTTL(key, text, GUEST_KEEP_SEC);
   await pipeline([
     ["SET", key, encode(text)],
     ["SADD", indexKey(key), key],

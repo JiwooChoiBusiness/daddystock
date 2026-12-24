@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { useMe } from "@/lib/hooks/useIsAdmin";
 import { useStorageValue } from "@/lib/hooks/useStorage";
 import { storageSet } from "@/lib/storage/store";
 import { MAX_STREAK, MIN_STREAK, type MoversPrefs } from "@/lib/krx/movers";
@@ -169,6 +170,7 @@ const CALLBACK_MESSAGES: Record<string, string> = {
 
 export default function KakaoSection({ onToast }: { onToast: (msg: string) => void }) {
   const local = useStorageValue<KakaoLocal>(KAKAO_KEY, EMPTY_KAKAO);
+  const { guest } = useMe();
   const [status, setStatus] = useState<KakaoStatus | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -242,6 +244,8 @@ export default function KakaoSection({ onToast }: { onToast: (msg: string) => vo
           <span className="shrink-0 rounded-full bg-[#FEE500] px-3 py-1.5 text-[12px] font-bold text-[#191919]">
             연결됨
           </span>
+        ) : guest ? (
+          <span className="shrink-0 text-[12px] text-tertiary">체험 중에는 안 돼요</span>
         ) : (
           <a
             href="/api/kakao/login"
