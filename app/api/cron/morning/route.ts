@@ -6,7 +6,6 @@ import { krxConfigured, KrxApiError } from "@/lib/krx/openapi";
 import type { KrxSnapshot } from "@/lib/krx/snapshot";
 import { collectDays, NotReady } from "@/lib/krx/collectPrices";
 import { collectFlows } from "@/lib/krx/collectFlows";
-import { portalConfigured } from "@/lib/krx/dataPortal";
 import { HISTORY_DAYS } from "@/lib/krx/movers";
 
 // 수동 실행 전용 (정기 알림은 장 마감 후 /api/cron/evening 이 보낸다). KRX 공식 API로 최근 시세를 다시 받아
@@ -54,13 +53,11 @@ export async function POST(req: NextRequest) {
   const results = await sendMoversAlerts(days, req.nextUrl.origin, { dry, force, test });
 
   // 투자자별 순매수(수급 대시보드) — 알림 발송 뒤에 수집하고, 실패해도 알림 결과에는 영향 없음
-  let flows: Record<string, unknown> = { skipped: "NOT_CONFIGURED" };
-  if (portalConfigured()) {
-    try {
-      flows = { ...(await collectFlows(days.map((d) => d.basDd), !dry)) };
-    } catch (e) {
-      flows = { error: (e as Error).message };
-    }
+  let flows: Record<string, unknown>;
+  try {
+    flows = { ...(await collectFlows(days.map((d) => d.basDd), !dry)) };
+  } catch (e) {
+    flows = { error: (e as Error).message };
   }
 
   return NextResponse.json({

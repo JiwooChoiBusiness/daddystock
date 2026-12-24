@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { fetchKrxDaily } from "@/lib/krx/openapi";
+import { fetchOfficialDay } from "@/lib/krx/official";
 import { KrxPortalSession } from "@/lib/krx/dataPortal";
 import type { FlowSnapshot } from "@/lib/krx/flows";
 import { refreshCorpCodes } from "@/lib/dart/disclosures";
@@ -9,7 +9,7 @@ import { flowDates, indexDates, priceDates, saveFlowSnapshot, saveIndexSnapshot,
 // 과거 데이터 채우기 (Bearer CRON_SECRET, 수동). ?kind=prices|flows|index|meta&dates=YYYYMMDD,YYYYMMDD,...  ?kind=status: 저장된 날짜 목록
 // ?kind=storage: 저장소 용량 점검 (폴더별 키 수·크기)
 // ?kind=dart: DART 고유번호 표 새로 받기 (공시 도구용, 보통은 ML 크론이 주 1회)
-// ?kind=upload-flows: 본문 { snapshots: [{ basDd, rows }] } 를 그대로 저장 (서버 KRX 로그인이 막혔을 때 관리자 PC에서 받아 올림)
+// ?kind=upload-flows: 본문 { snapshots: [{ basDd, rows }] } 를 그대로 저장 (서버에서 KRX 접속이 막혔을 때 관리자 PC에서 받아 올림)
 // prices: KRX 공식 API (시가·고가·저가·거래량·시가총액 포함) / flows: 정보데이터시스템. 60초 안에 끝나게 몇 날씩 나눠 호출.
 export const maxDuration = 60;
 
@@ -32,28 +32,27 @@ async function run(req: NextRequest) {
   if (kind === "prices") {
     await Promise.all(
       dates.map(async (dd) => {
-        const [k, q] = await Promise.all([fetchKrxDaily("KOSPI", dd), fetchKrxDaily("KOSDAQ", dd)]);
-        const rows = [...k, ...q];
-        if (rows.length) await saveSnapshot({ basDd: dd, rows, savedAt: Date.now(), source: "openapi" });
+        const { rows, source } = await fetchOfficialDay(dd);
+        if (rows.length) await saveSnapshot({ basDd: dd, rows, savedAt: Date.now(), source, final: true });
         done[dd] = rows.length;
       })
     );
   } else if (kind === "flows") {
-    const s = await KrxPortalSession.login();
+    const s = await KrxPortalSession.open();
     for (const dd of dates) {
       const rows = await s.dailyFlows(dd);
       if (rows.length) await saveFlowSnapshot({ basDd: dd, rows, savedAt: Date.now() });
       done[dd] = rows.length;
     }
   } else if (kind === "index") {
-    const s = await KrxPortalSession.login();
+    const s = await KrxPortalSession.open();
     for (const dd of dates) {
       const rows = await s.indices(dd);
       if (rows.length) await saveIndexSnapshot({ basDd: dd, rows, savedAt: Date.now() });
       done[dd] = rows.length;
     }
   } else if (kind === "meta") {
-    const s = await KrxPortalSession.login();
+    const s = await KrxPortalSession.open();
     const dd = dates[0];
     if (dd) {
       const rows = await s.stockMeta(dd);
@@ -61,7 +60,7 @@ async function run(req: NextRequest) {
       done[dd] = Object.keys(rows).length;
     }
   } else if (kind === "upload-flows") {
-    // 서버의 KRX 로그인이 잠시 막혔을 때: 다른 곳(관리자 PC)에서 받은 수급을 그대로 저장
+    // 서버의 KRX 접속이 잠시 막혔을 때: 다른 곳(관리자 PC)에서 받은 수급을 그대로 저장
     const body = (await req.json().catch(() => ({}))) as { snapshots?: { basDd?: unknown; rows?: unknown }[] };
     for (const snap of (body.snapshots ?? []).slice(0, 15)) {
       const dd = typeof snap.basDd === "string" && /^\d{8}$/.test(snap.basDd) ? snap.basDd : null;

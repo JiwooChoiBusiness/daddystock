@@ -1,6 +1,6 @@
 // KRX 일별 시세 스냅샷 수집 (서버 전용) — 아침 배치와 수동 갱신(/api/cron/prices)이 공유
 import { previousKrxTradingDays } from "@/lib/market/krxCalendar";
-import { fetchKrxDaily } from "./openapi";
+import { fetchOfficialDay } from "./official";
 import { loadSnapshot, saveSnapshot, type KrxSnapshot } from "./snapshot";
 
 export class NotReady extends Error {}
@@ -12,9 +12,10 @@ const isLegacy = (s: KrxSnapshot) => s.rows.length > 0 && s.rows.every((r) => r.
 async function getDay(basDd: string, persist: boolean, refresh: boolean): Promise<KrxSnapshot | null> {
   const cached = await loadSnapshot(basDd);
   if (cached && !refresh && !isLegacy(cached) && cached.source !== "portal") return cached;
-  const [kospi, kosdaq] = await Promise.all([fetchKrxDaily("KOSPI", basDd), fetchKrxDaily("KOSDAQ", basDd)]);
-  if (kospi.length === 0 && kosdaq.length === 0) return cached ?? null;
-  const snap: KrxSnapshot = { basDd, rows: [...kospi, ...kosdaq], savedAt: Date.now(), source: "openapi" };
+  const { rows, source } = await fetchOfficialDay(basDd, { patient: !!cached });
+  if (rows.length === 0) return cached ?? null;
+  if (source === "portal" && cached?.final && !isLegacy(cached)) return cached; // 이미 확정된 값이 있으면 화면 값으로 바꾸지 않음
+  const snap: KrxSnapshot = { basDd, rows, savedAt: Date.now(), source, final: true };
   if (persist) await saveSnapshot(snap);
   return snap;
 }

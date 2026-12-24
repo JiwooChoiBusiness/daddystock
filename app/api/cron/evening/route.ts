@@ -3,7 +3,7 @@ import { settleAllPaper } from "@/lib/paper/store";
 import { krxTradingDay } from "@/lib/market/krxCalendar";
 import { kakaoConfigured } from "@/lib/kakao/api";
 import { fixEveningCloses } from "@/lib/krx/closeFix";
-import { KrxPortalSession, portalConfigured } from "@/lib/krx/dataPortal";
+import { KrxPortalSession } from "@/lib/krx/dataPortal";
 import { HISTORY_DAYS } from "@/lib/krx/movers";
 import { loadFlowSnapshot, loadRecentSnapshots, loadSnapshot, saveFlowSnapshot, saveIndexSnapshot, saveSnapshot, saveStockMeta } from "@/lib/krx/snapshot";
 import { notifyAdmins, sendMoversAlerts } from "@/lib/alerts/movers";
@@ -32,7 +32,6 @@ export async function POST(req: NextRequest) {
   if (!process.env.CRON_SECRET || req.headers.get("authorization") !== `Bearer ${process.env.CRON_SECRET}`) {
     return NextResponse.json({ error: { code: "UNAUTHORIZED" } }, { status: 401 });
   }
-  if (!portalConfigured()) return NextResponse.json({ error: { code: "NOT_CONFIGURED" } }, { status: 503 });
   const force = req.nextUrl.searchParams.get("force") === "1";
   const today = krxTradingDay();
   if (!force && !today.open) return NextResponse.json({ ok: true, skipped: today.reason, date: today.date });
@@ -44,7 +43,7 @@ export async function POST(req: NextRequest) {
   // (2026-12-08 확인: 18:53 저장분이 다음 날과 2,210종목 다름, 20:01 저장분은 완전히 같음)
   if (req.nextUrl.searchParams.get("only") === "flows") {
     try {
-      const session = await KrxPortalSession.login();
+      const session = await KrxPortalSession.open();
       const f = await session.dailyFlows(basDd);
       if (f.length === 0) return NextResponse.json({ ok: false, basDd, notReady: true }, { status: 202 });
       const prev = await loadFlowSnapshot(basDd);
@@ -76,7 +75,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ ...body, basDd, notified }, { status });
   };
 
-  // 1) 수집 (이미 오늘 저장돼 있으면 재사용 — 재시도 때 로그인 반복 방지)
+  // 1) 수집 (이미 오늘 저장돼 있으면 재사용 — 재시도 때 같은 자료를 또 받지 않게)
   let prices = 0;
   let flows = 0;
   let closeFix: { checked: number; fixed: number; of: number } | undefined;
@@ -86,7 +85,7 @@ export async function POST(req: NextRequest) {
   const refresh = (req.nextUrl.searchParams.get("refresh") === "1" || retry) && !!existing && existing.source === "portal" && !existing.final && finalNow;
   if (!existing || force || refresh) {
     try {
-      const session = await KrxPortalSession.login();
+      const session = await KrxPortalSession.open();
       const raw = await session.dailyPrices(basDd);
       if (raw.length === 0) return fail("KRX 당일 데이터가 아직 공개되지 않음", 202, { ok: false, notReady: true });
       // 저녁의 정보데이터시스템 종가는 넥스트레이드 거래가 섞여 계속 바뀜 → 그날이면 야후 정규장 종가로 바로잡음.

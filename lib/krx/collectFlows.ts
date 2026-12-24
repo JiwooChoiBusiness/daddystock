@@ -8,7 +8,7 @@ export interface CollectFlowsResult {
   empty: string[];
 }
 
-/** basDds 중 저장 안 된 날만 KRX에서 받아 저장. 로그인은 필요할 때 한 번만 */
+/** basDds 중 저장 안 된 날만 KRX에서 받아 저장. 화면은 필요할 때 한 번만 엶 */
 export async function collectFlows(basDds: string[], persist: boolean): Promise<CollectFlowsResult> {
   const out: CollectFlowsResult = { saved: [], cached: [], empty: [] };
   let session: KrxPortalSession | null = null;
@@ -17,7 +17,7 @@ export async function collectFlows(basDds: string[], persist: boolean): Promise<
       out.cached.push(basDd);
       continue;
     }
-    session ??= await KrxPortalSession.login();
+    session ??= await KrxPortalSession.open();
     const rows = await session.dailyFlows(basDd);
     if (rows.length === 0) {
       out.empty.push(basDd);

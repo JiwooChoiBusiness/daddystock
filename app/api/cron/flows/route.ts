@@ -1,6 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
 import { collectFlows } from "@/lib/krx/collectFlows";
-import { portalConfigured } from "@/lib/krx/dataPortal";
 import { MAX_STREAK } from "@/lib/krx/movers";
 import { loadRecentSnapshots } from "@/lib/krx/snapshot";
 
@@ -12,7 +11,6 @@ export async function POST(req: NextRequest) {
   if (!process.env.CRON_SECRET || req.headers.get("authorization") !== `Bearer ${process.env.CRON_SECRET}`) {
     return NextResponse.json({ error: { code: "UNAUTHORIZED" } }, { status: 401 });
   }
-  if (!portalConfigured()) return NextResponse.json({ error: { code: "NOT_CONFIGURED" } }, { status: 503 });
   const d = req.nextUrl.searchParams.get("d") ?? undefined;
   const dates = (await loadRecentSnapshots(MAX_STREAK, d)).map((s) => s.basDd);
   if (dates.length === 0) return NextResponse.json({ error: { code: "NO_PRICE_SNAPSHOTS" } }, { status: 404 });

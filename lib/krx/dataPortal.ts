@@ -1,28 +1,23 @@
-// KRX 정보데이터시스템(data.krx.co.kr) — 투자자별 순매수 (서버 전용)
-// 공식 OPEN API에 투자자별 거래실적이 없어 회원 로그인 세션으로 화면 데이터를 받는다.
-// 계정: KRX_LOGIN_ID / KRX_LOGIN_PW (아이디·비밀번호 회원). 값은 로그에 남기지 않는다.
+// KRX 정보데이터시스템(data.krx.co.kr) — 당일 시세·투자자별 순매수·업종·지수 (서버 전용)
+// 공식 OPEN API에 투자자별 거래실적과 당일 시세가 없어 통계 화면 데이터를 받는다.
+// 2026-12-25부터 KRX 통계 화면이 회원가입·로그인 없이 열림(회원정보는 파기) → 로그인 코드를 없앰. 예전 KRX_LOGIN_ID/PW는 안 쓴다.
 // 주의: 비공식 경로라 KRX가 화면·로그인 방식을 바꾸면 실패할 수 있다 → 호출부는 실패를 격리할 것.
 import type { KrxDailyRow, KrxMarket } from "./openapi";
 import type { IndexRow, StockMeta } from "./snapshot";
 import { INVESTOR_CODE, INVESTORS, type FlowRow, type Investor, type NetFlow } from "./flows";
 
 const BASE = "https://data.krx.co.kr";
-const LOGIN_PAGE = `${BASE}/contents/MDC/COMS/client/MDCCOMS001.cmd`;
 const UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36";
 const MKT_ID: Record<KrxMarket, string> = { KOSPI: "STK", KOSDAQ: "KSQ" };
 
 export class KrxPortalError extends Error {}
-
-export function portalConfigured(): boolean {
-  return !!process.env.KRX_LOGIN_ID && !!process.env.KRX_LOGIN_PW;
-}
 
 const num = (v: unknown) => {
   const n = Number(String(v ?? "").replace(/,/g, ""));
   return Number.isFinite(n) ? n : 0;
 };
 
-/** 로그인된 세션 (쿠키 보관) */
+/** 화면 세션 (쿠키 보관) */
 export class KrxPortalSession {
   private jar = new Map<string, string>();
 
@@ -50,27 +45,11 @@ export class KrxPortalSession {
     return res;
   }
 
-  static async login(): Promise<KrxPortalSession> {
-    if (!portalConfigured()) throw new KrxPortalError("KRX_LOGIN_ID/PW 미설정");
+  /** 화면을 한 번 열어 쿠키만 받는다 — 로그인 없음 (아이디·비밀번호를 쓰지 않음) */
+  static async open(): Promise<KrxPortalSession> {
     const s = new KrxPortalSession();
-    await s.req(LOGIN_PAGE);
-    await s.req(`${BASE}/contents/MDC/COMS/client/view/login.jsp?site=mdc`);
-    const form = {
-      mbrNm: "",
-      telNo: "",
-      di: "",
-      certType: "",
-      mbrId: process.env.KRX_LOGIN_ID!,
-      pw: process.env.KRX_LOGIN_PW!,
-    };
-    const post = async (extra: Record<string, string> = {}) => {
-      const res = await s.req(`${BASE}/contents/MDC/COMS/client/MDCCOMS001D1.cmd`, { form: { ...form, ...extra }, referer: LOGIN_PAGE });
-      const body = (await res.json().catch(() => ({}))) as { _error_code?: string; _error_message?: string };
-      return body;
-    };
-    let r = await post();
-    if (r._error_code === "CD011") r = await post({ skipDup: "Y" }); // 다른 곳에 로그인돼 있으면 그 세션을 끊고 진행
-    if (r._error_code !== "CD001") throw new KrxPortalError(`KRX 로그인 실패 (${r._error_code ?? "응답 없음"})`);
+    const res = await s.req(`${BASE}/contents/MDC/MDI/mdiLoader/index.cmd?menuId=MDC0201020101`);
+    if (!res.ok) throw new KrxPortalError(`KRX 화면을 열지 못함 (${res.status})`);
     return s;
   }
 
