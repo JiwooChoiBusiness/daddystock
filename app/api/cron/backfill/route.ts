@@ -1,10 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
+import { isAdmin } from "@/lib/admin/auth";
+import { kstDateString } from "@/lib/market/krxCalendar";
 import { fetchOfficialDay } from "@/lib/krx/official";
 import { KrxPortalSession } from "@/lib/krx/dataPortal";
 import type { FlowSnapshot } from "@/lib/krx/flows";
 import { refreshCorpCodes } from "@/lib/dart/disclosures";
 import { storageStats } from "@/lib/server/objectStore";
-import { flowDates, indexDates, priceDates, saveFlowSnapshot, saveIndexSnapshot, saveSnapshot, saveStockMeta } from "@/lib/krx/snapshot";
+import { flowDates, indexDates, loadFlowSnapshot, priceDates, saveFlowSnapshot, saveIndexSnapshot, saveSnapshot, saveStockMeta } from "@/lib/krx/snapshot";
 
 // 과거 데이터 채우기 (Bearer CRON_SECRET, 수동). ?kind=prices|flows|index|meta&dates=YYYYMMDD,YYYYMMDD,...  ?kind=status: 저장된 날짜 목록
 // ?kind=storage: 저장소 용량 점검 (폴더별 키 수·크기)
@@ -23,10 +25,12 @@ export async function POST(req: NextRequest) {
 }
 
 async function run(req: NextRequest) {
-  if (!process.env.CRON_SECRET || req.headers.get("authorization") !== `Bearer ${process.env.CRON_SECRET}`) {
+  const kind = req.nextUrl.searchParams.get("kind");
+  const bearer = !!process.env.CRON_SECRET && req.headers.get("authorization") === `Bearer ${process.env.CRON_SECRET}`;
+  // flows(지난 날 수급을 확정값으로 다시 받기)만 관리자 로그인으로도 실행
+  if (!bearer && !(kind === "flows" && (await isAdmin(req)))) {
     return NextResponse.json({ error: { code: "UNAUTHORIZED" } }, { status: 401 });
   }
-  const kind = req.nextUrl.searchParams.get("kind");
   const dates = (req.nextUrl.searchParams.get("dates") ?? "").split(",").filter((d) => /^\d{8}$/.test(d)).slice(0, 15);
   const done: Record<string, number> = {};
   if (kind === "prices") {
@@ -39,9 +43,13 @@ async function run(req: NextRequest) {
     );
   } else if (kind === "flows") {
     const s = await KrxPortalSession.open();
+    const today = kstDateString().replace(/-/g, "");
     for (const dd of dates) {
-      const rows = await s.dailyFlows(dd);
-      if (rows.length) await saveFlowSnapshot({ basDd: dd, rows, savedAt: Date.now() });
+      if (dd >= today) continue; // 오늘 수급은 밤에야 확정 — 22시대 점검이 받음
+      const [rows, old] = await Promise.all([s.dailyFlows(dd), loadFlowSnapshot(dd)]);
+      // 덜 받아온 자료로 저장된 날을 덮어쓰지 않게
+      if (rows.length && rows.length >= (old?.rows.length ?? 0) * 0.95) await saveFlowSnapshot({ basDd: dd, rows, savedAt: Date.now() });
+      else if (rows.length) return NextResponse.json({ ok: false, error: "TOO_FEW_ROWS", dd, rows: rows.length, saved: old?.rows.length, done }, { status: 409 });
       done[dd] = rows.length;
     }
   } else if (kind === "index") {

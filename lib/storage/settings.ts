@@ -37,7 +37,7 @@ export const DEFAULT_SETTINGS: DashSettings = {
   signal: { confirmBars: 1, minGapPct: 0.1 },
   theme: "dark",
   chartBars: 40, // 안 정한 사람 기본 (2026-12-18: 20 → 40)
-  mlOverlay: false,
+  mlOverlay: true, // 게스트·새로 들어온 사람은 켜진 채로 (2026-12-25). 설정을 저장한 적 있는 사람은 아래 mergeSettings에서 그대로 둠
 };
 
 export const SETTINGS_KEY = "settings";
@@ -50,6 +50,8 @@ export function mergeSettings(stored: Partial<DashSettings>): DashSettings {
     ...stored,
     indicators: { ...DEFAULT_SETTINGS.indicators, ...stored.indicators },
     signal: { ...DEFAULT_SETTINGS.signal, ...stored.signal },
+    // 예전에 저장한 설정에 이 항목이 없으면 그때 기본값(꺼짐) 그대로
+    mlOverlay: stored.mlOverlay ?? (Object.keys(stored).length === 0 && DEFAULT_SETTINGS.mlOverlay),
     chartBars: typeof stored.chartBars === "number" && Number.isFinite(stored.chartBars) ? clampChartBars(stored.chartBars) : DEFAULT_SETTINGS.chartBars,
   };
 }
