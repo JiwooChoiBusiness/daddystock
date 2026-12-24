@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { siteOrigin } from "@/lib/server/siteOrigin";
 import { krxTradingDay } from "@/lib/market/krxCalendar";
 import { kakaoConfigured } from "@/lib/kakao/api";
 import { sendMoversAlerts } from "@/lib/alerts/movers";
@@ -50,7 +51,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: { code: "KRX_ERROR", status, message: (e as Error).message } }, { status: 502 });
   }
   const basDd = days[days.length - 1].basDd;
-  const results = await sendMoversAlerts(days, req.nextUrl.origin, { dry, force, test });
+  const results = await sendMoversAlerts(days, siteOrigin(req), { dry, force, test });
 
   // 투자자별 순매수(수급 대시보드) — 알림 발송 뒤에 수집하고, 실패해도 알림 결과에는 영향 없음
   let flows: Record<string, unknown>;

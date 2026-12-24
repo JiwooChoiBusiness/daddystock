@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { siteOrigin } from "@/lib/server/siteOrigin";
 import { isAdmin } from "@/lib/admin/auth";
 import { krxTradingDay } from "@/lib/market/krxCalendar";
 import { runLiveAlerts } from "@/lib/alerts/priceStore";
@@ -16,7 +17,7 @@ export async function POST(req: NextRequest) {
   const kst = new Date(now.getTime() + 9 * 3600_000);
   const mins = kst.getUTCHours() * 60 + kst.getUTCMinutes();
   if (!force && (!day.open || mins < 9 * 60 || mins > 15 * 60 + 40)) return NextResponse.json({ ok: true, skipped: !day.open ? day.reason : "market-closed" });
-  const r = await runLiveAlerts(req.nextUrl.origin, Date.now(), dry);
+  const r = await runLiveAlerts(siteOrigin(req), Date.now(), dry);
   if (r.hits) console.info(`[price-alerts] hits=${r.hits} sent=${JSON.stringify(r.sent)}`);
   return NextResponse.json({ ok: true, ...r });
 }

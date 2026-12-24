@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { siteOrigin } from "@/lib/server/siteOrigin";
 import { settleAllPaper } from "@/lib/paper/store";
 import { krxTradingDay } from "@/lib/market/krxCalendar";
 import { kakaoConfigured } from "@/lib/kakao/api";
@@ -65,7 +66,7 @@ export async function POST(req: NextRequest) {
   const only = req.nextUrl.searchParams.get("to") ?? undefined;
   if (test && !only) return NextResponse.json({ error: { code: "TEST_NEEDS_TO" } }, { status: 400 });
   const nosend = req.nextUrl.searchParams.get("nosend") === "1";
-  const origin = req.nextUrl.origin;
+  const origin = siteOrigin(req);
   const md = `${Number(basDd.slice(4, 6))}/${Number(basDd.slice(6, 8))}`;
   const fail = async (reason: string, status: number, body: Record<string, unknown>) => {
     // 마지막 시도(19시대)에서도 실패하면 관리자에게만 안내

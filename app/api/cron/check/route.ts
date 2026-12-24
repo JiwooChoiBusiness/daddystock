@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { siteOrigin } from "@/lib/server/siteOrigin";
 import { krxTradingDay } from "@/lib/market/krxCalendar";
 import { listKakaoUsers } from "@/lib/kakao/store";
 import { DEFAULT_MOVERS_PREFS } from "@/lib/krx/movers";
@@ -43,7 +44,7 @@ export async function POST(req: NextRequest) {
   const d = sp.get("d");
   const basDd = d && /^\d{8}$/.test(d) ? d : today.date.replace(/-/g, "");
 
-  const origin = req.nextUrl.origin;
+  const origin = siteOrigin(req);
   const call = async (path: string) => {
     try {
       const r = await fetch(`${origin}${path}`, { headers: { authorization: auth! }, cache: "no-store", signal: AbortSignal.timeout(25_000) });
@@ -54,6 +55,7 @@ export async function POST(req: NextRequest) {
   };
   // 확정 종가로 다시 받기 (18시 전 임시 종가가 저장된 경우 → 확정값) + 그날 ML 다시 계산
   const finalize: Record<string, unknown> = {};
+  let flowsOk = true;
   if (!dry) {
     const snap = await loadSnapshot(basDd);
     let needMl = false;
@@ -65,6 +67,7 @@ export async function POST(req: NextRequest) {
     if (snap) {
       const fl = await call(`/api/cron/evening?d=${basDd}&only=flows`);
       finalize.flows = fl;
+      flowsOk = fl.body.ok === true;
       if (Number(fl.body.changed ?? 0) > 0) needMl = true;
     }
     if (needMl) finalize.ml = await call(`/api/cron/ml?d=${basDd}`);
@@ -73,7 +76,7 @@ export async function POST(req: NextRequest) {
   }
 
   const before = await state(basDd);
-  const okBefore = before.data && before.ml && before.missing.length === 0;
+  const okBefore = before.data && before.ml && before.missing.length === 0 && flowsOk;
   if (okBefore || dry) return NextResponse.json({ ok: okBefore, basDd, before, finalize, fixed: false, dry });
 
   // 보충: 같은 서버의 정기 작업을 다시 부른다 (이미 된 부분은 그대로 건너뜀)
@@ -81,7 +84,7 @@ export async function POST(req: NextRequest) {
   if (!before.data || before.missing.length > 0) steps.evening = await call(`/api/cron/evening?d=${basDd}${force ? "&force=1" : ""}`);
   if (!before.ml || !before.data) steps.ml = await call(`/api/cron/ml?d=${basDd}`);
   const after = await state(basDd);
-  const okAfter = after.data && after.ml && after.missing.length === 0;
+  const okAfter = after.data && after.ml && after.missing.length === 0 && flowsOk;
 
   const md = `${Number(basDd.slice(4, 6))}/${Number(basDd.slice(6, 8))}`;
   const mark = (b: boolean) => (b ? "✅" : "❌");
@@ -93,6 +96,7 @@ export async function POST(req: NextRequest) {
     `[daddystock 점검] ${md} ${okAfter ? "정기 실행이 일부 빠져서 점검에서 보충했어요." : "아직 해결되지 않은 문제가 있어요."}`,
     `데이터 ${mark(after.data)}${!before.data && after.data ? " (보충)" : ""} · ML ${mark(after.ml)}${!before.ml && after.ml ? " (보충)" : ""}`,
     `알림 ${alertLine}`,
+    ...(flowsOk ? [] : ["수급 ❌ 밤에 다시 받기 실패 (저녁 중간값 그대로예요)"]),
   ].join("\n");
   const notified = await notifyAdmins(text, origin);
   return NextResponse.json({ ok: okAfter, basDd, before, after, steps, notified });

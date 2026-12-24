@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { siteOrigin } from "@/lib/server/siteOrigin";
 import { KrxPortalSession } from "@/lib/krx/dataPortal";
 import { diffPrices, fetchOfficialDay, portalSettled } from "@/lib/krx/official";
 import { loadFlowSnapshot, loadSnapshot, saveSnapshot } from "@/lib/krx/snapshot";
@@ -24,9 +25,12 @@ export async function POST(req: NextRequest) {
     try {
       const s = await KrxPortalSession.open();
       const [rows, flows, indices, saved, savedFlows] = await Promise.all([s.dailyPrices(basDd), s.dailyFlows(basDd), s.indices(basDd), loadSnapshot(basDd), loadFlowSnapshot(basDd)]);
-      const old = new Map((savedFlows?.rows ?? []).map((r) => [`${r.market}:${r.code}`, r.foreign?.[0] ?? 0]));
-      const flowDiff = flows.filter((r) => (old.get(`${r.market}:${r.code}`) ?? 0) !== (r.foreign?.[0] ?? 0)).length;
-      return NextResponse.json({ ok: rows.length > 0, dry: true, basDd, rows: rows.length, flows: flows.length, indices: indices.length, savedSource: saved?.source ?? null, ...diffPrices(saved?.rows ?? [], rows), flowDiff });
+      // 수급: 외국인·기관 금액이 다른 종목 수, 그중 순매수↔순매도가 뒤집힌 종목 수(1억 이상)
+      const old = new Map((savedFlows?.rows ?? []).map((r) => [`${r.market}:${r.code}`, r]));
+      const pairs = flows.flatMap((r) => (["foreign", "institution"] as const).map((k) => [old.get(`${r.market}:${r.code}`)?.[k]?.[0] ?? 0, r[k]?.[0] ?? 0]));
+      const flowDiff = pairs.filter(([a, b]) => a !== b).length;
+      const flowFlip = pairs.filter(([a, b]) => a * b < 0 && Math.max(Math.abs(a), Math.abs(b)) >= 1e8).length;
+      return NextResponse.json({ ok: rows.length > 0, dry: true, basDd, rows: rows.length, flows: flows.length, indices: indices.length, savedSource: saved?.source ?? null, ...diffPrices(saved?.rows ?? [], rows), flowPairs: pairs.length, flowDiff, flowFlip });
     } catch (e) {
       return NextResponse.json({ ok: false, dry: true, basDd, error: (e as Error).message }, { status: 502 });
     }
@@ -51,7 +55,7 @@ export async function POST(req: NextRequest) {
   let ml: unknown = "skipped";
   if (!before || closeDiff > 0 || volumeDiff > 0) {
     try {
-      const r = await fetch(`${req.nextUrl.origin}/api/cron/ml?d=${basDd}`, { headers: { authorization: `Bearer ${process.env.CRON_SECRET}` }, cache: "no-store", signal: AbortSignal.timeout(40_000) });
+      const r = await fetch(`${siteOrigin(req)}/api/cron/ml?d=${basDd}`, { headers: { authorization: `Bearer ${process.env.CRON_SECRET}` }, cache: "no-store", signal: AbortSignal.timeout(40_000) });
       ml = r.status;
     } catch (e) {
       ml = (e as Error).message;
