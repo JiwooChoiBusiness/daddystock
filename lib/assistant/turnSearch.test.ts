@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 import type { KrxDailyRow } from "@/lib/krx/openapi";
 import type { TurnLeg, TurnRow } from "@/lib/krx/turns";
 import { carryOverSplit, staleCarry, turnTradeFloor } from "./gemini";
+import { analysisContext } from "./analysisContext";
 import { TOOL_IMPL, type Ctx } from "./tools";
+import { Execution } from "./trace";
 
 const DD = "20261224";
 const leg = (up: boolean, ago: number, pct = 1, since = 0): TurnLeg => ({ up, ago, pct, since, dd: String(20261224 - ago) });
@@ -45,6 +47,15 @@ describe("데이터 비서: OBV·MACD 상승 전환 찾기", () => {
     expect(all.names).toContain("거래적음");
     expect(all.conds).toEqual(["OBV·MACD 둘 다 ▲ (오늘 맞춰짐)"]);
     expect((await find({ turnUp: "both", minTradeValueEok: 100 })).conds[1]).toBe("오늘 거래대금 100억 이상");
+  });
+
+  it("실제 비서가 도구를 부르는 길(기록용·종합 분석용 자료 묶음)에서도 전환 자료가 전달됨", async () => {
+    const run = new Execution();
+    for (const c of [ctx(), analysisContext(ctx(), Date.now() + 10_000)]) {
+      const r = await run.tool("screen_stocks", "찾기", c, (x) => TOOL_IMPL.screen_stocks(x, { turnUp: "both" }));
+      expect(r.cards?.items.map((x) => x.name)).toEqual(["오늘급등", "오늘맞음"]);
+    }
+    expect(run.trace.entries[0].sources.find((s) => s.id === "turns")).toMatchObject({ from: DD, to: DD });
   });
 
   it("MACD 하나만", async () => {

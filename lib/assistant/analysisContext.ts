@@ -33,6 +33,7 @@ export function analysisContext(ctx: Ctx, deadline: number): Ctx {
     flowsUntil: ctx.flowsUntil && series((n, dd) => ctx.flowsUntil!(n, dd)),
     indexDays: ctx.indexDays && series(n => ctx.indexDays!(n)),
     derived: ctx.derived && (() => bounded(() => ctx.derived!(), deadline)),
+    turns: ctx.turns && (() => bounded(() => ctx.turns!(), deadline)),
     meta: ctx.meta && (() => bounded(() => ctx.meta!(), deadline)),
   };
 }

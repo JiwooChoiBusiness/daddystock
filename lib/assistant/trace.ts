@@ -5,7 +5,7 @@ import type { PlanRecord } from "./planner";
 import type { SummaryInput, SummaryKind } from "./summary";
 
 const SOURCES = {
-  prices: "KRX 일봉", flows: "KRX 투자자 수급", index: "KRX 지수", derived: "계산 지표",
+  prices: "KRX 일봉", flows: "KRX 투자자 수급", index: "KRX 지수", derived: "계산 지표", turns: "OBV·MACD 전환",
   meta: "업종·가치 지표", ml: "ML 등급", disclosures: "네이버 금융 공시", history: "과거 신호 통계",
   phone: "기기 판독 봉", image: "AI 판독 사진", trades: "모의 체결 내역",
 };
@@ -74,17 +74,20 @@ export function observed(ctx: Ctx, e: TraceEntry): Ctx {
     source(e, id, value);
     return value;
   }
-  return {
+  // 자료를 새로 더하고 여기 빠뜨리면 도구가 '자료 없음'으로 답함 (2026-12-26 turns) — 빠지면 타입 검사에서 걸리게 모든 항목을 요구
+  const seen: { [K in keyof Required<Ctx>]: Ctx[K] } = {
     get days() { return many("prices", ctx.days); },
     get flows() { return many("flows", ctx.flows); },
     get ml() { return one("ml", ctx.ml); },
     longDays: ctx.longDays && (async n => many("prices", await ctx.longDays!(n))),
     daysUntil: ctx.daysUntil && (async (n, dd) => many("prices", await ctx.daysUntil!(n, dd))),
     derived: ctx.derived && (async () => one("derived", await ctx.derived!())),
+    turns: ctx.turns && (async () => one("turns", await ctx.turns!())),
     meta: ctx.meta && (async () => one("meta", await ctx.meta!())),
     indexDays: ctx.indexDays && (async n => many("index", await ctx.indexDays!(n))),
     flowsUntil: ctx.flowsUntil && (async (n, dd) => many("flows", await ctx.flowsUntil!(n, dd))),
   };
+  return seen;
 }
 
 type Counts = { stats?: { count?: number }; count?: number; error?: unknown; history?: unknown; dataNotes?: string[] };
