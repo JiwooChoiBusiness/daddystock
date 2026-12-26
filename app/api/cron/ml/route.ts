@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
-import { loadMlScores, loadRecentFlowSnapshots, loadRecentSnapshots, mlDates, saveDerived, saveMlRecent, saveMlScores } from "@/lib/krx/snapshot";
+import { loadMlScores, loadRecentFlowSnapshots, loadRecentSnapshots, mlDates, saveDerived, saveMlRecent, saveMlScores, saveTurns } from "@/lib/krx/snapshot";
 import { recentMl1 } from "@/lib/ml/scorecard";
 import { computeDerived } from "@/lib/krx/derived";
+import { computeTurns } from "@/lib/krx/turns";
 import { scoreDay } from "@/lib/ml/score";
 import { prepareOperation } from "@/lib/ml/monitor";
 import { publishedGrades, gradeValue } from "@/lib/ml/orchestrator";
@@ -30,6 +31,9 @@ export async function POST(req: NextRequest) {
   // 시세 기반 지표는 수급 수집 실패와 무관하게 갱신한다.
   const derived = computeDerived(all);
   if (derived) await saveDerived(derived);
+  // OBV·MACD 전환도 시세만 쓴다. 여기서 실패해도 ML 점수는 계속
+  const turns = computeTurns(all);
+  const turnsSaved = turns ? await saveTurns(turns).then(() => true, (e) => (console.error("[ml] turns", e), false)) : false;
   // ML1은 최근 40일 수급, ML2(그림자 운영)는 최근 60일 일별 값 + 거래대금 기준선용 20일 더
   const flows2 = await loadRecentFlowSnapshots(60, days[days.length - 1].basDd);
   const flows = flows2.slice(-40);
@@ -50,7 +54,7 @@ export async function POST(req: NextRequest) {
   const ml2 = result.rows.filter((r) => r.p2 != null).length;
   return NextResponse.json({ ok: true, publication, ml2, ml2Skipped: ml2 ? undefined : complete ? "INFERENCE_FAILED" : "INCOMPLETE_FLOWS",
     ml3: result.inputs?.ml3, ml4: result.inputs?.ml4, operation: publication === "published" ? result.operation : undefined,
-    recent, basDd: result.basDd, scored: result.rows.length, derived: derived?.rows.length ?? 0, historyDays: all.length, top: g(1), caution: g(-1), days: days.length, flows: flows.length, ms: Date.now() - started });
+    recent, basDd: result.basDd, scored: result.rows.length, derived: derived?.rows.length ?? 0, turns: turnsSaved ? turns!.rows.length : 0, historyDays: all.length, top: g(1), caution: g(-1), days: days.length, flows: flows.length, ms: Date.now() - started });
 }
 
 export const GET = POST;

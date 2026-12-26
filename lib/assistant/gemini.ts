@@ -119,6 +119,7 @@ const SYSTEM = `너는 'daddystock' 국장 대시보드의 데이터 비서야. 
 - 이런 말은 screen_stocks 조건으로 바꿔 (오타·띄어쓰기가 틀려도 뜻을 짐작해: '종므ㅡㄱ'=종목, '앙승'=상승, '거래대긍'=거래대금, '음봄'=음봉):
   · "5~10% 상승" → minTodayChangePct 5, maxTodayChangePct 10 / "8% 이상 상승" → minTodayChangePct 8
   · "5일선과 20일선이 교차" → maCross golden (방향을 안 말하면 golden으로 찾고 답에서 '위로 뚫은 것 기준'이라고 밝혀). "최근 사흘 안에" → crossWithinDays 3
+  · "OBV랑 MACD 둘 다 상승 전환"·"OBV MACD 골든크로스" → turnUp both (이평선 교차 maCross가 아님. 날짜를 안 말하면 turnWithinDays 1, 답에 '오늘 둘 다 ▲로 맞춰진 것 기준'이라고 밝혀). "3거래일 안" → turnWithinDays 3, "지금 둘 다 위인 종목 전부" → 0. MACD나 OBV 하나만 말하면 turnUp macd / obv. "맞춰진 날 5%보다 적게 오른" → maxTurnDayPct 5. 하락 전환·데드크로스는 아직 못 찾는다고 말해. "거래대금 조건 없이" → minTradeValueEok 0. 한 종목이 언제 돌아섰는지는 get_stock의 indicatorTurns
   · "20일 이평선이 저점인 종목" → maTurn up, maTurnPeriod 20
   · "5거래일 동안 -20% 하락 후 오늘 5% 이상 상승" → priorDays 5, maxPriorReturnPct -20, minTodayChangePct 5
   · "3일 연속 하락 후 오늘 상승" → priorDownStreak 3, todayChange up ('정확히 3일 연속 하락 중'이면 priceDirection down·priceDays 3)
@@ -843,7 +844,7 @@ export async function ask(history: ChatTurn[], opts: AskOptions = {}): Promise<A
           // "10일동안 -20%"처럼 기준 숫자가 있는데 순위 도구를 고르면 기준 검색으로 (2026-12-17 아버지: 892종목이 다 나옴)
           const fixed = chart ? { name: callName, args: chart.args } : thresholdToScreen(callName, stripUnaskedTradeValue(callName, rawArgs, tradeQ), lastQ);
           const name = fixed.name; // 실제로 부르는 도구 (응답 이름은 모델이 부른 callName 그대로)
-          const own = chart?.args ?? fixSeqPcts(name, fixTodayLow(name, fixAsOfDate(name, fixHighLowWords(name, fixLowHighDays(name, fillInvestorSide(name, todayTradeValue(name, fixed.args, tradeQ), lastQ), lastQ), lastQ), lastQ), lastQ), lastQ);
+          const own = chart?.args ?? fixSeqPcts(name, fixTodayLow(name, fixAsOfDate(name, fixHighLowWords(name, fixLowHighDays(name, fillInvestorSide(name, turnTradeFloor(name, todayTradeValue(name, fixed.args, tradeQ), lastQ), lastQ), lastQ), lastQ), lastQ), lastQ), lastQ);
           // 새 질문인데 앞 질문 조건이 따라붙었으면 뗌 (2026-12-21 아버지: 'Ml상위 이고 거래대금 100억 이상'에 앞의 '고가 -5%·15%'가 붙어 0개 — 실제 38개)
           const stale = chart || budget ? null : staleCarry(prevScreenArgs(history), own, lastQ);
           if (stale) carryNote = stale.note;
@@ -862,7 +863,7 @@ export async function ask(history: ChatTurn[], opts: AskOptions = {}): Promise<A
           callLog.push({ name, args, model, ...(again ? { cached: true } : {}) });
           const work = async (c: typeof ctx) => {
             if (!impl) return { data: { error: "알 수 없는 도구" } };
-            const compact = name === "get_stock" && !/업종|산업|per|pbr|eps|배당|재무|실적|거래량|거래대금|이평|이동평균|일선|고가|저가|연속|개인|반전|시가|캔들|일별|\d+\s*(?:거래)?[일주개월년]/i.test(lastQ);
+            const compact = name === "get_stock" && !/업종|산업|obv|macd|per|pbr|eps|배당|재무|실적|거래량|거래대금|이평|이동평균|일선|고가|저가|연속|개인|반전|시가|캔들|일별|\d+\s*(?:거래)?[일주개월년]/i.test(lastQ);
             return budget ? bounded(async () => impl(c, args, compact), deadline - 5_000) : impl(c, args);
           };
           return run.tool(name, TOOL_TITLE[name] ?? name, ctx, work, again);
@@ -1289,6 +1290,12 @@ export function stripUnaskedTradeValue(name: string, args: Record<string, unknow
   return out;
 }
 
+/** 지표 전환 검색엔 거래대금 10억 기본 조건이 붙어 있어, '거래대금 조건 없이'를 AI가 빈칸으로 두면 0(전체)으로 채움 */
+export function turnTradeFloor(name: string, args: Record<string, unknown>, question: string): Record<string, unknown> {
+  if (name !== "screen_stocks" || !args.turnUp || args.minTradeValueEok != null) return args;
+  return /거래\s*대금[^,.]{0,8}(?:없이|빼|제외|상관\s*없|무관)/.test(question) ? { ...args, minTradeValueEok: 0 } : args;
+}
+
 /** '이렇게 찾았어요' 줄에 실제 조건에 없는 숫자가 있으면(앞 대화 조건을 글에만 가져다 쓴 경우 — 2026-12-12 '50억') 그 줄을 실제 조건으로 바꿈 */
 /** 이어 묻기에서 앞 조회 조건을 이어받은 것 — 같은 묶음(5일선·20일선·교차처럼 함께 써야 뜻이 되는 것)은 같이 다님 */
 const CARRY_GROUPS: [string, RegExp][] = [
@@ -1297,6 +1304,7 @@ const CARRY_GROUPS: [string, RegExp][] = [
   ["period", /period/i],
   ["maCross", /^maCross$|^maFast$|^maSlow$|^crossWithinDays$/],
   ["maTurn", /^maTurn/],
+  ["turn", /^turn|TurnDayPct$/],
   ["maGap", /maGap|MaGap/],
   ["prior", /prior/i],
   ["low", /^lowDays$|FromLow|LowDaysAgo/],
@@ -1330,6 +1338,7 @@ const CARRY_WORDS: Record<string, [RegExp, string]> = {
   engulfing: [/장악/, "장악형"], seq: [/봉|도지|상승|하락|연속|순서/, "봉 순서"], low: [/저점|저가|바닥|최저/, "저점"], high: [/고점|고가|최고/, "고점"],
   lowestInDays: [/저점|저가|바닥|최저|신저/, "기간 최저"], highestInDays: [/고점|고가|최고|신고/, "기간 최고"], lowRise: [/저점/, "저점 상승"],
   ml: [/ML|엠엘|등급/i, "ML 등급"], mktcap: [/시총|시가\s*총액/, "시가총액"], maCross: [MA_WORDS, "이평선 교차"], maTurn: [MA_WORDS, "이평선 방향"],
+  turn: [/MACD|OBV|맥디|맥드|지표|전환|돌아[서선섰]|맞춰/i, "OBV·MACD 전환"],
   maGap: [MA_WORDS, "이평선 간격"], maAligned: [MA_WORDS, "정배열"], fvg: [/fvg|공정\s*가치/i, "FVG"], reversal: [/반등|패턴/, "반등 패턴"],
 };
 const KEEP_WORDS = /유지|추가|기존|좁혀|포함/;

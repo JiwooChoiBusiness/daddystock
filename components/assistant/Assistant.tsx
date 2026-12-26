@@ -24,7 +24,7 @@ import type { SummaryKind, SummaryTicket } from "@/lib/assistant/summary";
 // 데이터 비서: 우리 데이터(연속·수급·반등 패턴·ML 등급·종목 시세)를 조회해 짧게 답한다. 이어지는 질문 가능.
 // 폰은 전체 화면 + 왼쪽 서랍(지난 대화), 태블릿·PC는 큰 창 + 접히는 사이드바. 대화는 이 기기 IndexedDB에만 저장(lib/storage/chats).
 
-type Card = { code: string; name: string; market: "KOSPI" | "KOSDAQ"; sub: string; chg?: number; tv?: number; per?: number; near?: boolean; bars?: [number, number, number, number][] };
+type Card = { code: string; name: string; market: "KOSPI" | "KOSDAQ"; sub: string; sub2?: string; chg?: number; tv?: number; per?: number; near?: boolean; bars?: [number, number, number, number][] };
 /** 차트 사진에서 읽은 봉 (0~100) — 목록 위에 '읽은 모양'으로 */
 type PatternBar = { color: string; o: number; h: number; l: number; c: number };
 type Cards = { title: string; items: Card[]; pattern?: PatternBar[] };
@@ -375,6 +375,7 @@ function CardList({ cards, onPick }: { cards: Cards; onPick: (c: Card) => void }
                   {c.name}
                 </span>
                 <span className="tabular block truncate text-[12px] text-tertiary">{c.sub}</span>
+                {c.sub2 && <span className="tabular block truncate text-[12px] text-tertiary">{c.sub2}</span>}
               </span>
               {c.bars ? <MiniCandles data={c.bars} count={barsN} width={miniW} /> : <MiniCandles data={mini.get(c.code)} />}
             </button>

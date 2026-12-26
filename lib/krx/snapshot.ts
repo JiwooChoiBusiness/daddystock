@@ -7,6 +7,7 @@ import type { AuditDay, Operation } from "@/lib/ml/operations";
 import type { Picks } from "@/lib/ml/challengers";
 import type { KrxDailyRow } from "./openapi";
 import type { FlowSnapshot } from "./flows";
+import type { TurnSnapshot } from "./turns";
 
 export interface KrxSnapshot {
   basDd: string; // "YYYYMMDD"
@@ -292,6 +293,11 @@ export interface DerivedSnapshot {
 const derivedStore = dailyStore<DerivedSnapshot>("krx-derived/", ".krx-derived-store", 10);
 export const saveDerived = derivedStore.save;
 export const loadDerived = derivedStore.load;
+
+/** 매일 계산해 두는 OBV·MACD 전환 (lib/krx/turns.ts) — 연속 화면 '지표 전환' 탭과 데이터 비서 */
+const turnStore = dailyStore<TurnSnapshot>("krx-turns/", ".krx-turns-store", 10);
+export const saveTurns = turnStore.save;
+export const loadTurns = turnStore.load;
 
 /** 종목 기본 정보 최신본 (업종·PER·PBR·배당) — 매일 저녁 덮어씀 */
 export interface StockMeta {

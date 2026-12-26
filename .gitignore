@@ -45,6 +45,7 @@ next-env.d.ts
 /.kakao-store/
 /.krx-store/
 /.krx-flows-store/
+/.krx-turns-store/
 
 # ML 실험 (데이터·가상환경은 커밋하지 않음)
 /ml/data/

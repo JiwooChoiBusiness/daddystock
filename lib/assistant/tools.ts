@@ -21,6 +21,8 @@ import {
   type MlScoreSnapshot,
   type StockMetaSnapshot,
 } from "@/lib/krx/snapshot";
+import { alignedLeg, computeTurns, TURN_MIN_TRADE_VALUE, turnedWithin, type TurnLeg, type TurnRow, type TurnSnapshot } from "@/lib/krx/turns";
+import { turnsFor } from "@/lib/krx/turnStore";
 import { countKrxTradingDays, isKrxOpenDate, krxClosedReason, krxTradingDaysBefore } from "@/lib/market/krxCalendar";
 import signalStats from "./signalStats.json";
 import { STATE_LABEL } from "@/lib/ml/policy";
@@ -31,6 +33,8 @@ export interface Card {
   name: string;
   market: KrxMarket;
   sub: string; // 한 줄 설명 (예: "+3.2% · 누적 +8.1%")
+  /** 둘째 줄 (지표 전환: 돌아선 날짜들) */
+  sub2?: string;
   /** 화면 정렬용 숫자: 오늘 등락률(%), 오늘 거래대금(억), 기간 수익률(%) */
   chg?: number;
   tv?: number;
@@ -57,6 +61,8 @@ export interface Ctx {
   daysUntil?: (n: number, endDd: string) => Promise<KrxSnapshot[]>;
   /** 매일 미리 계산한 종목 지표 (이평선·RSI·52주·기간 수익률·거래량 배수) */
   derived?: () => Promise<DerivedSnapshot | null>;
+  /** OBV·MACD의 마지막 전환 (연속 화면 '지표 전환' 탭과 같은 자료) */
+  turns?: () => Promise<TurnSnapshot | null>;
   /** 업종·PER·PBR·배당 (최신) */
   meta?: () => Promise<StockMetaSnapshot | null>;
   /** 지수 최근 n일 */
@@ -97,6 +103,10 @@ export async function loadCtx(): Promise<Ctx> {
       return d;
     },
     derived: () => memo("derived", () => loadDerived()),
+    turns: async () => {
+      const dd = days.at(-1)?.basDd;
+      return dd ? memo(`turns:${dd}`, () => turnsFor(dd)) : null;
+    },
     meta: () => memo("meta", () => loadStockMeta()),
     indexDays: (n) => memo(`index:${n}`, () => loadRecentIndexSnapshots(n)),
     flowsUntil: (n, endDd) => memo(`flows:${n}:${endDd ?? ""}`, () => loadRecentFlowSnapshots(n, endDd)),
@@ -338,6 +348,8 @@ async function stock(ctx: Ctx, a: Record<string, unknown>, compact?: boolean): P
   const { map: dmap } = await derivedMapOf(ctx);
   const d = dmap.get(row.code);
   const m = (await metaOf(ctx))?.rows[row.code];
+  const turn = ctx.turns ? (await ctx.turns())?.rows.find((x) => x.code === row.code) : undefined;
+  const both = turn && alignedLeg(turn);
   // 최근 N거래일 장중 최고가·최저가와 그날 (2026-12-14 '20거래일 중 최저가'에 답을 못 하던 것) — 분할이 있어도 지금 가격 단위로
   const rangeOf = (n: number) => {
     if (series.length < n) return null;
@@ -386,6 +398,10 @@ async function stock(ctx: Ctx, a: Record<string, unknown>, compact?: boolean): P
       investorNetBuyEok: table(["날짜", "개인", "외국인", "기관"], ctx.flows.map((f, i) => [f.basDd, eokNum(inv.개인[i]), eokNum(inv.외국인[i]), eokNum(inv.기관[i])])),
       investorStreak: { 개인: signStreak(inv.개인), 외국인: signStreak(inv.외국인), 기관: signStreak(inv.기관) }, // +순매수/−순매도 연속 일수 (최근 6일 안)
       reversalPattern3: reversal,
+      ...(turn ? { indicatorTurns: { // OBV·MACD 마지막 신호 (차트의 화살표, ▲ 상승 전환 ▼ 하락 전환)
+        OBV: turnText(turn.obv), MACD: turnText(turn.macd),
+        둘다상승: both ? { 맞춰진날: mdOf(both.dd), "그날%": both.pct, "그뒤%": both.since } : "아님",
+      } } : {}),
       mlGrade: gradeOf(ctx, row.code) ?? "등급 없음(보통이거나 거래대금 10억 미만)",
     },
     cards,
@@ -487,6 +503,7 @@ async function screenAsOf(ctx: Ctx, input: Record<string, unknown>, asOf: string
     flows,
     ml: null,
     derived: undefined,
+    turns: ctx.daysUntil ? async () => computeTurns(await ctx.daysUntil!(260, target)) : undefined,
     longDays: ctx.daysUntil ? (n = 30) => ctx.daysUntil!(n, target) : undefined,
     daysUntil: ctx.daysUntil ? (n, end) => ctx.daysUntil!(n, until(end)) : undefined,
     flowsUntil: ctx.flowsUntil ? (n, end) => ctx.flowsUntil!(n, until(end)) : undefined,
@@ -524,6 +541,11 @@ export function closedDayNote(asked: string, used: string): string | null {
     ? `${md(asked)}(${wd})는 휴장일(${reason})이라 바로 전 거래일 ${md(used)} 장 기준으로 찾았어요.`
     : `${md(asked)}(${wd}) 시세 자료가 없어서 바로 전 거래일 ${md(used)} 장 기준으로 찾았어요.`;
 }
+
+const mdOf = (dd: string) => `${Number(dd.slice(4, 6))}/${Number(dd.slice(6))}`;
+const turnText = (leg?: TurnLeg) => (leg ? `${mdOf(leg.dd)} ${leg.up ? "▲" : "▼"}` : null);
+const TURN_NOTE =
+  "지표의 마지막 신호가 ▲인 종목을 모은 목록이고 사라는 신호는 아니라고 답에 한 번 짧게 밝혀. 지난 3년, 두 지표가 맞춰진 날 5% 넘게 오른 종목은 10거래일 뒤 시장 평균보다 1.4% 낮았음";
 
 /** 여러 조건을 겹쳐 거르는 만능 검색 (모든 조건 AND) */
 /** 만능 검색: 모든 조건을 AND로 겹치고, 어떤 지표로든 정렬 (AI는 조건만 정하고 계산은 여기서) */
@@ -663,6 +685,25 @@ async function screen(ctx: Ctx, input: Record<string, unknown>): Promise<ToolRes
     conds.push("52주 신저가");
   }
 
+  // OBV·MACD 상승 전환 — 마지막 화살표가 ▲ (두 지표의 날짜는 달라도 됨, 나중에 돌아선 날이 '맞춰진 날')
+  const turnKind = a.turnUp === "both" || a.turnUp === "macd" || a.turnUp === "obv" ? a.turnUp : null;
+  const turnOf = new Map<string, { row: TurnRow; leg: TurnLeg }>();
+  if (turnKind) {
+    const snap = ctx.turns ? await ctx.turns() : null;
+    if (!snap || snap.basDd !== latest(ctx)) return { data: { basDd: latest(ctx), error: "그날의 OBV·MACD 전환 자료가 없어서 찾을 수 없어요 (지표 계산에 100거래일이 필요해요)", conditions: conds } };
+    const within = Math.max(0, Math.round(num(a.turnWithinDays) ?? 1));
+    const lo = num(a.minTurnDayPct);
+    const hi = num(a.maxTurnDayPct);
+    for (const row of snap.rows) {
+      const leg = turnKind === "both" ? alignedLeg(row) : row[turnKind];
+      if (turnedWithin(leg, within) && (lo == null || leg.pct >= lo) && (hi == null || leg.pct <= hi)) turnOf.set(row.code, { row, leg });
+    }
+    keep(new Set(turnOf.keys()));
+    const [what, done] = turnKind === "both" ? ["OBV·MACD 둘 다 ▲", "맞춰짐"] : [`${turnKind.toUpperCase()} ▲`, "전환"];
+    conds.push(within === 0 ? what : `${what} (${within === 1 ? "오늘" : `최근 ${within}거래일 안에`} ${done})`);
+    if (lo != null || hi != null) conds.push(`${done === "맞춰짐" ? "맞춰진" : "전환한"} 날 등락 ${lo != null && hi != null ? `${lo}% ~ ${hi}%` : lo != null ? `${lo}% 이상` : `${hi}% 이하`}`);
+  }
+
   // 이력 조건 (이평선 교차·방향 전환, N일 하락 후 반등, N일 최저·최고, 봉 모양, 거래량 배수 범위·연속, 투자자 순매수 금액)
   const h: HistArgs = {
     maCross: a.maCross === "golden" || a.maCross === "dead" ? a.maCross : undefined,
@@ -770,10 +811,13 @@ async function screen(ctx: Ctx, input: Record<string, unknown>): Promise<ToolRes
     }
   }
 
-  const minTv = num(a.minTradeValueEok);
-  if (minTv != null) {
+  // 지표 전환은 '지표 전환' 탭과 같은 종목 수가 나오게 거래대금 10억 이상이 기본 (0을 주면 전체)
+  const askedTv = num(a.minTradeValueEok);
+  const tvDefault = !!turnKind && askedTv == null && minAvgEok == null;
+  const minTv = tvDefault ? TURN_MIN_TRADE_VALUE / 1e8 : askedTv;
+  if (minTv != null && minTv > 0) {
     keep(new Set(last.filter((r) => (r.tradeValue ?? 0) >= minTv * 1e8).map((r) => r.code)));
-    conds.push(`오늘 거래대금 ${minTv}억 이상`);
+    conds.push(`오늘 거래대금 ${minTv}억 이상${tvDefault ? " (기본 조건)" : ""}`);
   }
   // 시가총액 (2026-12-17 아버지 "20일동안 -20%이고 시가총액 1천억" — 조건이 없어 말없이 빠졌음)
   const minCap = num(a.minMktcapEok);
@@ -799,7 +843,7 @@ async function screen(ctx: Ctx, input: Record<string, unknown>): Promise<ToolRes
   }
 
   const per = (code: string, market: KrxMarket) => pc?.byKey.get(`${market}:${code}`);
-  const sortBy = String(a.sortBy ?? "");
+  const sortBy = String(a.sortBy ?? (turnKind ? "tradeValue" : ""));
   const metric = (r: KrxDailyRow): number => {
     switch (sortBy) {
       case "changeAsc":
@@ -827,6 +871,7 @@ async function screen(ctx: Ctx, input: Record<string, unknown>): Promise<ToolRes
   const extraNames = [...extraCols.keys()].slice(0, 3);
   const firstDay = firstDayCodes(ctx.days);
   columns.push(...extraNames);
+  if (turnKind) columns.push("OBV전환", "MACD전환", "전환날%", "전환뒤%");
   columns.push("ML");
   const rowOf = (r: KrxDailyRow) => {
     const out: (string | number | null)[] = [r.name, r.market, r.close, r.changePct, eokNum(r.tradeValue ?? 0)];
@@ -836,6 +881,10 @@ async function screen(ctx: Ctx, input: Record<string, unknown>): Promise<ToolRes
     }
     if (invSum && !invFromFlows) out.push(eokNum(invSum.get(r.code) ?? 0));
     for (const k of extraNames) out.push(extraCols.get(k)?.get(r.code) ?? null);
+    if (turnKind) {
+      const t = turnOf.get(r.code);
+      out.push(turnText(t?.row.obv), turnText(t?.row.macd), t?.leg.pct ?? null, t && t.leg.ago > 0 ? t.leg.since : null);
+    }
     out.push(gradeOf(ctx, r.code));
     return out;
   };
@@ -856,6 +905,16 @@ async function screen(ctx: Ctx, input: Record<string, unknown>): Promise<ToolRes
     if (firstDay.has(r.code)) bits.unshift(FIRST_DAY);
     return bits.join(" · ");
   };
+  // 지표 전환: 각 지표가 돌아선 날과 맞춰진 뒤 등락 (좁은 폰에서 날짜가 잘리지 않게 둘째 줄로)
+  const turnLine = (r: KrxDailyRow) => {
+    const t = turnOf.get(r.code);
+    if (!t) return undefined;
+    return [
+      turnKind !== "macd" && t.row.obv ? `OBV ${mdOf(t.row.obv.dd)}` : "",
+      turnKind !== "obv" && t.row.macd ? `MACD ${mdOf(t.row.macd.dd)}` : "",
+      t.leg.ago > 0 ? `그 뒤 ${pct(t.leg.since)}` : "",
+    ].filter(Boolean).join(" · ");
+  };
   const newNames = list.filter((r) => firstDay.has(r.code)).map((r) => r.name);
   if (newNames.length) dataNotes.push(firstDayNote(newNames));
   const periods = pc ? list.map((r) => per(r.code, r.market)?.periodPct).filter((v): v is number => v != null) : [];
@@ -865,6 +924,7 @@ async function screen(ctx: Ctx, input: Record<string, unknown>): Promise<ToolRes
       conditions: conds.length ? conds : ["조건 없음 (전체)"],
       ...(note ? { note } : {}),
       ...(dataNotes.length ? { dataNotes } : {}),
+      ...(turnKind ? { turnNote: TURN_NOTE } : {}),
       stats: { ...groupStats(ctx, list), ...(pc ? { medianPeriodPct: r1(median(periods)) } : {}), ...(invSum ? { investorSumEok: eokNum(list.reduce((t, r) => t + (invSum!.get(r.code) ?? 0), 0)) } : {}) },
       top: table(columns, top.map(rowOf)),
     },
@@ -875,6 +935,7 @@ async function screen(ctx: Ctx, input: Record<string, unknown>): Promise<ToolRes
         name: r.name,
         market: r.market,
         sub: subOf(r),
+        ...(turnKind ? { sub2: turnLine(r) } : {}),
         chg: r.changePct,
         tv: eokNum(r.tradeValue ?? 0),
         ...(pc ? { per: per(r.code, r.market) ? r1(per(r.code, r.market)!.periodPct) : undefined } : {}),
@@ -1464,6 +1525,10 @@ export const TOOL_DECLS = [
         maFast: S("INTEGER", "교차 단기선 (2~120일 아무 기간, 예: 3·5·10·20; 기본 5)"),
         maSlow: S("INTEGER", "교차 장기선 (2~120일, 단기선보다 길게, 예: 5·10·20·60·120; 기본 20)"),
         crossWithinDays: S("INTEGER", "교차가 오늘 포함 최근 며칠 안 (기본 1)"),
+        turnUp: S("STRING", "OBV·MACD 상승 전환(마지막 신호 ▲): both 두 지표 모두(날짜는 달라도 됨), macd·obv 하나만", { enum: ["both", "macd", "obv"] }),
+        turnWithinDays: S("INTEGER", "그 전환이 오늘 포함 최근 며칠 안 (기본 1 = 오늘, 0 = 며칠 됐든 지금 ▲면 전부)"),
+        minTurnDayPct: S("NUMBER", "전환된(맞춰진) 날 등락 최소 %"),
+        maxTurnDayPct: N,
         maTurn: S("STRING", "이평선 방향 전환: up 내리다 고개 듦, down 오르다 꺾임", { enum: ["up", "down"] }),
         maTurnPeriod: S("INTEGER", "방향 전환 이평선 (2~120일; 기본 20)"),
         priorDays: S("INTEGER", "어제까지 N거래일 (오늘 제외) — 'N일 동안 X% 하락 후 오늘…'"),
