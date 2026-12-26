@@ -17,14 +17,13 @@ import type { CandleImage } from "@/lib/assistant/candleReader";
 // 데이터 비서 (Gemini 함수 호출). body: { history: ChatTurn[], stream?: boolean, image?: {mime, data(base64)} } — 마지막이 이번 질문.
 // image: 이번 질문에 붙인 차트 캡처 한 장. 관리자용 축소 이미지는 별도 기록한다.
 // NDJSON: routing → agent/step → done(reply) 또는 error. agent는 실행 상태만 노출한다.
-// 무료 키 보호: 접속(IP)당 시간당 30회, 전체 하루 300회. 3분 체험 게스트는 한 사람 5번·모두 합쳐 하루 60번 (가족 몫을 남김).
+// 질문 횟수: 로그인한 가족은 제한 없음 (2026-12-26 사용자 결정). 게스트·로그인 없는 접속만 접속(IP)당 시간당 30회, 합쳐서 하루 300회.
+// 3분 체험 게스트는 그에 더해 한 사람 5번·모두 합쳐 하루 60번.
 // 관리자 시험: Authorization: Bearer CRON_SECRET + x-test-model 헤더면 그 모델만 써서 답한다 (모델 비교용, 오류 내용도 반환).
 export const maxDuration = 120; // 실험실 다종목 검증과 동일. 일반 질문은 기존 55초 제한 유지
 
 const PER_IP_HOUR = 30;
 const PER_DAY = 300;
-// 계정별 하루 질문 수 (한국 날짜 기준) — Gemini 무료 한도를 한 사람이 다 쓰지 않게
-const ACCOUNT_DAY: Record<string, number> = { admin: 200, user: 100 };
 
 const PAGES = new Set(["home", "movers", "stock", "search", "settings", "other"]);
 /** 어느 화면에서 물었는지 (종목 화면이면 그 종목) */
@@ -110,13 +109,12 @@ export async function POST(req: NextRequest) {
   const account = await currentViewer(req).catch(() => null);
   const guest = !!account && isGuestId(account.id);
   if (guest) {
-    // 전체 횟수보다 먼저 확인 — 거절된 게스트 질문이 가족 몫을 깎지 않게
     const over = await guestUseLimit(account.id, "assist");
     if (over) return NextResponse.json({ error: { code: "GUEST_LIMIT", message: over } }, { status: 429 });
     if (photoLog) delete photoLog.thumb; // 손님 사진은 남기지 않음
   }
-  if (storeEnabled() && !admin) {
-    // 관리자(시험 채점 등)는 IP·전체 제한에서 뺀다
+  const family = !!account && !guest;
+  if (storeEnabled() && !admin && !family) {
     const ip = (req.headers.get("x-forwarded-for") ?? "").split(",")[0].trim() || "unknown";
     const hour = new Date().toISOString().slice(0, 13);
     const [perIp, perDay] = await Promise.all([hitCounter(`rl:assist:${ip}:${hour}`, 3600), hitCounter(`rl:assist:day:${hour.slice(0, 10)}`, 86400)]);
@@ -131,13 +129,6 @@ export async function POST(req: NextRequest) {
   const startedAt = Date.now();
   const logId = newLogId();
   const run = new Execution();
-  if (account && !guest && !admin && storeEnabled()) {
-    const cap = ACCOUNT_DAY[account.role] ?? ACCOUNT_DAY.user;
-    const used = await hitCounter(`rl:assist:acct:${account.id}:${kstDay()}`, 2 * 86400);
-    if (used > cap) {
-      return NextResponse.json({ error: { code: "DAILY_LIMIT", message: `오늘 질문 ${cap}개를 다 쓰셨어요. 내일 다시 물어봐 주세요.` } }, { status: 429 });
-    }
-  }
   const device = typeof body.device === "string" && /^[A-Za-z0-9_-]{8,40}$/.test(body.device) ? body.device : undefined;
   const owner = account ? "account:" + account.id : device ? "device:" + device : "anonymous";
   const snapshot = retryId ? await takeSummary(retryId, owner).catch(() => null) : null;
