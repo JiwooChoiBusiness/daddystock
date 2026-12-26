@@ -50,7 +50,7 @@ export default function MoversHeader({
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <h1 className="text-2xl font-bold">{title}</h1>
-          <p className="mt-1 text-[13px] text-secondary">{subtitle}</p>
+          <p className="mt-1 break-keep text-[13px] text-secondary">{subtitle}</p>
         </div>
         {onExport && (
           <button

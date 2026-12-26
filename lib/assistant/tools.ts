@@ -691,17 +691,22 @@ async function screen(ctx: Ctx, input: Record<string, unknown>): Promise<ToolRes
   if (turnKind) {
     const snap = ctx.turns ? await ctx.turns() : null;
     if (!snap || snap.basDd !== latest(ctx)) return { data: { basDd: latest(ctx), error: "그날의 OBV·MACD 전환 자료가 없어서 찾을 수 없어요 (지표 계산에 100거래일이 필요해요)", conditions: conds } };
-    const within = Math.max(0, Math.round(num(a.turnWithinDays) ?? 1));
+    // 맞춰진 지 며칠째 (오늘 = 1일째): from만 오면 '그날째 이상'
+    const from = Math.max(1, Math.round(num(a.turnMinDays) ?? 1));
+    const asked = Math.max(0, Math.round(num(a.turnWithinDays) ?? (from > 1 ? 0 : 1)));
+    const within = asked < from ? 0 : asked;
     const lo = num(a.minTurnDayPct);
     const hi = num(a.maxTurnDayPct);
     for (const row of snap.rows) {
       const leg = turnKind === "both" ? alignedLeg(row) : row[turnKind];
-      if (turnedWithin(leg, within) && (lo == null || leg.pct >= lo) && (hi == null || leg.pct <= hi)) turnOf.set(row.code, { row, leg });
+      if (turnedWithin(leg, within, from) && (lo == null || leg.pct >= lo) && (hi == null || leg.pct <= hi)) turnOf.set(row.code, { row, leg });
     }
     keep(new Set(turnOf.keys()));
     const [what, done] = turnKind === "both" ? ["OBV·MACD 둘 다 ▲", "맞춰짐"] : [`${turnKind.toUpperCase()} ▲`, "전환"];
-    conds.push(within === 0 ? what : `${what} (${within === 1 ? "오늘" : `최근 ${within}거래일 안에`} ${done})`);
-    if (lo != null || hi != null) conds.push(`${done === "맞춰짐" ? "맞춰진" : "전환한"} 날 등락 ${lo != null && hi != null ? `${lo}% ~ ${hi}%` : lo != null ? `${lo}% 이상` : `${hi}% 이하`}`);
+    const since = done === "맞춰짐" ? "맞춰진" : "전환한";
+    if (from > 1) conds.push(`${what} (${since} 지 ${within === 0 ? `${from}일째 이상` : within === from ? `${from}일째` : `${from}~${within}일째`})`);
+    else conds.push(within === 0 ? what : `${what} (${within === 1 ? "오늘" : `최근 ${within}거래일 안에`} ${done})`);
+    if (lo != null || hi != null) conds.push(`${since} 날 등락 ${lo != null && hi != null ? `${lo}% ~ ${hi}%` : lo != null ? `${lo}% 이상` : `${hi}% 이하`}`);
   }
 
   // 이력 조건 (이평선 교차·방향 전환, N일 하락 후 반등, N일 최저·최고, 봉 모양, 거래량 배수 범위·연속, 투자자 순매수 금액)
@@ -1527,6 +1532,7 @@ export const TOOL_DECLS = [
         crossWithinDays: S("INTEGER", "교차가 오늘 포함 최근 며칠 안 (기본 1)"),
         turnUp: S("STRING", "OBV·MACD 상승 전환(마지막 신호 ▲): both 두 지표 모두(날짜는 달라도 됨), macd·obv 하나만", { enum: ["both", "macd", "obv"] }),
         turnWithinDays: S("INTEGER", "그 전환이 오늘 포함 최근 며칠 안 (기본 1 = 오늘, 0 = 며칠 됐든 지금 ▲면 전부)"),
+        turnMinDays: S("INTEGER", "전환된 지 며칠째부터 (오늘 = 1일째). 2~3일째 → 2와 turnWithinDays 3, 5일 이상 → 5와 turnWithinDays 0"),
         minTurnDayPct: S("NUMBER", "전환된(맞춰진) 날 등락 최소 %"),
         maxTurnDayPct: N,
         maTurn: S("STRING", "이평선 방향 전환: up 내리다 고개 듦, down 오르다 꺾임", { enum: ["up", "down"] }),

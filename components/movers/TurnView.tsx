@@ -4,14 +4,21 @@ import Link from "next/link";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useScrollRestore, useSessionState } from "@/lib/hooks/useSessionState";
 import type { KrxMarket } from "@/lib/krx/openapi";
-import { alignedLeg, TURN_HOT_PCT, turnedWithin, type TurnLeg, type TurnRow } from "@/lib/krx/turns";
+import { alignedLeg, dayRange, TURN_HOT_PCT, turnedWithin, type TurnLeg, type TurnRow } from "@/lib/krx/turns";
+import ExportSheet from "./ExportSheet";
 import MoversHeader, { fmtBasDd } from "./MoversHeader";
 
 // 지표 전환: OBV와 MACD의 마지막 화살표가 둘 다 ▲인 종목 (두 신호의 날짜는 달라도 됨)
 
 const LABEL: Record<KrxMarket, string> = { KOSPI: "코스피", KOSDAQ: "코스닥" };
 const SUFFIX: Record<KrxMarket, string> = { KOSPI: ".KS", KOSDAQ: ".KQ" };
-const PERIODS: [number, string][] = [[1, "오늘 맞춰짐"], [3, "3거래일"], [5, "5거래일"], [0, "전체"]];
+// 맞춰진 지 며칠째 (오늘 = 1일째, 거래일 기준). 앞의 셋은 서로 겹치지 않고, 6일째부터는 전체에서. to 0 = 끝없음
+const PERIODS = [
+  { from: 1, to: 1, label: "오늘 맞춰짐" },
+  { from: 2, to: 3, label: "2~3일째" },
+  { from: 4, to: 5, label: "4~5일째" },
+  { from: 1, to: 0, label: "전체" },
+];
 const PAGE = 50;
 
 const pct = (v: number) => `${v > 0 ? "+" : ""}${v.toFixed(1)}%`;
@@ -62,6 +69,40 @@ function Row({ r, leg }: { r: TurnRow; leg: TurnLeg }) {
   );
 }
 
+/** 전체에서 며칠째를 직접 적는 칸. 적는 대로 바로 걸러지고, 칸을 벗어나면 1~max 안으로 정리 */
+function DayRange({ lo, hi, max, onChange }: { lo: number | null; hi: number | null; max: number; onChange: (lo: number | null, hi: number | null) => void }) {
+  const [draft, setDraft] = useState<{ at: "lo" | "hi"; text: string } | null>(null);
+  const box = (at: "lo" | "hi", label: string) => (
+    <input
+      type="text"
+      inputMode="numeric"
+      enterKeyHint="done"
+      aria-label={label}
+      value={draft?.at === at ? draft.text : String((at === "lo" ? lo : hi) ?? (at === "lo" ? 1 : max))}
+      onFocus={(e) => e.target.select()}
+      onChange={(e) => {
+        const text = e.target.value.replace(/\D/g, "").slice(0, 3);
+        setDraft({ at, text });
+        const v = text ? Number(text) : null;
+        onChange(at === "lo" ? v : lo, at === "hi" ? v : hi);
+      }}
+      onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
+      onBlur={() => {
+        setDraft(null);
+        const r = dayRange(lo, hi, max);
+        onChange(r.lo, r.hi);
+      }}
+      className="tabular h-11 w-16 rounded-xl bg-surface text-center text-[15px] font-semibold outline-none focus:ring-2 focus:ring-accent"
+    />
+  );
+  return (
+    <div className="mt-3 flex items-center gap-2 text-[13px] text-secondary">
+      <span className="mr-auto">맞춰진 지</span>
+      {box("lo", "며칠째부터")} ~ {box("hi", "며칠째까지")} 일째
+    </div>
+  );
+}
+
 /** 어제까지 목록에 있다가 오늘 꺾인 종목 (접어 둠) */
 function LeftToday({ rows }: { rows: TurnRow[] }) {
   const [open, setOpen] = useState(false);
@@ -100,6 +141,10 @@ export default function TurnView({ basDd, toggle }: { basDd?: string; toggle: Re
   const [error, setError] = useState(false);
   // 고른 값은 이 탭에 기억 — 종목을 보고 뒤로 와도 그대로
   const [within, setWithin] = useSessionState<number>("turn.within", 1);
+  // 전체에서 직접 적은 며칠째 (null = 처음부터 / 끝까지)
+  const [lo, setLo] = useSessionState<number | null>("turn.lo", null);
+  const [hi, setHi] = useSessionState<number | null>("turn.hi", null);
+  const [exportOpen, setExportOpen] = useState(false);
   const [market, setMarket] = useSessionState<KrxMarket>("turn.market", "KOSPI");
   const [limit, setLimit] = useSessionState("turn.limit", PAGE);
   useScrollRestore("turn", !!data);
@@ -115,16 +160,22 @@ export default function TurnView({ basDd, toggle }: { basDd?: string; toggle: Re
     };
   }, [basDd]);
 
+  const period = PERIODS.find((p) => p.to === within) ?? PERIODS[0];
+  const all = period.to === 0;
+  const from = all ? (lo ?? 1) : period.from;
+  const to = all ? (hi ?? 0) : period.to;
+  const maxDay = useMemo(() => Math.max(1, ...(data?.rows ?? []).map((r) => (alignedLeg(r)?.ago ?? 0) + 1)), [data]);
+  const periodName = all && (lo || hi) ? `${from}~${to || maxDay}일째` : period.label;
   const { on, left } = useMemo(() => {
     const byValue = [...(data?.rows ?? [])].sort((a, b) => b.tradeValue - a.tradeValue);
     return {
       on: byValue.flatMap((r) => {
         const leg = alignedLeg(r);
-        return turnedWithin(leg, within) ? [{ r, leg }] : [];
+        return turnedWithin(leg, to, from) ? [{ r, leg }] : [];
       }),
       left: byValue.filter((r) => r.left),
     };
-  }, [data, within]);
+  }, [data, to, from]);
   const list = on.filter((x) => x.r.market === market);
 
   return (
@@ -132,8 +183,26 @@ export default function TurnView({ basDd, toggle }: { basDd?: string; toggle: Re
       <MoversHeader
         title="지표 전환"
         subtitle={`${data ? `${fmtBasDd(data.basDd)} 장 마감 기준 · ` : ""}국장 개별주 · 거래대금 10억 이상`}
+        onExport={() => setExportOpen(true)}
+        exportDisabled={!on.length}
         toggle={toggle}
       />
+      {data && (
+        <ExportSheet
+          open={exportOpen}
+          onClose={() => setExportOpen(false)}
+          maxAvailable={0}
+          defaultScope={0}
+          showScope={false}
+          note={`코스피·코스닥 모두 담겨요 · ${periodName} ${on.length}종목 (화면에서 고른 기간과 같음)`}
+          describe={() => "엑셀은 데이터 한 장, PDF는 보고서"}
+          onRun={async (format) => {
+            const mod = await import("@/lib/export/turns");
+            const filename = `지표전환_${periodName.replace(/ /g, "").replace("~", "-")}_${data.basDd}.${format === "excel" ? "xlsx" : "pdf"}`;
+            await (format === "excel" ? mod.exportTurnsExcel : mod.exportTurnsPdf)(on, { basDd: data.basDd, period: periodName }, filename);
+          }}
+        />
+      )}
 
       <div className="mt-3 rounded-2xl bg-surface p-3.5 text-[13px] leading-relaxed text-secondary">
         OBV와 MACD의 마지막 화살표가 <span className="font-semibold text-primary">둘 다 <Arrow up /></span>인 종목
@@ -143,11 +212,14 @@ export default function TurnView({ basDd, toggle }: { basDd?: string; toggle: Re
       </div>
 
       <div className="mt-3 flex gap-1 rounded-xl bg-surface p-1">
-        {PERIODS.map(([n, label]) => (
+        {PERIODS.map(({ to: n, label }) => (
           <button
             key={n}
             onClick={() => {
               setWithin(n);
+              // 전체를 누르면 늘 1~최대일부터
+              setLo(null);
+              setHi(null);
               setLimit(PAGE);
             }}
             aria-pressed={within === n}
@@ -157,6 +229,18 @@ export default function TurnView({ basDd, toggle }: { basDd?: string; toggle: Re
           </button>
         ))}
       </div>
+      {all && data && (
+        <DayRange
+          lo={lo}
+          hi={hi}
+          max={maxDay}
+          onChange={(a, b) => {
+            setLo(a);
+            setHi(b);
+            setLimit(PAGE);
+          }}
+        />
+      )}
 
       <div className="mt-3 grid grid-cols-2 gap-2">
         {(["KOSPI", "KOSDAQ"] as const).map((m) => (

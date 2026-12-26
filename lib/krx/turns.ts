@@ -48,8 +48,16 @@ export function alignedLeg(r: Pick<TurnRow, "obv" | "macd">): TurnLeg | null {
   return r.obv.ago <= r.macd.ago ? r.obv : r.macd;
 }
 
-/** 오늘 포함 최근 n거래일 안에 맞춰졌나. 0이면 며칠 됐든 전부 */
-export const turnedWithin = (leg: TurnLeg | null | undefined, n: number): leg is TurnLeg => !!leg && leg.up && (n <= 0 || leg.ago < n);
+/** 맞춰진 지 from~to거래일째인가 (오늘 = 1일째). to가 0이면 며칠 됐든 from일째부터 전부 */
+export const turnedWithin = (leg: TurnLeg | null | undefined, to: number, from = 1): leg is TurnLeg =>
+  !!leg && leg.up && leg.ago + 1 >= from && (to <= 0 || leg.ago < to);
+
+/** 직접 적은 '며칠째' 칸 정리: 1~max 안으로, 거꾸로 적으면 바꿔 줌. 처음부터 끝까지면 null (= 전체) */
+export function dayRange(lo: number | null, hi: number | null, max: number): { lo: number | null; hi: number | null } {
+  const fit = (v: number) => Math.min(Math.max(1, max), Math.max(1, Math.round(v)));
+  const [a, b] = [fit(lo ?? 1), fit(hi ?? max)].sort((x, y) => x - y);
+  return { lo: a <= 1 ? null : a, hi: b >= max ? null : b };
+}
 
 const r2 = (v: number) => Math.round(v * 100) / 100;
 

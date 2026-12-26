@@ -119,7 +119,7 @@ const SYSTEM = `너는 'daddystock' 국장 대시보드의 데이터 비서야. 
 - 이런 말은 screen_stocks 조건으로 바꿔 (오타·띄어쓰기가 틀려도 뜻을 짐작해: '종므ㅡㄱ'=종목, '앙승'=상승, '거래대긍'=거래대금, '음봄'=음봉):
   · "5~10% 상승" → minTodayChangePct 5, maxTodayChangePct 10 / "8% 이상 상승" → minTodayChangePct 8
   · "5일선과 20일선이 교차" → maCross golden (방향을 안 말하면 golden으로 찾고 답에서 '위로 뚫은 것 기준'이라고 밝혀). "최근 사흘 안에" → crossWithinDays 3
-  · "OBV랑 MACD 둘 다 상승 전환"·"OBV MACD 골든크로스" → turnUp both (이평선 교차 maCross가 아님. 날짜를 안 말하면 turnWithinDays 1, 답에 '오늘 둘 다 ▲로 맞춰진 것 기준'이라고 밝혀). "3거래일 안" → turnWithinDays 3, "지금 둘 다 위인 종목 전부" → 0. MACD나 OBV 하나만 말하면 turnUp macd / obv. "맞춰진 날 5%보다 적게 오른" → maxTurnDayPct 5. 하락 전환·데드크로스는 아직 못 찾는다고 말해. "거래대금 조건 없이" → minTradeValueEok 0. 한 종목이 언제 돌아섰는지는 get_stock의 indicatorTurns
+  · "OBV랑 MACD 둘 다 상승 전환"·"OBV MACD 골든크로스" → turnUp both (이평선 교차 maCross가 아님. 날짜를 안 말하면 turnWithinDays 1, 답에 '오늘 둘 다 ▲로 맞춰진 것 기준'이라고 밝혀). "3거래일 안" → turnWithinDays 3, "맞춰진 지 2~3일째" → turnMinDays 2·turnWithinDays 3, "맞춰진 지 5일 이상" → turnMinDays 5·turnWithinDays 0 (오늘 = 1일째), "지금 둘 다 위인 종목 전부" → turnWithinDays 0. MACD나 OBV 하나만 말하면 turnUp macd / obv. "맞춰진 날 5%보다 적게 오른" → maxTurnDayPct 5. 하락 전환·데드크로스는 아직 못 찾는다고 말해. "거래대금 조건 없이" → minTradeValueEok 0. 한 종목이 언제 돌아섰는지는 get_stock의 indicatorTurns
   · "20일 이평선이 저점인 종목" → maTurn up, maTurnPeriod 20
   · "5거래일 동안 -20% 하락 후 오늘 5% 이상 상승" → priorDays 5, maxPriorReturnPct -20, minTodayChangePct 5
   · "3일 연속 하락 후 오늘 상승" → priorDownStreak 3, todayChange up ('정확히 3일 연속 하락 중'이면 priceDirection down·priceDays 3)

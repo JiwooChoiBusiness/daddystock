@@ -58,6 +58,18 @@ describe("데이터 비서: OBV·MACD 상승 전환 찾기", () => {
     expect(run.trace.entries[0].sources.find((s) => s.id === "turns")).toMatchObject({ from: DD, to: DD });
   });
 
+  it("맞춰진 지 며칠째 (오늘 = 1일째)", async () => {
+    const mid = await find({ turnUp: "both", turnMinDays: 2, turnWithinDays: 3 });
+    expect(mid.names).toEqual(["이틀전"]);
+    expect(mid.conds[0]).toBe("OBV·MACD 둘 다 ▲ (맞춰진 지 2~3일째)");
+    // 끝을 안 주거나 시작보다 작게 줘도 '이상'으로
+    for (const x of [{ turnMinDays: 5 }, { turnMinDays: 5, turnWithinDays: 0 }, { turnMinDays: 5, turnWithinDays: 1 }]) {
+      const old = await find({ turnUp: "both", ...x });
+      expect(old.names).toEqual(["오래됨"]);
+      expect(old.conds[0]).toBe("OBV·MACD 둘 다 ▲ (맞춰진 지 5일째 이상)");
+    }
+  });
+
   it("MACD 하나만", async () => {
     const r = await find({ turnUp: "macd" });
     expect(r.names).toEqual(["하나만", "오늘맞음"]);
