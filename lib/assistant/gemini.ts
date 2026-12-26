@@ -111,6 +111,7 @@ const SYSTEM = `너는 'daddystock' 국장 대시보드의 데이터 비서야. 
 - '거래대금 50억 이상'은 그날 거래대금(minTradeValueEok). minAvgTradeValueEok는 '평균'이라고 말할 때만.
 - 결과에 '상장 첫날' 종목이 있으면 그 종목의 등락률은 공모가 대비라고 짧게 밝혀.
 - 사용자가 거래대금·거래량을 말하지 않은 질문에는 거래대금 조건(minTradeValueEok, minAvgTradeValueEok)을 넣지 마. 앞 질문에서 말한 거래대금도 새 질문에 가져오지 마 ('그중', '여기서'처럼 앞 결과를 좁히는 질문만 예외). 결과에 거래가 아주 적은 종목이 많으면 답 끝에 "거래대금 조건을 붙여 볼까요?"라고 제안만 해.
+- "외국인이 산"·"기관이 순매수한"·"외국인과 기관이 순매수하고 오른"처럼 며칠인지 말이 없으면 오늘 하루 → investor, investorSide만 넣고 investorDays는 비워 (둘 다면 foreignInst). 결과의 '찾은종목_…' 값은 찾은 종목들만의 평균이야. "전체 시장"·"전체 종목"이라고 쓰지 말고 "찾은 종목은 평균 …"이라고 해.
 - '연속'은 정확히 그 일수만큼 이어진 종목이야 (3일 이상 이어진 종목은 2일 결과에 없음).
 - 업종 질문("반도체 어때?", "어느 업종이 올랐어?")은 sector_summary. 업종은 KRX 분류라 대형 반도체주(삼성전자·SK하이닉스)는 코스피 '전기·전자', 코스닥은 '반도체'야 — 결과의 업종 이름을 그대로 밝혀.
 - 지수(코스피·코스닥 흐름)는 index_status, 두 종목 이상 비교는 compare_stocks, 공시는 get_disclosures.
@@ -126,6 +127,9 @@ const SYSTEM = `너는 'daddystock' 국장 대시보드의 데이터 비서야. 
   · "10거래일 중 오늘이 가장 저점" → lowestInDays 10
   · "오늘 상승 후 하락한(올랐다 밀린)" → minUpperWickPct 3 · "음봉 후 5% 상승" → prevCandle bearish, minTodayChangePct 5 · "장대양봉" → candle bullish, minBodyPct 5 · "갭 상승" → minGapPct 3
   · "시가대비 5% 하락한 저가"·"시가보다 10% 빠진 저가" → maxLowVsOpenPct -5 / -10 (아랫꼬리와 다름) · "고가에서 5% 하락한 것" → maxCloseVsHighPct -5 (윗꼬리와 다름)
+  · "전일 종가보다 5% 하락했다가 5% 오른" → maxLowVsPrevPct -5, minTodayChangePct 5 (장중에 빠졌다 올라 마감. '갭하락'이면 maxGapPct)
+  · "망치형" → minLowerWickToBody 2, maxUpperWickToBody 0.5 · "역망치형" → minUpperWickToBody 2, maxLowerWickToBody 0.5
+  · "3연속 음봉 후 양봉" → candleSeq "음음음양" (봉 색이라 priorDownStreak 아님) · "5일 이상 하락 후 양봉 양봉" → priorDownStreak 5, priorEndDaysAgo 2, candleSeq "양양"
   · "아랫꼬리가 몸통보다 3배" → minLowerWickToBody 3 · "윗꼬리가 몸통의 2배" → minUpperWickToBody 2 · "아랫꼬리 5% 이상" → minLowerWickPct 5
   · 시가·고가·저가는 데이터에 있어 (종목 자세히 보기의 최근 시세에도). "데이터가 없다"고 하지 마.
   · "평균 거래량보다 5~9배" → volumeBasis volume, minVolRatio 5, maxVolRatio 9 (거래대금이면 volumeBasis value)
@@ -145,7 +149,7 @@ const SYSTEM = `너는 'daddystock' 국장 대시보드의 데이터 비서야. 
   · "저점에서 [봉·패턴]"(저점에서 장악형, 저점에서 양봉 양봉) = 저점을 최근에 찍었다는 뜻 → lowDays 20, maxLowDaysAgo 3 + 그 봉 조건. minFromLowPct는 "저점에서 10% 상승"처럼 저점 대비 오른 폭을 말할 때만. "저점에서 5% 상승 장악형"처럼 % 바로 뒤에 봉 이름이 오면 그 봉의 오늘 등락 → minTodayChangePct 5
   · "5,20,60일선 교차"·"5·9·20 이평선 교차"(세 선 이상) → maCrossList [5,20,60], crossWithinDays 5 (방향을 안 말하면 golden으로 찾고 답에 '5일선 > 20일선 > 60일선으로 차례로 올라섰고 마지막 교차가 최근 5거래일 안인 것 기준'이라고 밝혀)
   · "5일선이 9일선보다 20% 아래" → maGapFast 5, maGapSlow 9, maxMaGapPct -20 · "20일선보다 10% 위"·"20일 이격도 110 이상" → maGapFast 1, maGapSlow 20, minMaGapPct 10 · "5일선과 20일선이 붙은(수렴)" → maGapFast 5, maGapSlow 20, minMaGapPct -2, maxMaGapPct 2
-  · "망치형 다음 양봉"·"어제 망치형" → prevMinLowerWickToBody 2 (+ 오늘 양봉이면 candle bullish)
+  · "망치형 다음 양봉"·"어제 망치형" → prevMinLowerWickToBody 2, prevMaxUpperWickToBody 0.5 (+ 오늘 양봉이면 candle bullish)
   · "FVG"·"공정가치갭" → fvg bullish ('하락 FVG'면 bearish), fvgDays 3 — 답에 '최근 3거래일 안에 생기고 아직 안 메운 상승 FVG 기준'이라고 밝혀
   · "5개월 동안 저점이 10~50% 상승"·"저점이 높아진" (저점 자체가 올라감) → lowRiseDays 105, lowRiseRecent 20, minLowRisePct 10, maxLowRisePct 50 (1개월 ≈ 21거래일, 최대 125). '오늘 종가가 저점보다 X% 위'(minFromLowPct)와 다른 것
   · "6개월 동안 우상향"·"꾸준히 오른" → trend up, trendDays 125
@@ -229,6 +233,7 @@ async function call(
   onThought?: (section: string) => void,
   instructions = "",
   analysis?: { config?: ReturnType<typeof analysisConfig>; final: boolean; report: (n?: number) => void; synthesis: boolean },
+  mustLookup = false, // 글로 답하지 말고 도구를 꼭 부르게 (조회 없이 결과를 지어냈을 때)
 ): Promise<{ content: Content; tokens: number }> {
   // 생각 단락 모으기: 새 **소제목**이 오거나, 생각이 아닌 조각이 오거나, 끝나면 내보냄
   let thoughtBuf = "";
@@ -261,6 +266,7 @@ async function call(
           systemInstruction: { parts: [{ text: analysis?.final ? SUMMARY_GUIDE : SYSTEM + todayLine() + instructions }] },
           contents,
           ...(analysis?.final ? {} : { tools: [{ functionDeclarations: analysis?.config?.declarations ?? TOOL_DECLS }] }),
+          ...(mustLookup ? { toolConfig: { functionCallingConfig: { mode: "ANY" } } } : {}),
           // 생각은 짧게(low). 생각 토큰이 출력 한도에 들어가는 모델이 있어 여유 있게
           generationConfig: {
             temperature: 0.2,
@@ -289,7 +295,13 @@ async function call(
         if (analysis) throw new RetryThinking();
         clearTimeout(hard);
         clearTimeout(idle);
-        return call(model, key, contents, idleMs, hardMs, onThought, instructions);
+        return call(model, key, contents, idleMs, hardMs, onThought, instructions, undefined, mustLookup);
+      }
+      // 도구를 꼭 부르라는 설정을 안 받는 모델이면 그 설정만 빼고 (또 지어내면 ask 가 답을 보류함)
+      if (res.status === 400 && mustLookup) {
+        clearTimeout(hard);
+        clearTimeout(idle);
+        return call(model, key, contents, idleMs, hardMs, onThought, instructions, analysis);
       }
       throw new Error(`gemini ${res.status}: ${msg.slice(0, 160)}`);
     }
@@ -750,6 +762,8 @@ export async function ask(history: ChatTurn[], opts: AskOptions = {}): Promise<A
       let tokens = 0;
       let listSeen = !!previous && !!bestQuery && !bestQuery.startsWith("get_stock ");
       let nudged = false; // 조회 없이 숫자로 답하려 할 때 한 번만 되돌림
+      let mustLookup = false; // 되돌린 다음 한 번은 도구를 꼭 부르게
+      let looked = 0; // 이 대화에서 조회한 횟수 — 앞 모델이 조회하고 끊겼어도 지금 모델은 결과를 못 봤으니 따로 셈
       let carryNote: string | null = null; // 앞 조건을 빼고 다시 찾았을 때 답에 붙일 안내
       for (let step = 0; step < 4; step++) {
         const remaining = deadline - Date.now();
@@ -788,8 +802,9 @@ export async function ask(history: ChatTurn[], opts: AskOptions = {}): Promise<A
           })
           : await run.measure("model", "gemini", "질문 해석·답변 생성", e => {
             e.model = model;
-            return call(model, key, convo, Math.min(quickIdleMs(model, models), remaining), Math.min(30_000, remaining), onThought);
+            return call(model, key, convo, Math.min(quickIdleMs(model, models), remaining), Math.min(30_000, remaining), onThought, "", undefined, mustLookup);
           });
+        mustLookup = false;
         tokens = budget?.usage.tokens ?? (tokens + t);
         const calls = content.parts.filter((p) => p.functionCall);
         if (final && calls.length) throw new OutOfTime();
@@ -802,13 +817,17 @@ export async function ask(history: ChatTurn[], opts: AskOptions = {}): Promise<A
             .replace(/\s*\[(?:직전 조회|지금 화면|자료 기준):[\s\S]*$/, "")
             .trim();
           // 데이터 질문인데 조회 없이 숫자로 답하려 하면 한 번 되돌려 조회부터 하게 (2026-12-12 검토: 근거 없는 숫자)
-          const unsupported = needsLookup(lastQ, text, callLog.length) || (!!budget && !callLog.length &&
+          const lookups = budget ? callLog.length : looked;
+          const unsupported = needsLookup(lastQ, text, lookups) || (!budget && !lookups && missedTurnSearch(lastQ, text)) || (!!budget && !callLog.length &&
             !/[?？]$|(?:부족|알려\s*주|확인할 수 없|지원하지|제공되지|어려워|없어요)/.test(text) &&
             /(?:상위|하위|보류|주의)\s*(?:등급|판정|신호)|순매[수도]|낙폭|[0-9][\d.,]*\s*(?:%|원|억|조|종목|거래일)/.test(text));
           if (unsupported && !nudged) {
             nudged = true;
+            // 결과를 지어냈으면 다음엔 도구를 꼭 부르게 (2026-12-26 아버지 '하락추세에서 반등': 되돌려도 또 지어내 -1.13%인 종목을 +8.84%라 함)
+            mustLookup = !budget && (inventedResult(text) || missedTurnSearch(lastQ, text));
             convo.push(content);
-            convo.push({ role: "user", parts: [{ text: "[확인] 이 질문은 데이터가 필요해. 숫자·종목은 도구 결과에서만 말해야 하니 먼저 알맞은 도구로 조회한 뒤 답해. 도구로 확인할 수 없는 내용이면 그렇다고만 말해." }] });
+            // 질문을 다시 적어 줌 — 안 적으면 이 메모를 새 질문으로 보고 '질문이 없어요'라 답함 (12/26 14시대 3번)
+            convo.push({ role: "user", parts: [{ text: `[확인] 이 질문은 데이터가 필요해. 숫자·종목은 도구 결과에서만 말해야 하니 먼저 알맞은 도구로 조회한 뒤 답해. 앞 대화의 답을 베끼지 마. 도구로 확인할 수 없는 내용이면 그렇다고만 말해. 답할 질문: ${lastQ}` }] });
             continue;
           }
           await chain;
@@ -820,6 +839,11 @@ export async function ask(history: ChatTurn[], opts: AskOptions = {}): Promise<A
               model, tokens, steps, elapsedMs: Date.now() - started, calls: callLog,
             };
           }
+          // 되돌렸는데도 조회 없이 결과를 말하면 내보내지 않음
+          if (!budget && !looked && unsupported && inventedResult(text)) return {
+            text: "이번엔 자료를 조회하지 못해서 답을 보류했어요. 조건을 조금 바꿔서 다시 물어봐 주세요.",
+            model, tokens, steps, elapsedMs: Date.now() - started, calls: callLog,
+          };
           recoveredModel(model);
           const dds = [...results.values()].map((r) => (r.data as { basDd?: unknown } | null)?.basDd).filter((d): d is string => typeof d === "string");
           // 물은 날이 휴장일이면 답 맨 앞에 안내 (tools closedDayNote)
@@ -830,10 +854,13 @@ export async function ask(history: ChatTurn[], opts: AskOptions = {}): Promise<A
           const screens = new Set(callLog.filter((c) => c.name === "screen_stocks").map((c) => JSON.stringify(c.args)));
           const only = !budget && (screens.size === 1 || !!carryNote) && !!lastQuery?.startsWith("screen_stocks ") && !!cards;
           const found = fixFoundLine(tidyAnswer(dated), lastConds, only ? { count: cards!.items.length, pastDay: usedDd !== latestDd || !!dateInfo } : undefined);
-          const body = withCarryNote(budget ? found : fixNumbers(found, cards?.items ?? []), carryNote);
+          const onlyScreens = callLog.length > 0 && callLog.every((c) => c.name === "screen_stocks");
+          const plain = budget ? found : fixNumbers(onlyScreens ? fixAverageSubject(found) : found, cards?.items ?? []);
+          const body = withCarryNote(plain, carryNote);
           return { text: (closed && body && !body.includes("휴장") ? `${closed}\n\n${body}` : body) || "답을 만들지 못했어요. 다르게 물어봐 주세요.", analysis,
             ...(budget && waves ? { summary: "ai" as const } : {}), cards, lastQuery, model, tokens, steps, elapsedMs: Date.now() - started, basDd: lastDd ?? ctx.days.at(-1)?.basDd, conditions: lastConds ?? undefined, calls: callLog };
         }
+        looked += calls.length;
         convo.push(content); // 모델 응답 그대로 (서명 등 포함)
         const responses: Part[] = [];
         if (budget) waves++;
@@ -842,9 +869,11 @@ export async function ask(history: ChatTurn[], opts: AskOptions = {}): Promise<A
           const { agents, testRule, ...rawArgs } = original;
           const chart = callName === "match_candles" ? refineCandleQuery(lastQ, history.at(-2)?.lastQuery, rawArgs) : null;
           // "10일동안 -20%"처럼 기준 숫자가 있는데 순위 도구를 고르면 기준 검색으로 (2026-12-17 아버지: 892종목이 다 나옴)
-          const fixed = chart ? { name: callName, args: chart.args } : thresholdToScreen(callName, stripUnaskedTradeValue(callName, rawArgs, tradeQ), lastQ);
+          const asked = chart ? null : streakToToday(callName, stripUnaskedTradeValue(callName, rawArgs, tradeQ), lastQ);
+          const fixed = chart ? { name: callName, args: chart.args } : thresholdToScreen(asked!.name, asked!.args, lastQ);
           const name = fixed.name; // 실제로 부르는 도구 (응답 이름은 모델이 부른 callName 그대로)
-          const own = chart?.args ?? fixSeqPcts(name, fixTodayLow(name, fixAsOfDate(name, fixHighLowWords(name, fixLowHighDays(name, fillInvestorSide(name, turnTradeFloor(name, todayTradeValue(name, fixed.args, tradeQ), lastQ), lastQ), lastQ), lastQ), lastQ), lastQ), lastQ);
+          const own = chart?.args ?? [turnTradeFloor, fillInvestorSide, fixInvestorDays, fixLowHighDays, fixHighLowWords, fixAsOfDate, fixTodayLow, fixSeqPcts, fixCandleRuns, fixHammer, fixPrevDayDrop]
+            .reduce((a, fix) => fix(name, a, lastQ), todayTradeValue(name, fixed.args, tradeQ));
           // 새 질문인데 앞 질문 조건이 따라붙었으면 뗌 (2026-12-21 아버지: 'Ml상위 이고 거래대금 100억 이상'에 앞의 '고가 -5%·15%'가 붙어 0개 — 실제 38개)
           const stale = chart || budget ? null : staleCarry(prevScreenArgs(history), own, lastQ);
           if (stale) carryNote = stale.note;
@@ -1018,12 +1047,32 @@ export function timeoutText(cards: NonNullable<ToolResult["cards"]>): string {
   return `조건에 맞는 종목이 없었어요${cond && cond !== "전체" ? ` (${cond})` : ""}. 조건을 조금 넓혀서 다시 물어봐 주세요. (AI 서버가 늦어 자세한 설명은 못 붙였어요)`;
 }
 
-const DATA_WORDS = /종목|올랐|오른|내린|내렸|상승|하락|등락|순매수|순매도|거래|ML|등급|코스피|코스닥|지수|수익률|가격|종가|얼마|몇\s*개|%/;
+const DATA_WORDS = /종목|올랐|오른|내린|내렸|상승|하락|등락|순매수|순매도|거래|ML|등급|코스피|코스닥|지수|수익률|가격|종가|얼마|몇\s*개|%|교차|이평|이동\s*평균|일선|크로스|배열|[양앙음]\s*봉|음봄|캔들|망치|도지|저점|고점|저가|고가|갭|반등|추세|MACD|OBV/i;
 const NUMBERS = /\d[\d,.]*\s*(%|개|원|억|조|배)/;
+
+// 찾은 결과처럼 쓴 글: '총 51개 종목', '이렇게 찾았어요', '12월 24일 마감 기준 … 8.84% 오른'
+const RESULT_COUNT = /(?:총|모두|전체)\s*[\d,]+\s*(?:개|종목)|[\d,]+\s*개\s*종목|종목(?:은|이|만)?\s*(?:총|모두)?\s*[\d,]+\s*개/;
+const RESULT_LIKE = /이렇게\s*찾았어요|마감\s*기준[\s\S]*\d\s*(?:%|원|억)/;
+/** '그 조건은 걸 수 없어요'처럼 못 한다는 답 */
+const DECLINED = /수(?:는|가)?\s*없|지원하지|지원되지|기능(?:이|은)?\s*없|(?:도구|데이터|자료)(?:에|로|가)?[^.\n]{0,12}\s없/;
+// 뜻·쓰는 법을 묻는 질문은 숫자를 예로 들어도 조회가 필요 없음
+const MEANING = /뭐야|뭐예요|뭐에요|뭔가요|뭐지|무슨\s*(?:뜻|의미|말)|뜻이|의미가|설명해|차이가|차이는|차이점|어떻게\s*(?:계산|읽|써|쓰|사용|보는)/;
+
+/** 조회하지 않은 글이 찾은 결과처럼 쓰였는지 (못 한다는 답은 아님) */
+export function inventedResult(answer: string): boolean {
+  return RESULT_COUNT.test(answer) || (RESULT_LIKE.test(answer) && !DECLINED.test(answer));
+}
+
+/** MACD·OBV 상승 전환은 찾을 수 있는데 조회 없이 못 한다고 하는지 — 앞 대화의 '지원하지 않아요'를 따라 하는 것 (2026-12-26 아버지 대화에 5번 남아 있음) */
+export function missedTurnSearch(question: string, answer: string): boolean {
+  return /m[as]c[dk]|맥디|맥드|\bobv\b/i.test(question) && !/데드|하락|아래로|내려|▼|매도/.test(question) && !MEANING.test(question) && DECLINED.test(answer);
+}
 
 /** 데이터 질문에 조회 없이 숫자 답을 내려는지 — 인사·사용법·되묻기(숫자 없음)는 통과 */
 export function needsLookup(question: string, answer: string, toolCalls: number): boolean {
   const t = answer.trim();
+  if (toolCalls === 0 && inventedResult(t)) return true; // 질문이 어떤 말이든 (12/26 '오늘 이동평균 5,20일선의 교차': 앞 답을 그대로 베낌)
+  if (MEANING.test(question)) return false;
   // 선택지를 담아 되묻는 답은 통과. 다만 끝 질문 앞에 결과 숫자(18개·12.24%·1,482억)가 있으면 지어낸 결과에 질문만 붙인 것
   // (2026-12-17 22:47 아버지 '4%갭 상승 하고 거래대그이 100억 이상': 조회 없이 "총 18개…다시 찾아볼까요?" — 실제는 36개)
   const body = t.replace(/[^\n.!?。]*[?？]\s*$/, "");
@@ -1040,6 +1089,13 @@ export function fixLowHighDays(name: string, args: Record<string, unknown>, ques
   if (name !== "screen_stocks") return args;
   const q = question.replace(/\s+/g, "");
   const out = { ...args };
+  // '20거래일 저가에서 망치형캔들'을 lowestInDays 1 로 넣으면 '최근 2거래일 중 최저'가 됨 → '저점에서 [봉]' 규칙대로 최근 3거래일 안에 그 기간 저점 (2026-12-26 아버지)
+  const at = /(\d+)(거래일|일|개월|달|주)(?:중|동안|간|이후|이내|내|안)?(?:의)?(?:최?저점|최?저가|바닥)에서/.exec(q);
+  if (at && out.lowestInDays != null && Number(out.lowestInDays) < 2) {
+    delete out.lowestInDays;
+    out.lowDays = Number(at[1]) * (at[2] === "개월" || at[2] === "달" ? 21 : at[2] === "주" ? 5 : 1);
+    if (!Object.keys(out).some((k) => /FromLow|LowDaysAgo/.test(k))) out.maxLowDaysAgo = 3;
+  }
   const rules: [key: "lowestInDays" | "highestInDays", words: string, relative: RegExp, from: RegExp][] = [
     ["lowestInDays", "저점|최저|바닥|신저", /FromLow/, /(?:저점|바닥|최저가?)(?:에서|대비|보다)/],
     ["highestInDays", "고점|최고|신고", /FromHigh/, /(?:고점|최고가?)(?:에서|대비|보다)/],
@@ -1137,6 +1193,63 @@ export function fixSeqPcts(name: string, args: Record<string, unknown>, question
   if (given == null) for (const k of ["candle", "prevCandle"]) delete out[k];
   // 봉에 붙은 %를 오늘 등락·몸통으로도 넣었으면 겹치거나(마지막 봉) 틀린 것(앞 봉)
   for (const k of ["minTodayChangePct", "maxTodayChangePct", "minBodyPct"]) if (bars.some((b) => b.pct === Math.abs(Number(out[k])))) delete out[k];
+  return out;
+}
+
+const COUNT_WORDS: Record<string, number> = { 두: 2, 세: 3, 네: 4, 다섯: 5, 여섯: 6 };
+const COUNT = "(\\d{1,2}|두|세|네|다섯|여섯)";
+const BAR = "([양앙]봉|음[봉봄])";
+const IN_ROW = "(?:연속|연달아|연이어)";
+// '3연속 음봉', '3일 연속으로 양봉', '음봉 3개', '음봉이 3일 연속'
+const CANDLE_RUN = new RegExp(`(?:${COUNT}\\s*(?:거래일|일|번|개|차례)?\\s*(?:이상\\s*)?${IN_ROW}(?:으로|해서|된)?\\s*${BAR})|(?:${BAR}(?:이|가)?\\s*${COUNT}\\s*(?:개|(?:거래일|일|번)?\\s*${IN_ROW}))`);
+const NEXT_BARS = new RegExp(`^(?:\\s|나온|나오고|이후|다음\\s*날?|후에?|뒤에?|하고|이고|그리고|오늘|,|→)*(?:\\d+(?:\\.\\d+)?\\s*%\\s*(?:이상\\s*)?)?(?:오[르른]\\s*|상승\\s*)?((?:(?:[양앙]봉|음[봉봄]|도지)[\\s,→]*)+)`);
+
+/** 'N연속 음봉 후 양봉'은 봉 색 순서 (2026-12-26 아버지 '3연속 음봄 후 양봉': 전날보다 내린 날 3일로 찾아 49종목 — 음봉 3개는 96) */
+export function fixCandleRuns(name: string, args: Record<string, unknown>, question: string): Record<string, unknown> {
+  if (name !== "screen_stocks" || args.seqPcts != null) return args;
+  const m = CANDLE_RUN.exec(question);
+  if (!m) return args;
+  if (/개$/.test(m[0].trim()) && /일\s*(?:중|동안|사이|간)/.test(question)) return args; // '10일 중 양봉 7개'는 이어진 게 아님
+  const n = COUNT_WORDS[m[1] ?? m[4]] ?? Number(m[1] ?? m[4]);
+  const color = (m[2] ?? m[3])[0] === "음" ? "음" : "양";
+  const after = question.slice(m.index + m[0].length);
+  const second = CANDLE_RUN.exec(after);
+  const next = second && !/[^\s,→이후뒤에다음날하고그리]/.test(after.slice(0, second.index))
+    ? ((second[2] ?? second[3])[0] === "음" ? "음" : "양").repeat(COUNT_WORDS[second[1] ?? second[4]] ?? Number(second[1] ?? second[4]))
+    : (NEXT_BARS.exec(after)?.[1].match(/[양앙]봉|음[봉봄]|도지/g) ?? []).map((b) => (b === "도지" ? "도" : b[0] === "음" ? "음" : "양")).join("");
+  const seq = color.repeat(n) + next;
+  if (n < 2 || seq.length > 10 || args.candleSeq === seq) return args;
+  const out: Record<string, unknown> = { ...args, candleSeq: seq };
+  for (const k of ["candle", "prevCandle", "priorEndDaysAgo"]) delete out[k];
+  // 같은 말을 '전날보다 내린/오른 날'로도 넣은 것만 뺌
+  const [streak, dir] = color === "음" ? ["priorDownStreak", "down"] : ["priorUpStreak", "up"];
+  if (Number(out[streak]) === n) delete out[streak];
+  if (out.priceDirection === dir && Number(out.priceDays) === n) for (const k of ["priceDirection", "priceDays"]) delete out[k];
+  if (typeof out.changeSeq === "string" && out.changeSeq.length === seq.length) delete out.changeSeq;
+  return out;
+}
+
+/** 망치형은 반대쪽 꼬리가 짧아야 함: 몸통의 절반 이하 (2026-12-26 아버지 '망치형캔들': 윗꼬리가 긴 봉까지 646종목) */
+export function fixHammer(name: string, args: Record<string, unknown>, question: string): Record<string, unknown> {
+  if (name !== "screen_stocks" || !/망치/.test(question)) return args;
+  const out = { ...args };
+  const inverted = /역\s*망치/.test(question);
+  for (const [long, short] of inverted
+    ? [["minUpperWickToBody", "maxLowerWickToBody"], ["prevMinUpperWickToBody", "prevMaxLowerWickToBody"]]
+    : [["minLowerWickToBody", "maxUpperWickToBody"], ["prevMinLowerWickToBody", "prevMaxUpperWickToBody"]]) {
+    if (out[long] != null && out[short] == null) out[short] = 0.5;
+  }
+  return out;
+}
+
+/** '전일 종가보다 5% 하락하고 5% 오른' = 장중에 전일 종가보다 5% 넘게 빠졌다가 5% 넘게 올라 마감 (2026-12-26 아버지: 앞 조건을 빼고 83종목 — 실제 7). 갭은 따로 */
+export function fixPrevDayDrop(name: string, args: Record<string, unknown>, question: string): Record<string, unknown> {
+  if (name !== "screen_stocks") return args;
+  const m = /(?:전일|전날|어제)(?:의)?종가(?:보다|대비|에서|에비해)-?(\d+(?:\.\d+)?)%(?:이상|넘게)?(?:하락|빠[졌지진]|내[려렸린]|떨어)(?:(?!저가|저점|고가|고점|바닥)[^%\d]){0,10}(\d+(?:\.\d+)?)%(?:이상|넘게)?(?:오[르른]|올|상승|반등|양봉|앙봉)/.exec(question.replace(/\s+/g, ""));
+  if (!m) return args;
+  const out: Record<string, unknown> = { ...args, maxLowVsPrevPct: -Number(m[1]), minTodayChangePct: Number(m[2]) };
+  // 앞 하락을 다른 조건으로 대신 넣은 것은 뺌
+  for (const k of ["maxTodayChangePct", "maxLowVsOpenPct", "maxCloseVsHighPct", "changeSeq", "seqUpMinPct", "seqDownMinPct", "priorDays", "maxPriorReturnPct", "priorDownStreak", "priorEndDaysAgo", "maxGapPct"]) delete out[k];
   return out;
 }
 
@@ -1248,6 +1361,29 @@ export function fillInvestorSide(name: string, args: Record<string, unknown>, qu
   return { ...args, investorSide: SELL_WORDS.test(question) ? "sell" : "buy" };
 }
 
+// '3일 연속', '사흘', '5일 동안', '3일 산', '요즘·꾸준히' — 며칠에 걸쳐 산 것을 묻는 말
+const DAYS_BOUGHT = /연속|연달아|연이어|계속|꾸준|요즘|최근|이틀|사흘|나흘|닷새|일주일|\d+\s*(?:거래)?일\s*(?:째|간|동안|내내|산|판|사는|파는|매수|매도|순매|외국인|기관|개인)|\d+\s*(?:주|달|개월)|[한두세]\s*(?:주|달)|이번\s*[주달]|지난/;
+const BUY_SELL = /매수|매도|순매|손매|산\s|산$|산종목|샀|사는|팔|(?:^|\s)판(?:\s|$)/;
+const SAME_AS_BEFORE = /그럼|그러면|말고|대신|바꿔|바꾸/;
+/** 며칠에 걸쳐 산 것을 묻나 ('12월 24일'·'3일 전' 같은 날짜는 빼고 봄) */
+const daysBought = (question: string) => DAYS_BOUGHT.test(question.replace(MONTH_DAY, " ").replace(/\d+\s*(?:거래)?일\s*전/g, " "));
+/** 새로 '외국인이 순매수한'이라고 했는데 며칠인지 말이 없으면 그날 하루 (AI가 채운 연속 일수를 뺌) */
+export function fixInvestorDays(name: string, args: Record<string, unknown>, question: string): Record<string, unknown> {
+  if (name !== "screen_stocks" || !args.investor || args.investorDays == null || !BUY_SELL.test(question)) return args;
+  if (daysBought(question) || NARROW_WORDS.test(question) || SAME_AS_BEFORE.test(question)) return args;
+  const { investorDays: _days, ...rest } = args;
+  void _days;
+  return rest;
+}
+
+/** '외국인이 산 종목'처럼 며칠인지 말이 없는데 연속 순매수 도구(최소 2일)를 고르면 그날 하루 순매수로 찾음 */
+export function streakToToday(name: string, args: Record<string, unknown>, question: string): { name: string; args: Record<string, unknown> } {
+  if (name !== "find_investor_streaks" || !BUY_SELL.test(question) || daysBought(question) || NARROW_WORDS.test(question) || SAME_AS_BEFORE.test(question)) return { name, args };
+  const { days: _days, side, ...rest } = args;
+  void _days;
+  return { name: "screen_stocks", args: { ...rest, investorSide: side ?? "buy", sortBy: "investorNet" } };
+}
+
 /**
  * "10일동안 -20%", "20거래일 중 30% 오른"처럼 기간과 기준 %가 있는데 AI가 순위 도구(rank_period_returns)를 고르면
  * 기준으로 거르는 만능 검색(screen_stocks)으로 바꿈 (2026-12-17 아버지: '10일동안 -20%'에 892종목이 순위로 다 나옴).
@@ -1318,7 +1454,7 @@ const CARRY_GROUPS: [string, RegExp][] = [
   ["fvg", /fvg/i],
   ["lowRise", /lowRise|LowRise/],
   ["today", /today/i],
-  ["dayRange", /^maxLowVsOpenPct$|CloseVsHighPct$|CloseVsLowPct$/],
+  ["dayRange", /^maxLowVsOpenPct$|CloseVsHighPct$|CloseVsLowPct$|VsPrevPct$/],
   ["wick", /Wick/],
   ["gap", /^(min|max)GapPct$/],
   ["reversal", /^reversal/],
@@ -1333,7 +1469,7 @@ const CARRY_WORDS: Record<string, [RegExp, string]> = {
   investor: [/외국인|기관|개인|매수|매도|수급/, "투자자 수급"], net: [/외국인|기관|개인|매수|매도|수급/, "순매수 금액"],
   period: [/수익률|기간|개월|동안|등락|오르|상승|하락|%/, "기간 수익률"], prior: [/전|후|뒤|동안|하락|상승|%/, "앞 기간 등락"],
   trend: [/추세|우상향|우하향|꾸준|하락/, "추세"], volume: [/거래량|거래대금/, "거래량"], minTradeValueEok: [TRADE_WORDS, "거래대금"],
-  today: [MOVE, "그날 등락"], gap: [/갭/, "갭"], dayRange: [/고가|고점|저가|저점|시가/, "고가·저가 대비"],
+  today: [MOVE, "그날 등락"], gap: [/갭/, "갭"], dayRange: [/고가|고점|저가|저점|시가|전일|전날/, "고가·저가 대비"],
   candle: [CANDLE_WORDS, "봉 색"], prevCandle: [CANDLE_WORDS, "전날 봉"], minBodyPct: [/몸통|장대/, "몸통 크기"], wick: [/꼬리|망치/, "꼬리"],
   engulfing: [/장악/, "장악형"], seq: [/봉|도지|상승|하락|연속|순서/, "봉 순서"], low: [/저점|저가|바닥|최저/, "저점"], high: [/고점|고가|최고/, "고점"],
   lowestInDays: [/저점|저가|바닥|최저|신저/, "기간 최저"], highestInDays: [/고점|고가|최고|신고/, "기간 최고"], lowRise: [/저점/, "저점 상승"],
@@ -1450,6 +1586,16 @@ export function fixNumbers(text: string, items: { name: string; sub?: string; ch
     });
   }
   return out;
+}
+
+/**
+ * 찾은 종목들의 평균을 시장 전체처럼 쓴 말 바로잡기 (2026-12-26 아버지: '오늘 전체 시장은 평균 1.32% 올랐어요' — 찾은 302종목 평균, 실제 시장은 -0.12%).
+ * 조건 검색만 한 답에만 씀 — 시장 요약·지수를 함께 조회했으면 진짜 시장 평균일 수 있음
+ */
+export function fixAverageSubject(text: string): string {
+  return text.split("\n").map((l) => (/평균|중간\s*값|중간\s*기간|중앙값/.test(l) && !/^이렇게 찾았어요/.test(l)
+    ? l.replace(/(?:시장\s*)?전체\s*(?:해당\s*|상승\s*|하락\s*)?(시장|종목들|종목)(은|는|의)(?=[^.\n]{0,24}?(?:평균|중간|중앙))/g, (_m, _w: string, j: string) => `찾은 종목${j === "의" ? "의" : "은"}`)
+    : l)).join("\n");
 }
 
 /** 이상한 머리말 정리: "증권데이터 분석 중..." · '---' 줄 · "### [검색 결과]" 같은 대괄호 제목 */

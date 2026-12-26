@@ -79,7 +79,7 @@ describe("데이터 비서 도구", () => {
     const sell = (await TOOL_IMPL.screen_stocks(ctx, { investor: "foreign", investorSide: "sell", investorDays: 3 })).data as Data & { conditions: string[] };
     expect(sell.conditions.join(" ")).toContain("순매도");
     const noDays = (await TOOL_IMPL.screen_stocks(ctx, { investor: "foreign" })).data as Data & { conditions: string[] };
-    expect(noDays.conditions.join(" ")).toContain("2일 연속 순매수"); // 일수도 빠지면 2일
+    expect(noDays.conditions).toEqual(["오늘 외국인 순매수"]); // 일수가 없으면 그날 하루 (2026-12-26, 예전엔 2일 연속)
   });
 
   it("종목 깊이 보기: 이름 일부로 찾고 연속일수·수급 표를 준다", async () => {
