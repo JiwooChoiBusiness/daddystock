@@ -13,6 +13,7 @@ import {
   TrackingModeExitMode,
   createChart,
   createSeriesMarkers,
+  createTextWatermark,
   type IChartApi,
   type IPriceLine,
   type ISeriesApi,
@@ -252,6 +253,7 @@ export default function StockChart({
     );
 
     const heights = [candleHeight, VOLUME_PANE_HEIGHT];
+    const names = ["", "거래량"]; // 칸 이름 (가격 칸은 없음)
     let pane = 2;
     if (hasRsi) {
       const rsiSeries = chart.addSeries(
@@ -264,6 +266,7 @@ export default function StockChart({
       rsiSeries.createPriceLine({ ...lineOpts, price: 30 });
       rsiRef.current = rsiSeries;
       heights.push(INDICATOR_PANE_HEIGHT);
+      names.push("RSI");
       pane++;
     }
     // OBV: MACD 바로 위 칸 (14일 평균 + 9일 시그널, 반대되는 색)
@@ -281,6 +284,7 @@ export default function StockChart({
       );
       obvMarkersRef.current = createSeriesMarkers(obvLineRef.current, [], { autoScale: false }) as ISeriesMarkersPluginApi<UTCTimestamp>;
       heights.push(INDICATOR_PANE_HEIGHT);
+      names.push("OBV");
       pane++;
     }
     if (hasMacd) {
@@ -301,6 +305,7 @@ export default function StockChart({
       );
       macdMarkersRef.current = createSeriesMarkers(macdLineRef.current, [], { autoScale: false }) as ISeriesMarkersPluginApi<UTCTimestamp>;
       heights.push(INDICATOR_PANE_HEIGHT);
+      names.push("MACD");
       pane++;
     }
     if (hasDisparity) {
@@ -319,7 +324,14 @@ export default function StockChart({
       });
       disparityRef.current = dispSeries;
       heights.push(INDICATOR_PANE_HEIGHT);
+      names.push("이격도");
     }
+
+    // 칸마다 왼쪽 위에 작은 이름 (2026-12-26 — OBV·MACD가 둘 다 선 두 개라 헷갈림). 선·막대 뒤에 그려 자료를 가리지 않음
+    const label = { color: cssVar("--text-secondary"), fontSize: 11, fontFamily: getComputedStyle(document.body).fontFamily };
+    chart.panes().forEach((p, i) => {
+      if (names[i]) createTextWatermark(p, { horzAlign: "left", vertAlign: "top", lines: [{ text: names[i], ...label }] });
+    });
 
     paneHeightsRef.current = heights;
     chartRef.current = chart;
