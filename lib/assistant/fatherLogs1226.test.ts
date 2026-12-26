@@ -1,7 +1,7 @@
 // 2026-12-24~26 아버지 질문 기록에서 나온 것: 조회 없이 지어낸 답, 그날 순매수, 하락 뒤 봉 순서, N연속 음봉, 망치형, 전일 종가보다 빠졌다 오름, 평균의 주어
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
-  ask, fixAverageSubject, fixCandleRuns, fixHammer, fixInvestorDays, fixLowHighDays, fixPrevDayDrop, inventedResult, missedTurnSearch, needsLookup, staleCarry, streakToToday,
+  ask, fixAverageSubject, fixCandleRuns, fixHammer, fixInvestorDays, fixLowHighDays, fixPrevDayDrop, fixStockFacts, inventedResult, missedTurnSearch, needsLookup, reversalInTrend, staleCarry, streakToToday,
 } from "./gemini";
 import { applyFlows, applyHistory, buildSeries, type HistArgs, historyDaysNeeded, oneDayOnly } from "./historyConds";
 import * as tools from "./tools";
@@ -174,6 +174,42 @@ describe("평균의 주어 (fixAverageSubject)", () => {
     expect(f("- 전체 상승 종목들의 평균 상승률은 9.2%였어요.")).toBe("- 찾은 종목의 평균 상승률은 9.2%였어요.");
     expect(f("전체 종목의 기간 수익률 중간값은 6.5%예요.")).toBe("찾은 종목의 기간 수익률 중간값은 6.5%예요.");
     for (const ok of ["이 종목들의 평균 등락률은 +1.01%예요.", "전체 23개 종목이 이 조건에 해당했어요.", "전체 종목은 2,596개예요."]) expect(f(ok)).toBe(ok);
+  });
+});
+
+describe("종목별 숫자 대조 (fixStockFacts)", () => {
+  const items = [
+    { name: "알체라", chg: 18.55, tv: 37, close: 1425, sub: "-9.2% → -3.1% → +18.6%" },
+    { name: "제이케이시냅스", chg: 10.4, tv: 5, close: 552, sub: "-8.8% → -3.5% → +10.4%" },
+    { name: "네오셈", chg: 8.03, tv: 183, close: 13450, sub: "-6.4% → -1.3% → +8.0%" },
+    { name: "휴림로봇", chg: -0.6, tv: 96, close: 6660, sub: "오늘 -0.60%" },
+    { name: "LS", chg: 5.8, tv: 387, close: 180000, sub: "오늘 +5.80% · 기간 +6.1%" },
+    { name: "LS에코에너지", chg: 29.8, tv: 673, close: 51400, sub: "오늘 +29.80% · 20일 저점대비 +57.7%" },
+  ];
+  const f = (t: string, seen?: Map<string, number[]>) => fixStockFacts(t, items, seen);
+  it("지어낸 등락률·종가·거래대금을 실제 값으로", () => {
+    expect(f("- 눈에 띄는 종목으로는 15.2% 오른 알체라(14,200원, 거래대금 342억 원, ML 주의), 6.6% 오른 제이케이시냅스(4,500원), 6.7% 오른 네오셈(18,200원, 거래대금 591억 원) 등이 있어요."))
+      .toBe("- 눈에 띄는 종목으로는 18.55% 오른 알체라(1,425원, 거래대금 37억 원, ML 주의), 10.4% 오른 제이케이시냅스(552원), 8.03% 오른 네오셈(13,450원, 거래대금 183억 원) 등이 있어요.");
+    expect(f("8.89% 오른 휴림로봇(2,110원, 거래대금 116억 원)")).toBe("0.6% 내린 휴림로봇(6,660원, 거래대금 96억 원)");
+    expect(f("- **네오셈**(KOSDAQ): 8.03% 상승, 종가 18,200원, 거래대금 591억 원")).toBe("- **네오셈**(KOSDAQ): 8.03% 상승, 종가 13,450원, 거래대금 183억 원");
+    expect(f("네오셈(코스닥, +6.70%, 거래대금 591억원)")).toBe("네오셈(코스닥, +8.03%, 거래대금 183억원)");
+  });
+  it("맞는 숫자·다른 뜻의 숫자는 그대로", () => {
+    for (const t of [
+      "18.55% 오른 알체라(1,425원, 거래대금 37억 원), 8% 오른 네오셈(13,450원, 거래대금 약 183억 원)",
+      "눈에 띄는 종목으로는 LS에코에너지(종가 51,400원, 거래대금 673억 원, 저점 대비 57.7% 상승) 등이 있어요.",
+      "6.1% 오른 LS(KOSPI, 거래대금 387억 원)",
+      "- **LS에코에너지**: 저점 대비 57.7% 상승, 평균 거래대금 120억 원",
+      "이렇게 찾았어요: 5% 오른 네오셈(1원)",
+      "5% 이상 오른 네오셈",
+    ]) expect(f(t)).toBe(t);
+    expect(f("3.3% 오른 네오셈", new Map([["네오셈", [3.3]]]))).toBe("3.3% 오른 네오셈"); // 조회 표에 있던 숫자
+    expect(fixStockFacts("15.2% 오른 알체라", [{ name: "알체라", chg: 18.55 }])).toBe("15.2% 오른 알체라"); // 종가가 없는 목록(기간 순위 등)은 대조 안 함
+  });
+  it("'하락추세에서 반등'은 추세와 반등 패턴을 함께", () => {
+    expect(reversalInTrend("find_reversal_patterns", { minDrop: 3, market: "KOSDAQ" }, "하락추세에서 반등")).toEqual({ name: S, args: { market: "KOSDAQ", trend: "down", reversalMinDrop: 5 } });
+    expect(reversalInTrend("find_reversal_patterns", { minDrop: 3 }, "우상향 종목 중 3% 하락 후 반등")).toEqual({ name: S, args: { trend: "up", reversalMinDrop: 3 } });
+    expect(reversalInTrend("find_reversal_patterns", { minDrop: 5 }, "반등 패턴 종목 알려줘").name).toBe("find_reversal_patterns");
   });
 });
 

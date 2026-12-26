@@ -128,6 +128,7 @@ const SYSTEM = `너는 'daddystock' 국장 대시보드의 데이터 비서야. 
   · "오늘 상승 후 하락한(올랐다 밀린)" → minUpperWickPct 3 · "음봉 후 5% 상승" → prevCandle bearish, minTodayChangePct 5 · "장대양봉" → candle bullish, minBodyPct 5 · "갭 상승" → minGapPct 3
   · "시가대비 5% 하락한 저가"·"시가보다 10% 빠진 저가" → maxLowVsOpenPct -5 / -10 (아랫꼬리와 다름) · "고가에서 5% 하락한 것" → maxCloseVsHighPct -5 (윗꼬리와 다름)
   · "전일 종가보다 5% 하락했다가 5% 오른" → maxLowVsPrevPct -5, minTodayChangePct 5 (장중에 빠졌다 올라 마감. '갭하락'이면 maxGapPct)
+  · "하락추세에서 반등" → trend down, reversalMinDrop 5 (추세와 반등 패턴을 함께)
   · "망치형" → minLowerWickToBody 2, maxUpperWickToBody 0.5 · "역망치형" → minUpperWickToBody 2, maxLowerWickToBody 0.5
   · "3연속 음봉 후 양봉" → candleSeq "음음음양" (봉 색이라 priorDownStreak 아님) · "5일 이상 하락 후 양봉 양봉" → priorDownStreak 5, priorEndDaysAgo 2, candleSeq "양양"
   · "아랫꼬리가 몸통보다 3배" → minLowerWickToBody 3 · "윗꼬리가 몸통의 2배" → minUpperWickToBody 2 · "아랫꼬리 5% 이상" → minLowerWickPct 5
@@ -763,6 +764,7 @@ export async function ask(history: ChatTurn[], opts: AskOptions = {}): Promise<A
       let listSeen = !!previous && !!bestQuery && !bestQuery.startsWith("get_stock ");
       let nudged = false; // 조회 없이 숫자로 답하려 할 때 한 번만 되돌림
       let mustLookup = false; // 되돌린 다음 한 번은 도구를 꼭 부르게
+      const seen = new Map<string, number[]>(); // 종목 → 조회 결과 표에 나온 숫자 (답 글의 숫자 대조용)
       let looked = 0; // 이 대화에서 조회한 횟수 — 앞 모델이 조회하고 끊겼어도 지금 모델은 결과를 못 봤으니 따로 셈
       let carryNote: string | null = null; // 앞 조건을 빼고 다시 찾았을 때 답에 붙일 안내
       for (let step = 0; step < 4; step++) {
@@ -856,7 +858,8 @@ export async function ask(history: ChatTurn[], opts: AskOptions = {}): Promise<A
           const found = fixFoundLine(tidyAnswer(dated), lastConds, only ? { count: cards!.items.length, pastDay: usedDd !== latestDd || !!dateInfo } : undefined);
           const onlyScreens = callLog.length > 0 && callLog.every((c) => c.name === "screen_stocks");
           const plain = budget ? found : fixNumbers(onlyScreens ? fixAverageSubject(found) : found, cards?.items ?? []);
-          const body = withCarryNote(plain, carryNote);
+          const listOnly = !budget && callLog.length > 0 && callLog.every((c) => LIST_TOOLS.has(c.name));
+          const body = withCarryNote(listOnly ? fixStockFacts(plain, cards?.items ?? [], seen) : plain, carryNote);
           return { text: (closed && body && !body.includes("휴장") ? `${closed}\n\n${body}` : body) || "답을 만들지 못했어요. 다르게 물어봐 주세요.", analysis,
             ...(budget && waves ? { summary: "ai" as const } : {}), cards, lastQuery, model, tokens, steps, elapsedMs: Date.now() - started, basDd: lastDd ?? ctx.days.at(-1)?.basDd, conditions: lastConds ?? undefined, calls: callLog };
         }
@@ -869,7 +872,8 @@ export async function ask(history: ChatTurn[], opts: AskOptions = {}): Promise<A
           const { agents, testRule, ...rawArgs } = original;
           const chart = callName === "match_candles" ? refineCandleQuery(lastQ, history.at(-2)?.lastQuery, rawArgs) : null;
           // "10일동안 -20%"처럼 기준 숫자가 있는데 순위 도구를 고르면 기준 검색으로 (2026-12-17 아버지: 892종목이 다 나옴)
-          const asked = chart ? null : streakToToday(callName, stripUnaskedTradeValue(callName, rawArgs, tradeQ), lastQ);
+          const today = chart ? null : streakToToday(callName, stripUnaskedTradeValue(callName, rawArgs, tradeQ), lastQ);
+          const asked = today && reversalInTrend(today.name, today.args, lastQ);
           const fixed = chart ? { name: callName, args: chart.args } : thresholdToScreen(asked!.name, asked!.args, lastQ);
           const name = fixed.name; // 실제로 부르는 도구 (응답 이름은 모델이 부른 callName 그대로)
           const own = chart?.args ?? [turnTradeFloor, fillInvestorSide, fixInvestorDays, fixLowHighDays, fixHighLowWords, fixAsOfDate, fixTodayLow, fixSeqPcts, fixCandleRuns, fixHammer, fixPrevDayDrop]
@@ -943,6 +947,9 @@ export async function ask(history: ChatTurn[], opts: AskOptions = {}): Promise<A
                 args = split.fresh;
               }
             }
+          }
+          for (const r of (result.data as { top?: { rows?: unknown[][] } } | null)?.top?.rows ?? []) {
+            if (typeof r[0] === "string") seen.set(r[0], [...(seen.get(r[0]) ?? []), ...r.filter((v): v is number => typeof v === "number")]);
           }
           // 목록 조회가 있었으면 그 카드·조건을 유지 (같은 턴에 get_stock으로 한 종목을 자세히 봐도 "그중 …"이 목록을 가리키게)
           const isList = name !== "get_stock" && (!budget || !!result.cards);
@@ -1376,6 +1383,15 @@ export function fixInvestorDays(name: string, args: Record<string, unknown>, que
   return rest;
 }
 
+/** '하락추세에서 반등'은 추세와 반등 패턴을 함께 (2026-12-26 아버지: 반등 패턴 도구만 쓰면 '하락추세'가 말없이 빠짐) */
+export function reversalInTrend(name: string, args: Record<string, unknown>, question: string): { name: string; args: Record<string, unknown> } {
+  const q = question.replace(/\s+/g, "");
+  const trend = /하락추세|하락세|우하향|내림세/.test(q) ? "down" : /상승추세|상승세|우상향|오름세/.test(q) ? "up" : null;
+  if (name !== "find_reversal_patterns" || !trend) return { name, args };
+  const { minDrop, ...rest } = args;
+  return { name: "screen_stocks", args: { ...rest, trend, reversalMinDrop: /\d%/.test(q) ? minDrop ?? 5 : 5 } };
+}
+
 /** '외국인이 산 종목'처럼 며칠인지 말이 없는데 연속 순매수 도구(최소 2일)를 고르면 그날 하루 순매수로 찾음 */
 export function streakToToday(name: string, args: Record<string, unknown>, question: string): { name: string; args: Record<string, unknown> } {
   if (name !== "find_investor_streaks" || !BUY_SELL.test(question) || daysBought(question) || NARROW_WORDS.test(question) || SAME_AS_BEFORE.test(question)) return { name, args };
@@ -1596,6 +1612,68 @@ export function fixAverageSubject(text: string): string {
   return text.split("\n").map((l) => (/평균|중간\s*값|중간\s*기간|중앙값/.test(l) && !/^이렇게 찾았어요/.test(l)
     ? l.replace(/(?:시장\s*)?전체\s*(?:해당\s*|상승\s*|하락\s*)?(시장|종목들|종목)(은|는|의)(?=[^.\n]{0,24}?(?:평균|중간|중앙))/g, (_m, _w: string, j: string) => `찾은 종목${j === "의" ? "의" : "은"}`)
     : l)).join("\n");
+}
+
+/** 카드에 그날 등락률·종가·거래대금이 다 있는 목록 조회 */
+const LIST_TOOLS = new Set(["screen_stocks", "find_streak_movers", "find_investor_streaks", "find_reversal_patterns"]);
+const FLIP: Record<string, string> = { 오른: "내린", 상승한: "하락한", 뛴: "내린", 급등한: "하락한", 내린: "오른", 하락한: "상승한", 떨어진: "오른" };
+
+/**
+ * 답 글에 적힌 종목별 등락률·종가·거래대금을 실제 값과 대조해, 조회 결과 어디에도 없는 숫자면 실제 값으로 바꿈
+ * (2026-12-26 '하락추세에서 반등': 알체라 +18.55%·1,425원·37억을 '15.2% 오른 알체라(14,200원, 거래대금 342억 원)'이라 함).
+ * 어느 종목의 숫자인지 분명한 자리만: 이름 바로 앞 'N% 오른', 이름 바로 뒤 괄호 안, 그 종목만 있는 글머리 줄의 '종가 N원'·'거래대금 N억'
+ */
+export function fixStockFacts(text: string, items: { name: string; sub?: string; sub2?: string; chg?: number; tv?: number; close?: number }[], seen: Map<string, number[]> = new Map()): string {
+  const named = items.filter((x) => x.close != null && x.chg != null && x.name && text.includes(x.name)).sort((x, y) => y.name.length - x.name.length);
+  if (!named.length) return text;
+  const num = (v: string) => Number(v.replace(/,/g, ""));
+  return text.split("\n").map((line) => {
+    if (/이렇게 찾았어요/.test(line)) return line;
+    // 이름 자리: 긴 이름부터, 겹치지 않게
+    const spots: { at: number; end: number; x: (typeof named)[number] }[] = [];
+    for (const x of named) {
+      for (let i = line.indexOf(x.name); i >= 0; i = line.indexOf(x.name, i + 1)) {
+        const end = i + x.name.length;
+        if (/[가-힣A-Za-z0-9]/.test(line[i - 1] ?? " ") || spots.some((s) => i < s.end && end > s.at)) continue;
+        if (x.name.length <= 2 && !/^(?:\*\*)?\s*[(:]/.test(line.slice(end))) continue; // '대상'·'전방'처럼 흔한 낱말
+        spots.push({ at: i, end, x });
+      }
+    }
+    if (!spots.length) return line;
+    let out = line;
+    for (const { at, end, x } of spots.sort((p, q) => q.at - p.at)) {
+      const known = [x.chg!, ...[...`${x.sub ?? ""} ${x.sub2 ?? ""}`.matchAll(/\d[\d,]*(?:\.\d+)?/g)].map((m) => num(m[0])), ...(seen.get(x.name) ?? [])].map(Math.abs);
+      const okPct = (v: string) => {
+        const digits = v.split(".")[1]?.length ?? 0;
+        return known.some((k) => Math.abs(k - Math.abs(Number(v))) < (digits === 0 ? 0.51 : 0.06));
+      };
+      const chg = Math.round(Math.abs(x.chg!) * 100) / 100;
+      const tv = Math.round(x.tv ?? 0);
+      const okEok = (v: string) => Math.abs(num(v) - tv) <= Math.max(1, tv * 0.02) || (seen.get(x.name) ?? []).some((k) => Math.abs(Math.abs(k) - num(v)) < 1);
+      const eok = (s: string) => (/평균/.test(s) ? s : s
+        .replace(/(거래대금[이은]?\s*(?:약\s*)?)([\d,]+)(?=\s*억)/, (m, head: string, v: string) => (okEok(v) ? m : head + tv.toLocaleString("en-US")))
+        .replace(/([\d,]+)(?=\s*억\s*원?의\s*거래대금)/, (m, v: string) => (okEok(v) ? m : tv.toLocaleString("en-US"))));
+      const won = (s: string) => s.replace(/(종가\s*(?:는\s*)?)([\d,]+)(?=\s*원)/, (m, head: string, v: string) => (num(v) === x.close || (seen.get(x.name) ?? []).includes(num(v)) ? m : head + x.close!.toLocaleString("en-US")));
+      let tail = out.slice(end);
+      const paren = /^((?:\*\*)?\s*(?:\((?:KOSPI|KOSDAQ|코스피|코스닥)\)\s*)?\()([^()\n]*)(?=\))/.exec(tail);
+      if (paren) {
+        const inside = paren[2].split(/(,\s+|\s*·\s*)/).map((p) => won(eok(p))
+          .replace(/^(\s*)([\d,]+)(\s*원\s*)$/, (m, a: string, v: string, b: string) => (num(v) === x.close ? m : a + x.close!.toLocaleString("en-US") + b))
+          .replace(/^(\s*(?:오늘\s*)?)([+-]?)(\d+(?:\.\d+)?)(\s*%\s*(?:상승|하락)?\s*)$/, (m, a: string, sign: string, v: string, b: string) => (okPct(v) ? m
+            : `${a}${sign || x.chg! < 0 ? (x.chg! < 0 ? "-" : "+") : ""}${chg}${b.replace(/상승|하락/, x.chg! < 0 ? "하락" : "상승")}`))).join("");
+        tail = paren[1] + inside + tail.slice(paren[0].length);
+      }
+      // 글머리 줄에 종목이 하나뿐이면 줄 끝까지 그 종목 얘기
+      if (spots.length === 1 && /^\s*(?:[-*•]|\d+\.)\s/.test(line)) tail = won(eok(tail));
+      const head = out.slice(0, at).replace(/([+-]?)(\d+(?:\.\d+)?)(\s*%\s*)(오른|상승한|뛴|급등한|내린|하락한|떨어진)(\s*(?:\*\*)?)$/, (m, _s: string, v: string, p: string, verb: string, gap: string) => {
+        if (okPct(v)) return m;
+        const up = /오른|상승|뛴|급등/.test(verb);
+        return `${chg}${p}${up === x.chg! >= 0 ? verb : FLIP[verb]}${gap}`;
+      });
+      out = head + out.slice(at, end) + tail;
+    }
+    return out;
+  }).join("\n");
 }
 
 /** 이상한 머리말 정리: "증권데이터 분석 중..." · '---' 줄 · "### [검색 결과]" 같은 대괄호 제목 */

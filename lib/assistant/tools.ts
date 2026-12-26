@@ -39,6 +39,8 @@ export interface Card {
   chg?: number;
   tv?: number;
   per?: number;
+  /** 종가 — 답 글에 AI가 적은 종가·거래대금·등락률을 이 값들과 대조 (gemini fixStockFacts) */
+  close?: number;
   /** 차트 모양 찾기: 모양과 봉 사이 간격까지 닮음 (아니면 봉 색 순서만 같음) */
   near?: boolean;
   /** 미니 봉 차트를 이 봉들로 (0~100 시가·고가·저가·종가) — 차트 모양 찾기에서 맞춘 구간 */
@@ -224,6 +226,7 @@ function movers(ctx: Ctx, a: Record<string, unknown>): ToolResult {
         sub: `${pct(r.changePct, 2)} · 누적 ${pct(r.streakPct)}${gradeOf(ctx, r.code) ? ` · ML ${gradeOf(ctx, r.code)}` : ""}`,
         chg: r.changePct,
         tv: eokNum(r.tradeValue ?? 0),
+        close: r.close,
       })),
     },
   };
@@ -250,8 +253,8 @@ function flows(ctx: Ctx, a: Record<string, unknown>): ToolResult {
       stats: { ...groupStats(ctx, withValue), sumNetEok: eokNum(list.reduce((s, r) => s + r.sumValue, 0)) },
       history: subject === "foreignInst" || ![3, 5].includes(n) ? null : history(`flow_${subject}_${side}_${n}`),
       top: table(
-        ["종목", "시장", "종가", "오늘%", "전일순매수억", "누적순매수억", "ML"],
-        top.map((r: FlowStreakRow) => [r.name, r.market, r.close ?? null, r.changePct ?? null, eokNum(r.lastValue), eokNum(r.sumValue), gradeOf(ctx, r.code)])
+        ["종목", "시장", "종가", "오늘%", "거래대금억", "전일순매수억", "누적순매수억", "ML"],
+        top.map((r: FlowStreakRow) => [r.name, r.market, r.close ?? null, r.changePct ?? null, eokNum(priceMap.get(r.code)?.tradeValue ?? 0), eokNum(r.lastValue), eokNum(r.sumValue), gradeOf(ctx, r.code)])
       ),
     },
     cards: {
@@ -263,6 +266,7 @@ function flows(ctx: Ctx, a: Record<string, unknown>): ToolResult {
         sub: `전일 ${eok(r.lastValue)} · 누적 ${eok(r.sumValue)}${gradeOf(ctx, r.code) ? ` · ML ${gradeOf(ctx, r.code)}` : ""}`,
         chg: priceMap.get(r.code)?.changePct,
         tv: eokNum(priceMap.get(r.code)?.tradeValue ?? 0),
+        close: priceMap.get(r.code)?.close,
       })),
     },
   };
@@ -283,8 +287,9 @@ function patterns(ctx: Ctx, a: Record<string, unknown>): ToolResult {
       stats: groupStats(ctx, list),
       history: null, // 종가선 정의의 과거 성과는 아직 미측정 (연구는 이전 정의로 20일 뒤 약세였음 — 단정 금지)
       top: table(
-        ["종목", "시장", "①%", "②%", "③%", "①종가대비%", "ML"],
-        top.map((r) => [r.name, r.market, r.candles[0].changePct, r.candles[1].changePct, r.candles[2].changePct, r1(r.recoverPct), gradeOf(ctx, r.code)])
+        // 종가·거래대금도 같이 — 없으면 AI가 지어냄 (2026-12-26: 1,425원인 종목을 14,200원, 37억을 342억이라 함)
+        ["종목", "시장", "종가", "거래대금억", "①%", "②%", "③오늘%", "①종가대비%", "ML"],
+        top.map((r) => [r.name, r.market, todayMap.get(r.code)?.close ?? null, eokNum(todayMap.get(r.code)?.tradeValue ?? 0), r.candles[0].changePct, r.candles[1].changePct, r.candles[2].changePct, r1(r.recoverPct), gradeOf(ctx, r.code)])
       ),
     },
     cards: {
@@ -296,6 +301,7 @@ function patterns(ctx: Ctx, a: Record<string, unknown>): ToolResult {
         sub: r.candles.map((c) => pct(c.changePct)).join(" → "),
         chg: r.candles[2]?.changePct,
         tv: eokNum(todayMap.get(r.code)?.tradeValue ?? 0),
+        close: todayMap.get(r.code)?.close,
       })),
     },
   };
@@ -973,6 +979,7 @@ async function screen(ctx: Ctx, input: Record<string, unknown>): Promise<ToolRes
         ...(turnKind ? { sub2: turnLine(r) } : {}),
         chg: r.changePct,
         tv: eokNum(r.tradeValue ?? 0),
+        close: r.close,
         ...(pc ? { per: per(r.code, r.market) ? r1(per(r.code, r.market)!.periodPct) : undefined } : {}),
       })),
     },
