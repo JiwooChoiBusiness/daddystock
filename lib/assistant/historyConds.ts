@@ -573,7 +573,9 @@ export function applyHistory(series: Map<string, Series>, a: HistArgs): HistResu
       if (t - n + 1 < 0) return false;
       let lo = Infinity;
       let at = -1;
-      for (let i = t - n + 1; i <= t; i++) if (s.l[i] > 0 && s.l[i] <= lo) [lo, at] = [s.l[i], i]; // 같은 값이면 가까운 날
+      for (let i = t - n + 1; i <= t; i++) if (s.l[i] > 0 && s.l[i] < lo) lo = s.l[i];
+      // 같은 값이면 가까운 날. 등락률(소수 둘째 자리)로 되짚은 값이라 같은 가격도 0.0x% 어긋남 (2026-12-26: 2,450원이 두 번인데 앞 날짜로 셈)
+      for (let i = t; i > t - n && at < 0; i--) if (s.l[i] > 0 && s.l[i] <= lo * 1.0005) at = i;
       if (!(lo > 0)) return false;
       const p = (s.A[t] / lo - 1) * 100;
       const ago = t - at;

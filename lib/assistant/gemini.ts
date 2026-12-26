@@ -1098,7 +1098,10 @@ export function fixLowHighDays(name: string, args: Record<string, unknown>, ques
   const out = { ...args };
   // '20거래일 저가에서 망치형캔들'을 lowestInDays 1 로 넣으면 '최근 2거래일 중 최저'가 됨 → '저점에서 [봉]' 규칙대로 최근 3거래일 안에 그 기간 저점 (2026-12-26 아버지)
   const at = /(\d+)(거래일|일|개월|달|주)(?:중|동안|간|이후|이내|내|안)?(?:의)?(?:최?저점|최?저가|바닥)에서/.exec(q);
-  if (at && out.lowestInDays != null && Number(out.lowestInDays) < 2) {
+  // 저점 조건을 아예 빠뜨리거나 lowDays만 넣어도 같은 뜻으로 ('20거래일 이후 저가에서 망치형캔들'이 저점 조건 없이 129종목)
+  const candleAtLow = at && out.lowestInDays == null && !Object.keys(out).some((k) => /FromLow|LowDaysAgo/.test(k)) &&
+    /^(?:\d+(?:\.\d+)?%(?:이상)?)?(?:장대|긴)?(?:역?망치|양봉|음봉|도지|아랫?꼬리)/.test(q.slice(at.index + at[0].length));
+  if (at && (candleAtLow || (out.lowestInDays != null && Number(out.lowestInDays) < 2))) {
     delete out.lowestInDays;
     out.lowDays = Number(at[1]) * (at[2] === "개월" || at[2] === "달" ? 21 : at[2] === "주" ? 5 : 1);
     if (!Object.keys(out).some((k) => /FromLow|LowDaysAgo/.test(k))) out.maxLowDaysAgo = 3;

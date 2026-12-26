@@ -138,8 +138,29 @@ describe("망치형", () => {
     expect(oneDayOnly({ ...h, maxLowVsPrevPct: -5 })).toBe(true);
   });
   it("'20거래일 저가에서 망치형' — 최근 2일 최저가 아니라 20일 저점을 최근에", () => {
+    // 저점 조건을 빠뜨린 경우 (lowDays만 있으면 아무것도 안 거름)
+    const ham = { minLowerWickToBody: 2, maxUpperWickToBody: 0.5 };
+    expect(fixLowHighDays(S, { ...ham, lowDays: 20 }, "20거래일 이후 저가에서 망치형캔들")).toEqual({ ...ham, lowDays: 20, maxLowDaysAgo: 3 });
+    expect(fixLowHighDays(S, ham, "20일 저점에서 망치형")).toEqual({ ...ham, lowDays: 20, maxLowDaysAgo: 3 });
+    expect(fixLowHighDays(S, { minFromLowPct: 5, lowDays: 20 }, "20일 저점에서 5%양봉")).toEqual({ minFromLowPct: 5, lowDays: 20 });
+    expect(fixLowHighDays(S, { minCloseVsLowPct: 5 }, "20일 저가에서 5% 오른 종목")).toEqual({ minCloseVsLowPct: 5 });
+    expect(fixLowHighDays(S, ham, "저가에서 망치형")).toEqual(ham);
     expect(fixLowHighDays(S, { lowDays: 20, lowestInDays: 1, minLowerWickToBody: 2 }, "20거래일 저가에서 망치형캔들")).toEqual({ lowDays: 20, maxLowDaysAgo: 3, minLowerWickToBody: 2 });
     expect(fixLowHighDays(S, { lowestInDays: 1, lowDays: 120 }, "120일중 저점이고 거래대금 100억 이상")).toEqual({ lowestInDays: 120 });
+  });
+});
+
+describe("같은 저점이 두 번이면 가까운 날", () => {
+  // 실제 봉 16개: 최저가 2,450원이 12/4와 12/22 두 번 — 등락률로 되짚은 값의 반올림 오차로 12/4만 저점이라 하던 것
+  const rows = (last: number): Bar[] => ([
+    [2835, 2785, -7.17, 2465, 2950], [2790, 2720, -2.33, 2450, 2990], [2715, 2880, 5.88, 2650, 2880], [2890, 3000, 4.17, 2815, 3070],
+    [2990, 2610, -13, 2550, 2990], [2770, 2845, 9, 2690, 2900], [2830, 3000, 5.45, 2780, 3000], [2950, 2830, -5.67, 2795, 2950],
+    [2850, 3090, 9.19, 2785, 3100], [3070, 3045, -1.46, 3000, 3275], [3045, 2925, -3.94, 2805, 3045], [2935, 2850, -2.56, 2805, 2935],
+    [2885, 2810, -1.4, 2780, 2885], [2880, 2515, -10.5, last, 2880], [2580, 2775, 10.34, 2515, 2950], [2670, 2650, -4.5, 2535, 2670],
+  ] as const).map(([o, c, p, l, h]) => bar(o, c, p, l, h));
+  it("최근 3거래일 안의 저점으로 봄, 조금이라도 높으면 아님", () => {
+    expect([...hit(rows(2450), { lowDays: 16, maxLowDaysAgo: 3 }).keep]).toEqual(["A"]);
+    expect([...hit(rows(2455), { lowDays: 16, maxLowDaysAgo: 3 }).keep]).toEqual([]);
   });
 });
 
