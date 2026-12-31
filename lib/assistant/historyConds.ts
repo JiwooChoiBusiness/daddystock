@@ -24,9 +24,13 @@ export interface HistArgs {
   minBodyPct?: number; // 몸통 크기(전날 종가 대비 %, 절댓값)
   minUpperWickPct?: number; // 윗꼬리 (고가 − 몸통 위) / 전날 종가 %
   minLowerWickPct?: number;
+  // 2026-12-27~29 아버지: "윗꼬리 1% 이내", "고가에서 3% 이내로 하락" — 안쪽으로 거는 조건이 없어 빼거나 '3% 이상 낮음'으로 거꾸로 찾음 (19개)
+  maxUpperWickPct?: number;
+  maxLowerWickPct?: number;
   // 2026-12-10 아버지 질문에서: "시가대비 5% 하락한 저가", "고가에서 5% 하락", "아랫꼬리가 몸통보다 3배"
   maxLowVsOpenPct?: number; // 장중 저가가 시가보다 N% 이상 낮았음 (음수, 예: -5)
   maxCloseVsHighPct?: number; // 종가가 장중 고가보다 N% 이상 낮음 (음수)
+  minCloseVsHighPct?: number; // 종가가 장중 고가에서 N% 이내 (음수, -3 = 3% 안쪽)
   // 2026-12-22·23 아버지: "오늘 저가 보다 5%이상 종가", "오늘 저점에서 10% 오른" — 그날 저가와 비교하는 조건이 없어 2일·20일 최저가로 찾던 것 (44 → 77, 40 → 1,649종목)
   minCloseVsLowPct?: number; // 종가가 그날 장중 저가보다 N% 이상 높음
   maxCloseVsLowPct?: number;
@@ -38,6 +42,10 @@ export interface HistArgs {
   // 2026-12-26 아버지: '전일종가보다 5%하락 하고 5%오른종목' — 장중에 전일 종가보다 5% 넘게 빠졌던 종목을 거르는 조건이 없어 빼고 찾음 (83 → 7)
   maxLowVsPrevPct?: number; // 장중 저가가 전일 종가보다 N% 이상 낮음 (음수)
   minHighVsPrevPct?: number; // 장중 고가가 전일 종가보다 N% 이상 높음
+  // 2026-12-28 아버지: "최근 5거래일 중 고가와 저가의 폭이 작은 종목"
+  rangeDays?: number; // 오늘 포함 최근 N거래일 (1~60, 기본 5)
+  minRangePct?: number; // (그 기간 최고가 ÷ 최저가 − 1) × 100
+  maxRangePct?: number;
   minGapPct?: number; // 시가 갭 (전날 종가 대비 %)
   maxGapPct?: number;
   volumeBasis?: "volume" | "value"; // 배수 기준: 거래량 / 거래대금 (기본 거래대금)
@@ -101,8 +109,8 @@ export interface HistArgs {
 
 export const HIST_KEYS: (keyof HistArgs)[] = [
   "maCross", "maTurn", "priorDays", "minPriorReturnPct", "maxPriorReturnPct", "priorDownStreak", "priorUpStreak", "lowestInDays", "highestInDays",
-  "candle", "prevCandle", "minBodyPct", "minUpperWickPct", "minLowerWickPct", "maxLowVsOpenPct", "maxCloseVsHighPct", "minCloseVsLowPct", "maxCloseVsLowPct", "minLowerWickToBody", "minUpperWickToBody",
-  "maxUpperWickToBody", "maxLowerWickToBody", "maxLowVsPrevPct", "minHighVsPrevPct",
+  "candle", "prevCandle", "minBodyPct", "minUpperWickPct", "minLowerWickPct", "maxUpperWickPct", "maxLowerWickPct", "maxLowVsOpenPct", "maxCloseVsHighPct", "minCloseVsHighPct", "minCloseVsLowPct", "maxCloseVsLowPct", "minLowerWickToBody", "minUpperWickToBody",
+  "minRangePct", "maxRangePct", "maxUpperWickToBody", "maxLowerWickToBody", "maxLowVsPrevPct", "minHighVsPrevPct",
   "minGapPct", "maxGapPct", "minVolRatio", "maxVolRatio",
   "volumeDownDays", "volumeUpDays",
   "minFromLowPct", "maxFromLowPct", "minLowDaysAgo", "maxLowDaysAgo", "minFromHighPct", "maxFromHighPct",
@@ -115,7 +123,7 @@ export const FLOW_KEYS: (keyof HistArgs)[] = ["minForeignNetEok", "minInstNetEok
 export const needsHistory = (a: HistArgs) => HIST_KEYS.some((k) => a[k] != null);
 
 /** 하루(와 전날)만 보면 되는 조건 — 이것뿐이면 갓 상장한 종목도 계산되므로 '25거래일 자료가 모자라 빠졌다'고 하지 않음 (2026-12-23) */
-const ONE_DAY_KEYS = new Set<keyof HistArgs>(["candle", "minBodyPct", "minUpperWickPct", "minLowerWickPct", "maxLowVsOpenPct", "maxCloseVsHighPct", "minCloseVsLowPct", "maxCloseVsLowPct",
+const ONE_DAY_KEYS = new Set<keyof HistArgs>(["candle", "minBodyPct", "minUpperWickPct", "minLowerWickPct", "maxUpperWickPct", "maxLowerWickPct", "maxLowVsOpenPct", "maxCloseVsHighPct", "minCloseVsHighPct", "minCloseVsLowPct", "maxCloseVsLowPct",
   "minLowerWickToBody", "minUpperWickToBody", "maxUpperWickToBody", "maxLowerWickToBody", "maxLowVsPrevPct", "minHighVsPrevPct", "minGapPct", "maxGapPct"]);
 export const oneDayOnly = (a: HistArgs) => HIST_KEYS.every((k) => a[k] == null || ONE_DAY_KEYS.has(k));
 export const needsFlows = (a: HistArgs) => FLOW_KEYS.some((k) => a[k] != null);
@@ -137,6 +145,7 @@ export function historyDaysNeeded(a: HistArgs): number {
   if (a.highestInDays) n = Math.max(n, a.highestInDays + 1);
   if (hasLowCond(a)) n = Math.max(n, clampN(a.lowDays, 20, 2, 120) + 1);
   if (hasHighCond(a)) n = Math.max(n, clampN(a.highDays, 20, 2, 120) + 1);
+  if (hasRangeCond(a)) n = Math.max(n, clampN(a.rangeDays, 5, 1, 60) + 1);
   if (a.candleSeq) n = Math.max(n, a.candleSeq.length + 2);
   if (a.changeSeq) n = Math.max(n, a.changeSeq.length + 2);
   if (a.trend || a.maxDrawdownPct != null) n = Math.max(n, clampN(a.trendDays, 60, 10, 125) + 1);
@@ -150,6 +159,7 @@ const clampN = (v: unknown, d: number, lo: number, hi: number) => {
 };
 const hasLowCond = (a: HistArgs) => a.minFromLowPct != null || a.maxFromLowPct != null || a.minLowDaysAgo != null || a.maxLowDaysAgo != null;
 const hasHighCond = (a: HistArgs) => a.minFromHighPct != null || a.maxFromHighPct != null;
+const hasRangeCond = (a: HistArgs) => a.minRangePct != null || a.maxRangePct != null;
 const hasGapCond = (a: HistArgs) => a.minMaGapPct != null || a.maxMaGapPct != null;
 const hasLowRise = (a: HistArgs) => a.minLowRisePct != null || a.maxLowRisePct != null;
 
@@ -426,22 +436,21 @@ export function applyHistory(series: Map<string, Series>, a: HistArgs): HistResu
     });
     conds.push(`어제 ${a.prevCandle === "bullish" ? "양봉" : "음봉"}`);
   }
-  const shapeCond = (key: "minBodyPct" | "minUpperWickPct" | "minLowerWickPct", label: string, pick: (x: ReturnType<typeof shape>) => number, colName: string) => {
-    const v = a[key];
-    if (v == null) return;
+  const shapeCond = (v: number | undefined, max: number | undefined, label: string, pick: (x: ReturnType<typeof shape>) => number, colName: string) => {
+    if (v == null && max == null) return;
     const c = col(colName);
     tests.push((s, code) => {
       const t = s.A.length - 1;
       if (t < 1) return false;
       const x = pick(shape(s, t));
       c.set(code, r1(x));
-      return x >= v;
+      return (v == null || x >= v) && (max == null || x <= max + 1e-9);
     });
-    conds.push(`${label} ${v}% 이상`);
+    conds.push(`${label} ${range(v, max)}`);
   };
-  shapeCond("minBodyPct", "오늘 몸통(시가→종가) 크기", (x) => Math.abs(x.body), "몸통%");
-  shapeCond("minUpperWickPct", "윗꼬리(장중 올랐다 밀린 폭)", (x) => x.upper, "윗꼬리%");
-  shapeCond("minLowerWickPct", "아랫꼬리(장중 빠졌다 회복한 폭)", (x) => x.lower, "아랫꼬리%");
+  shapeCond(a.minBodyPct, undefined, "오늘 몸통(시가→종가) 크기", (x) => Math.abs(x.body), "몸통%");
+  shapeCond(a.minUpperWickPct, a.maxUpperWickPct, "윗꼬리(장중 올랐다 밀린 폭)", (x) => x.upper, "윗꼬리%");
+  shapeCond(a.minLowerWickPct, a.maxLowerWickPct, "아랫꼬리(장중 빠졌다 회복한 폭)", (x) => x.lower, "아랫꼬리%");
   // 시가 대비 저가 · 고가 대비 종가 (부호를 잘못 줘도 '그만큼 낮음'으로)
   const dropCond = (v: number | undefined, label: string, colName: string, pick: (s: Series, t: number) => number) => {
     if (v == null || !Number.isFinite(v) || v === 0) return;
@@ -457,7 +466,19 @@ export function applyHistory(series: Map<string, Series>, a: HistArgs): HistResu
     conds.push(`${label} ${Math.abs(lim)}% 이상 낮음`);
   };
   dropCond(a.maxLowVsOpenPct, "장중 저가가 시가보다", "시가대비저가%", (s, t) => (s.l[t] / s.o[t] - 1) * 100);
-  dropCond(a.maxCloseVsHighPct, "종가가 장중 고가보다", "고가대비종가%", (s, t) => (s.A[t] / s.h[t] - 1) * 100);
+  if (a.minCloseVsHighPct) {
+    // 고가에서 N% 이내 (둘 다 있으면 1~3%처럼 그 사이). 부호·순서를 잘못 줘도 폭으로 봄
+    const [near, far] = [Math.abs(a.maxCloseVsHighPct ?? 0), Math.abs(a.minCloseVsHighPct)].sort((x, y) => x - y);
+    const c = col("고가대비종가%");
+    tests.push((s, code) => {
+      const t = s.A.length - 1;
+      if (t < 0 || !(s.o[t] > 0) || !(s.h[t] > 0)) return false;
+      const x = (1 - s.A[t] / s.h[t]) * 100;
+      c.set(code, r1(-x));
+      return x >= near - 1e-9 && x <= far + 1e-9;
+    });
+    conds.push(near ? `종가가 장중 고가보다 ${near}~${far}% 낮음` : `종가가 장중 고가에서 ${far}% 이내`);
+  } else dropCond(a.maxCloseVsHighPct, "종가가 장중 고가보다", "고가대비종가%", (s, t) => (s.A[t] / s.h[t] - 1) * 100);
   // 전일 종가 대비 장중 저가·고가 (장중에 얼마나 빠졌거나 올랐었나)
   const vsPrev = (v: number | undefined, sign: 1 | -1, label: string, colName: string, pick: (s: Series, t: number) => number) => {
     if (v == null || !Number.isFinite(v) || v === 0) return;
@@ -591,6 +612,24 @@ export function applyHistory(series: Map<string, Series>, a: HistArgs): HistResu
       bits.push(`최근 ${n}거래일 최저가가 ${lo != null && hi != null ? (lo === hi ? d(lo) : `${d(lo)}~${d(hi)}`) : lo != null ? `${d(lo)}이나 그 전` : `${d(hi!)} 안`}`);
     }
     conds.push(bits.join(" · "));
+  }
+  if (hasRangeCond(a)) {
+    const n = clampN(a.rangeDays, 5, 1, 60);
+    const c = col(`${n}일고저폭%`);
+    tests.push((s, code) => {
+      const t = s.h.length - 1;
+      if (t - n + 1 < 0) return false;
+      let hi = 0, lo = Infinity;
+      for (let i = t - n + 1; i <= t; i++) {
+        if (!(s.vol[i] > 0) || !(s.h[i] > 0) || !(s.l[i] > 0)) return false; // 거래정지·거래 없던 날이 있으면 폭을 잴 수 없음
+        hi = Math.max(hi, s.h[i]);
+        lo = Math.min(lo, s.l[i]);
+      }
+      const x = (hi / lo - 1) * 100;
+      c.set(code, Math.round(x * 100) / 100);
+      return (a.minRangePct == null || x >= a.minRangePct) && (a.maxRangePct == null || x <= a.maxRangePct);
+    });
+    conds.push(`${n === 1 ? "오늘" : `최근 ${n}거래일`} 최고가와 최저가의 차이 ${range(a.minRangePct, a.maxRangePct)}`);
   }
   if (hasHighCond(a)) {
     const n = clampN(a.highDays, 20, 2, 120);

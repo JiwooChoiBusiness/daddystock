@@ -11,6 +11,8 @@ import { Execution, resultCount, source } from "./trace";
 import { analyze, analysisText, type Analysis } from "./analysis";
 import { analysisConfig } from "./planner";
 import { aboutScreenStock } from "./stockContext";
+import { AFFIRM, BARE_EOK, carryOverSplit, explicitlyRepeated, keepDate, keepPrev, NARROW_WORDS, NOT_TRADE_EOK, staleCarry, TRADE_KEYS, TRADE_WORDS } from "./carry";
+import { fixPriceRange, fixTodayRise, fixTotals, fixTradeRange, fixVolRatio, fixWithin, unmetNotes } from "./saidConds";
 import { AnalysisTimeout, analysisContext, bounded } from "./analysisContext";
 import { analysisModels, loadPauses, pauseQuick, quickIdleMs, quickModels, recoveredModel, deferModel, GenerationBudget, OutOfTime } from "./generation";
 import { automaticSummary, hasEvidence, SUMMARY_GUIDE, summaryInput, summaryText, type SummaryInput, type SummaryKind, type SummaryTicket } from "./summary";
@@ -95,7 +97,7 @@ const SYSTEM = `너는 'daddystock' 국장 대시보드의 데이터 비서야. 
 - 표(top)는 columns/rows 형식이야. 숫자 단위: 억=억원, %=퍼센트.
 
 [질문 해석 원칙]
-- 새 검색은 마지막 질문의 조건만 써. 이어 묻기는 [직전 조회]에서 요청한 부분만 바꿔. "그중 코스닥만"은 시장을 바꾸고, "거래대금은 빼고"는 그 조건만 지워. "왜 이 종목이 나왔어?"는 직전 조건과 해당 종목의 수치를 대조해 설명해.
+- 새 검색은 마지막 질문의 조건만 써. 이어 묻기는 [직전 조회]에서 요청한 부분만 바꿔. 앞 검색 뒤에 "거래대금 100억", "20일 평균 거래대금보다 2배 이상", "고가에서 3% 이내"처럼 조건 하나만 짧게 말하면 앞 결과를 더 좁히는 말이야: [직전 조회]의 조건과 날짜(asOfDate)를 모두 그대로 두고 그 조건만 더하거나 바꿔. "그중 코스닥만"은 시장을 바꾸고, "거래대금은 빼고"는 그 조건만 지워. "왜 이 종목이 나왔어?"는 직전 조건과 해당 종목의 수치를 대조해 설명해.
 - 복합 질문은 조건마다 대상·기간·단위·방향·범위를 따로 짚어. "한 달간 10% 이상 오르고 외국인이 사흘 연속 산 종목"에서 한 달은 주가에, 사흘은 수급에만 적용해. "이상·이하"는 경계값을 포함하고 "초과·미만"은 제외해.
 - 등락률은 어떤 가격에서 어떤 가격까지인지 확인해. "한 달 전 고점"과 "최근 한 달 중 최고가"를 구분해. "하락 후 오늘 반등"에서 앞선 하락 기간은 어제까지야.
 - 수익률은 "N일 동안"이면 누적, "매일 X%"면 하루씩 검사해. "이틀 모두 오르고 합쳐 5~10%"는 매일 상승과 이틀 누적 수익률을 함께 적용해. 5~10%는 누적에만 걸어.
@@ -110,7 +112,7 @@ const SYSTEM = `너는 'daddystock' 국장 대시보드의 데이터 비서야. 
 - "주목할 만한", "눈에 띄는"처럼 **조건이 하나도 없는** 막연한 질문에만 기간 평균 거래대금 같은 기본 조건(예: 50억 이상)을 붙여 조회하고, 답에 그 조건을 한 번 밝혀.
 - '거래대금 50억 이상'은 그날 거래대금(minTradeValueEok). minAvgTradeValueEok는 '평균'이라고 말할 때만.
 - 결과에 '상장 첫날' 종목이 있으면 그 종목의 등락률은 공모가 대비라고 짧게 밝혀.
-- 사용자가 거래대금·거래량을 말하지 않은 질문에는 거래대금 조건(minTradeValueEok, minAvgTradeValueEok)을 넣지 마. 앞 질문에서 말한 거래대금도 새 질문에 가져오지 마 ('그중', '여기서'처럼 앞 결과를 좁히는 질문만 예외). 결과에 거래가 아주 적은 종목이 많으면 답 끝에 "거래대금 조건을 붙여 볼까요?"라고 제안만 해.
+- 사용자가 거래대금·거래량을 말하지 않은 질문에는 거래대금 조건(minTradeValueEok, minAvgTradeValueEok)을 넣지 마. 앞 질문에서 말한 거래대금도 새 질문에 가져오지 마 ('그중', '여기서'나 조건 하나만 더하는 짧은 말처럼 앞 결과를 좁히는 질문만 예외). 결과에 거래가 아주 적은 종목이 많으면 답 끝에 "거래대금 조건을 붙여 볼까요?"라고 제안만 해.
 - "외국인이 산"·"기관이 순매수한"·"외국인과 기관이 순매수하고 오른"처럼 며칠인지 말이 없으면 오늘 하루 → investor, investorSide만 넣고 investorDays는 비워 (둘 다면 foreignInst). 결과의 '찾은종목_…' 값은 찾은 종목들만의 평균이야. "전체 시장"·"전체 종목"이라고 쓰지 말고 "찾은 종목은 평균 …"이라고 해.
 - '연속'은 정확히 그 일수만큼 이어진 종목이야 (3일 이상 이어진 종목은 2일 결과에 없음).
 - 업종 질문("반도체 어때?", "어느 업종이 올랐어?")은 sector_summary. 업종은 KRX 분류라 대형 반도체주(삼성전자·SK하이닉스)는 코스피 '전기·전자', 코스닥은 '반도체'야 — 결과의 업종 이름을 그대로 밝혀.
@@ -127,13 +129,15 @@ const SYSTEM = `너는 'daddystock' 국장 대시보드의 데이터 비서야. 
   · "10거래일 중 오늘이 가장 저점" → lowestInDays 10
   · "오늘 상승 후 하락한(올랐다 밀린)" → minUpperWickPct 3 · "음봉 후 5% 상승" → prevCandle bearish, minTodayChangePct 5 · "장대양봉" → candle bullish, minBodyPct 5 · "갭 상승" → minGapPct 3
   · "시가대비 5% 하락한 저가"·"시가보다 10% 빠진 저가" → maxLowVsOpenPct -5 / -10 (아랫꼬리와 다름) · "고가에서 5% 하락한 것" → maxCloseVsHighPct -5 (윗꼬리와 다름)
+  · "고가에서 3% 이내로 하락"·"고가에서 3% 안쪽" → minCloseVsHighPct -3 ('이내'는 덜 빠진 것. maxCloseVsHighPct로 넣으면 거꾸로야) · "고가에서 1~3% 하락" → minCloseVsHighPct -3, maxCloseVsHighPct -1 · "윗꼬리 3% 이내" → maxUpperWickPct 3 · "고점에서 5% 이내"(기간 최고가) → minFromHighPct -5
+  · "거래대금 500억~1000억" → minTradeValueEok 500, maxTradeValueEok 1000 · "최근 5거래일 고가와 저가의 폭이 작은" → rangeDays 5, sortBy rangeAsc (몇 %인지 말했을 때만 maxRangePct)
   · "전일 종가보다 5% 하락했다가 5% 오른" → maxLowVsPrevPct -5, minTodayChangePct 5 (장중에 빠졌다 올라 마감. '갭하락'이면 maxGapPct)
   · "하락추세에서 반등" → trend down, reversalMinDrop 5 (추세와 반등 패턴을 함께)
   · "망치형" → minLowerWickToBody 2, maxUpperWickToBody 0.5 · "역망치형" → minUpperWickToBody 2, maxLowerWickToBody 0.5
   · "3연속 음봉 후 양봉" → candleSeq "음음음양" (봉 색이라 priorDownStreak 아님) · "5일 이상 하락 후 양봉 양봉" → priorDownStreak 5, priorEndDaysAgo 2, candleSeq "양양"
   · "아랫꼬리가 몸통보다 3배" → minLowerWickToBody 3 · "윗꼬리가 몸통의 2배" → minUpperWickToBody 2 · "아랫꼬리 5% 이상" → minLowerWickPct 5
   · 시가·고가·저가는 데이터에 있어 (종목 자세히 보기의 최근 시세에도). "데이터가 없다"고 하지 마.
-  · "평균 거래량보다 5~9배" → volumeBasis volume, minVolRatio 5, maxVolRatio 9 (거래대금이면 volumeBasis value)
+  · "평균 거래량보다 5~9배" → volumeBasis volume, minVolRatio 5, maxVolRatio 9 (거래대금이면 volumeBasis value) · "20일 평균거래량의 2배" → volumeBasis volume, minVolRatio 2 (volumeUpDays 아님). 순매수가 평소의 몇 배인지는 못 찾으니 그렇다고 말해
   · "3일 연속 하락하고 거래량이 감소" → priorDownStreak 3 또는 priceDirection down·priceDays 3 + volumeDownDays 3
   · "외국인과 기관이 동시에 100억 이상 순매수" → minForeignNetEok 100, minInstNetEok 100 (기간 합이면 netDays) · "외국인+기관 합이 100억" → minForeignInstNetEok 100
   · "어제 5% 갭상승한 종목"·"그저께 거래대금 100억 넘은 종목"처럼 조건 전체를 지난날 기준으로 보면 asOfDate에 그 달력 날짜(오늘 날짜에서 계산, YYYY-MM-DD). 그날이 최신 마감일과 같으면 안 넣어도 돼. "5일전에 15% 오른"처럼 'N일전에'는 거래일로 N일 전 그날 하루(기간 누적 아님)라 asOfDate로. "어제 음봉 오늘 양봉"처럼 날짜별 모양은 asOfDate 말고 봉 순서 조건
@@ -705,6 +709,7 @@ export async function ask(history: ChatTurn[], opts: AskOptions = {}): Promise<A
   const stockMemo = opts.context?.stock && aboutScreenStock(lastQ, opts.context.stock)
     ? `\n[지금 화면: 종목 ${opts.context.stock.name ?? ""}(${opts.context.stock.code})]`
     : "";
+  const earlier = turns.slice(0, -1).filter((t) => t.role === "user").map((t) => t.text);
   const tradeQ = tradeQuestion(history); // 거래대금 조건 판정용 ('네'면 바로 앞 제안까지)
   const shared = policy ? analysisContext(await bounded(loadCtx, deadline), deadline - 5_000) : undefined;
   const latestDd = shared ? shared.days.at(-1)?.basDd ?? "" : await loadCtx().then((c) => c.days.at(-1)?.basDd ?? "", () => "");
@@ -732,6 +737,11 @@ export async function ask(history: ChatTurn[], opts: AskOptions = {}): Promise<A
   let bestQuery: string | undefined;
   const results = new Map<string, ToolResult>(); // 같은 조회 재사용 (모델이 바뀌어도)
   const callLog: NonNullable<AssistantReply["calls"]> = []; // 질문 기록용
+  // 마지막 조건 검색에 걸지 못한 질문 속 조건
+  const unmetNow = () => {
+    const last = callLog.filter((c) => c.name === "screen_stocks").at(-1);
+    return last ? unmetNotes(lastQ, last.args as Record<string, unknown>, SCREEN_KEYS) : [];
+  };
   const skip = new Set<string>(); // 이번 질문에서 포기한 모델
   let translated = 0; // 생각 번역은 질문당 3번까지 (번역도 같은 무료 한도를 써서 분당 한도에 걸리기 쉬움)
   // 모든 모델이 분당 한도에 걸리면 12초 쉬고 한 번 더 (2026-12-10 아버지 기록: 2~4초 만에 실패, 1분 뒤엔 됨)
@@ -767,6 +777,8 @@ export async function ask(history: ChatTurn[], opts: AskOptions = {}): Promise<A
       const seen = new Map<string, number[]>(); // 종목 → 조회 결과 표에 나온 숫자 (답 글의 숫자 대조용)
       let looked = 0; // 이 대화에서 조회한 횟수 — 앞 모델이 조회하고 끊겼어도 지금 모델은 결과를 못 봤으니 따로 셈
       let carryNote: string | null = null; // 앞 조건을 빼고 다시 찾았을 때 답에 붙일 안내
+      let joinNote: string | null = null; // AI가 버린 앞 조건을 이어 붙였을 때
+      let sums: number[] = []; // 마지막 목록 조회의 합계(억) — 답 글의 합계 대조용
       for (let step = 0; step < 4; step++) {
         const remaining = deadline - Date.now();
         if (remaining < 6_000) throw new OutOfTime();
@@ -859,7 +871,10 @@ export async function ask(history: ChatTurn[], opts: AskOptions = {}): Promise<A
           const onlyScreens = callLog.length > 0 && callLog.every((c) => c.name === "screen_stocks");
           const plain = budget ? found : fixNumbers(onlyScreens ? fixAverageSubject(found) : found, cards?.items ?? []);
           const listOnly = !budget && callLog.length > 0 && callLog.every((c) => LIST_TOOLS.has(c.name));
-          const body = withCarryNote(listOnly ? fixStockFacts(plain, cards?.items ?? [], seen) : plain, carryNote);
+          const facts = listOnly ? fixTotals(fixStockFacts(plain, cards?.items ?? [], seen), sums) : plain;
+          // 질문에는 있는데 못 건 조건은 답에 밝힘
+          const notes = [carryNote ?? joinNote, ...(onlyScreens && cards ? unmetNow() : [])].filter((n): n is string => !!n);
+          const body = notes.reduceRight((t, note) => withCarryNote(t, note), facts);
           return { text: (closed && body && !body.includes("휴장") ? `${closed}\n\n${body}` : body) || "답을 만들지 못했어요. 다르게 물어봐 주세요.", analysis,
             ...(budget && waves ? { summary: "ai" as const } : {}), cards, lastQuery, model, tokens, steps, elapsedMs: Date.now() - started, basDd: lastDd ?? ctx.days.at(-1)?.basDd, conditions: lastConds ?? undefined, calls: callLog };
         }
@@ -876,12 +891,18 @@ export async function ask(history: ChatTurn[], opts: AskOptions = {}): Promise<A
           const asked = today && reversalInTrend(today.name, today.args, lastQ);
           const fixed = chart ? { name: callName, args: chart.args } : thresholdToScreen(asked!.name, asked!.args, lastQ);
           const name = fixed.name; // 실제로 부르는 도구 (응답 이름은 모델이 부른 callName 그대로)
-          const own = chart?.args ?? [turnTradeFloor, fillInvestorSide, fixInvestorDays, fixLowHighDays, fixHighLowWords, fixAsOfDate, fixTodayLow, fixSeqPcts, fixCandleRuns, fixHammer, fixPrevDayDrop]
+          const before = chart ? null : prevScreenArgs(history);
+          type Args = Record<string, unknown>;
+          const own: Args = chart ? chart.args as Args : [turnTradeFloor, fillInvestorSide, fixInvestorDays, fixLowHighDays, fixHighLowWords, fixAsOfDate, fixTodayLow, fixSeqPcts, fixCandleRuns, fixHammer, fixPrevDayDrop,
+            fixWithin, fixVolRatio, fixTradeRange, (n: string, a: Args, q: string) => fixTodayRise(n, a, q, before), (n: string, a: Args, q: string) => fixPriceRange(n, a, q, before)]
             .reduce((a, fix) => fix(name, a, lastQ), todayTradeValue(name, fixed.args, tradeQ));
           // 새 질문인데 앞 질문 조건이 따라붙었으면 뗌 (2026-12-21 아버지: 'Ml상위 이고 거래대금 100억 이상'에 앞의 '고가 -5%·15%'가 붙어 0개 — 실제 38개)
-          const stale = chart || budget ? null : staleCarry(prevScreenArgs(history), own, lastQ);
-          if (stale) carryNote = stale.note;
-          const args = stale?.args ?? own;
+          const follow = !budget && name === "screen_stocks";
+          const stale = follow ? staleCarry(before, own, lastQ) : null;
+          // 조건 하나만 더한 이어 묻기면 AI가 버린 앞 조건을 되살리고, 앞에서 말한 날짜도 그대로
+          const joined = follow && !stale ? keepPrev(before, own, lastQ) : null;
+          if (follow) [carryNote, joinNote] = [stale?.note ?? null, joined?.note ?? null];
+          const args = follow ? keepDate(before, stale?.args ?? joined?.args ?? own, lastQ, earlier) : own;
           const impl = Object.hasOwn(TOOL_IMPL, name) ? TOOL_IMPL[name] : undefined;
           const sig = name + " " + JSON.stringify(Object.fromEntries(Object.entries(args).sort(([a], [b]) => a.localeCompare(b))));
           return { name, callName, agents, testRule, chart, args, impl, sig };
@@ -976,6 +997,8 @@ export async function ask(history: ChatTurn[], opts: AskOptions = {}): Promise<A
               delete saved.rangePct;
             }
             lastQuery = bestQuery = `${name} ${JSON.stringify(saved)}`;
+            const stats = (result.data as { stats?: Record<string, unknown> } | null)?.stats ?? {};
+            sums = Object.entries(stats).filter(([k, v]) => typeof v === "number" && /Eok$|_억$/.test(k)).map(([, v]) => v as number);
             const cs = (result.data as { conditions?: unknown } | null)?.conditions;
             if (isList) lastConds = Array.isArray(cs) ? cs.filter((c): c is string => typeof c === "string") : null;
             const dd = (result.data as { basDd?: unknown } | null)?.basDd;
@@ -1030,7 +1053,7 @@ export async function ask(history: ChatTurn[], opts: AskOptions = {}): Promise<A
       ...(budget ? { summary: available ? "automatic" as const : "unavailable" as const } : {}),
       text: bestAnalysis ? automaticSummary(bestAnalysis) : budget
         ? (available ? "조건에 맞는 종목 " + bestCards!.items.length + "개를 찾았어요. 아래 목록에서 확인해 주세요." : "조건에 맞는 종목이 없어요.")
-        : timeoutText(bestCards!),
+        : [timeoutText(bestCards!), ...(callLog.every((c) => c.name === "screen_stocks") ? unmetNow() : [])].join("\n"),
       basDd: bestAnalysis?.basDd,
       conditions: bestConditions ?? undefined,
       cards: bestCards,
@@ -1318,13 +1341,6 @@ export function fixAsOfDate(name: string, args: Record<string, unknown>, questio
   return out;
 }
 
-const TRADE_KEYS = ["minTradeValueEok", "minAvgTradeValueEok"] as const;
-// '거래대금'을 말한 질문만 — '2거래일', '거래량 3배', '외국인 순매수 10억'은 거래대금 제한이 아님 (질문 해석 원칙)
-// '거래대그이·거래대굼'처럼 잘못 친 것도 (2026-12-18: 아버지 '거래대그이 100억'에 AI가 붙인 조건을 서버가 빼서 58종목 + 답 글은 '100억 이상'이라 함)
-const TRADE_WORDS = /거래\s*대\s*[금그굼긍김]|대금|거래액|거래가?\s*(많|적|활발|큰|크)|활발|유동성/;
-const NARROW_WORDS = /그\s?중|이\s?중|여기서|거기서|그 결과|위 결과|이 종목들/;
-
-const AFFIRM = /^(네|넵|예|응|어|그래|좋아|ㅇㅇ|ㅇㅋ|오케이|ok|부탁|해\s?줘|그렇게|붙여)/i;
 /** 거래대금 판정에 쓸 말: 짧은 '네·응·좋아요'면 바로 앞 답의 끝(제안)까지 함께 본다
  *  (2026-12-14 아버지 기록: '거래대금 조건을 붙여 볼까요?' → '네' 에서 서버가 조건을 빼 '반영되지 않아'라고 답함) */
 export function tradeQuestion(history: { role: string; text: string }[]): string {
@@ -1430,11 +1446,6 @@ export function thresholdToScreen(name: string, args: Record<string, unknown>, q
   };
 }
 
-// '5%갭 상승 50억'처럼 금액만 말해도 거래대금 (2026-12-18 19:57 아버지: 서버가 조건을 빼 45종목인데 답 글은 '거래대금 50억 이상 45개').
-// 시총·순매수 금액이면 아님
-const BARE_EOK = /\d\s*억/;
-const NOT_TRADE_EOK = /시총|시가\s*총액|순매[수도]|매수|매도/;
-
 export function stripUnaskedTradeValue(name: string, args: Record<string, unknown>, question: string): Record<string, unknown> {
   if (name !== "screen_stocks" && name !== "rank_period_returns") return args;
   if (TRADE_WORDS.test(question) || NARROW_WORDS.test(question)) return args;
@@ -1452,57 +1463,6 @@ export function turnTradeFloor(name: string, args: Record<string, unknown>, ques
 }
 
 /** '이렇게 찾았어요' 줄에 실제 조건에 없는 숫자가 있으면(앞 대화 조건을 글에만 가져다 쓴 경우 — 2026-12-12 '50억') 그 줄을 실제 조건으로 바꿈 */
-/** 이어 묻기에서 앞 조회 조건을 이어받은 것 — 같은 묶음(5일선·20일선·교차처럼 함께 써야 뜻이 되는 것)은 같이 다님 */
-const CARRY_GROUPS: [string, RegExp][] = [
-  ["price", /^price/],
-  ["investor", /^investor/],
-  ["period", /period/i],
-  ["maCross", /^maCross$|^maFast$|^maSlow$|^crossWithinDays$/],
-  ["maTurn", /^maTurn/],
-  ["turn", /^turn|TurnDayPct$/],
-  ["maGap", /maGap|MaGap/],
-  ["prior", /prior/i],
-  ["low", /^lowDays$|FromLow|LowDaysAgo/],
-  ["high", /^highDays$|FromHigh|HighDaysAgo/],
-  ["volume", /vol/i],
-  ["mktcap", /Mktcap/],
-  ["asOf", /^asOfDate$/],
-  ["net", /Net|^netDays$/],
-  ["seq", /seq|Seq/],
-  ["trend", /^trend|TrendFit|Drawdown/],
-  ["fvg", /fvg/i],
-  ["lowRise", /lowRise|LowRise/],
-  ["today", /today/i],
-  ["dayRange", /^maxLowVsOpenPct$|CloseVsHighPct$|CloseVsLowPct$|VsPrevPct$/],
-  ["wick", /Wick/],
-  ["gap", /^(min|max)GapPct$/],
-  ["reversal", /^reversal/],
-];
-const CARRY_META = new Set(["limit", "sortBy"]);
-const MOVE = /상승|하락|오[르른]|올[랐라]|내[린렸려]|떨어|등락|급등|급락|연속|%/;
-const CANDLE_WORDS = /[양앙음]\s*봉|음봄|도지|봉/;
-const MA_WORDS = /이평|이동\s*평균|일선|크로스|교차|정배열|역배열|이격/;
-/** 조건 묶음 → [질문에 그 조건을 말했나, 안내에 쓸 이름]. 2026-12-23: 등락·고가 대비·봉·갭 등이 빠져 있어 '모르는 조건'이라며 0개인 채로 두던 것 */
-const CARRY_WORDS: Record<string, [RegExp, string]> = {
-  market: [/코스피|코스닥|KOSPI|KOSDAQ/i, "시장"], price: [MOVE, "연속 상승·하락"],
-  investor: [/외국인|기관|개인|매수|매도|수급/, "투자자 수급"], net: [/외국인|기관|개인|매수|매도|수급/, "순매수 금액"],
-  period: [/수익률|기간|개월|동안|등락|오르|상승|하락|%/, "기간 수익률"], prior: [/전|후|뒤|동안|하락|상승|%/, "앞 기간 등락"],
-  trend: [/추세|우상향|우하향|꾸준|하락/, "추세"], volume: [/거래량|거래대금/, "거래량"], minTradeValueEok: [TRADE_WORDS, "거래대금"],
-  today: [MOVE, "그날 등락"], gap: [/갭/, "갭"], dayRange: [/고가|고점|저가|저점|시가|전일|전날/, "고가·저가 대비"],
-  candle: [CANDLE_WORDS, "봉 색"], prevCandle: [CANDLE_WORDS, "전날 봉"], minBodyPct: [/몸통|장대/, "몸통 크기"], wick: [/꼬리|망치/, "꼬리"],
-  engulfing: [/장악/, "장악형"], seq: [/봉|도지|상승|하락|연속|순서/, "봉 순서"], low: [/저점|저가|바닥|최저/, "저점"], high: [/고점|고가|최고/, "고점"],
-  lowestInDays: [/저점|저가|바닥|최저|신저/, "기간 최저"], highestInDays: [/고점|고가|최고|신고/, "기간 최고"], lowRise: [/저점/, "저점 상승"],
-  ml: [/ML|엠엘|등급/i, "ML 등급"], mktcap: [/시총|시가\s*총액/, "시가총액"], maCross: [MA_WORDS, "이평선 교차"], maTurn: [MA_WORDS, "이평선 방향"],
-  turn: [/MACD|OBV|맥디|맥드|지표|전환|돌아[서선섰]|맞춰/i, "OBV·MACD 전환"],
-  maGap: [MA_WORDS, "이평선 간격"], maAligned: [MA_WORDS, "정배열"], fvg: [/fvg|공정\s*가치/i, "FVG"], reversal: [/반등|패턴/, "반등 패턴"],
-};
-const KEEP_WORDS = /유지|추가|기존|좁혀|포함/;
-// 사용자가 명시한 조건은 0개여도 유지한다. 인지하지 못하는 종류의 조건도 자동으로 빼지 않는다.
-function explicitlyRepeated(keys: string[], text: string) {
-  return KEEP_WORDS.test(text) || keys.some(k => CARRY_WORDS[carryGroup(k)]?.[0].test(text) ?? true);
-}
-const carryGroup = (k: string) => CARRY_GROUPS.find(([, re]) => re.test(k))?.[0] ?? k;
-
 /** 직전 조회가 조건 검색이었으면 그 조건 */
 function prevScreenArgs(history: ChatTurn[]): Record<string, unknown> | null {
   const m = /^screen_stocks (\{[\s\S]*\})$/.exec(history.at(-2)?.lastQuery ?? "");
@@ -1513,38 +1473,10 @@ function prevScreenArgs(history: ChatTurn[]): Record<string, unknown> | null {
   }
 }
 
-/**
- * 새 질문에 따라붙은 앞 조건 떼기: 이번 질문이 새 조건을 둘 이상 말했고('ML상위 이고 거래대금 100억') 앞 조건은 말하지 않았으면 새 질문으로 봄.
- * '거래대금이 200억 이상'처럼 하나만 더하면 앞 결과를 좁히는 말이라 그대로 둠. '그중·여기서·추가·네'도 그대로. 날짜(asOfDate)는 건드리지 않음
- */
-export function staleCarry(prev: Record<string, unknown> | null, args: Record<string, unknown>, question: string): { args: Record<string, unknown>; note: string } | null {
-  const q = question.trim();
-  if (!prev || NARROW_WORDS.test(q) || KEEP_WORDS.test(q) || (q.length <= 12 && AFFIRM.test(q))) return null;
-  const split = carryOverSplit(prev, args);
-  if (!split) return null;
-  const spoken = new Set(Object.keys(split.fresh).filter((k) => !CARRY_META.has(k) && args[k] != null).map(carryGroup).filter((g) => g !== "asOf"));
-  if (spoken.size < 2) return null;
-  const drop = split.dropped.filter((k) => carryGroup(k) !== "asOf" && CARRY_WORDS[carryGroup(k)] && !CARRY_WORDS[carryGroup(k)][0].test(q));
-  if (!drop.length) return null;
-  const names = [...new Set(drop.map((k) => CARRY_WORDS[carryGroup(k)][1]))].join(", ");
-  return {
-    args: Object.fromEntries(Object.entries(args).filter(([k]) => !drop.includes(k))),
-    note: `새 질문으로 보고 앞 질문 조건(${names})은 뺐어요. 앞 결과에서 더 좁히려면 '그중'을 붙여 주세요.`,
-  };
-}
+export { carryOverSplit, staleCarry } from "./carry";
 
-/** 이어 물은 조회가 앞 조회 조건을 이어받았나: 앞과 똑같은 값인 조건(같은 묶음에 새 조건이 없을 때만)을 빼고 이번 조건만 남김.
- *  이어받은 게 없거나 이번 조건이 없으면 null (2026-12-15 아버지 기록: '거래량이 3배 증가'가 앞 질문의 '2일 연속 상승·외국인·기관 매수'와 합쳐져 0개 → 따로 물으니 118개) */
-export function carryOverSplit(prev: Record<string, unknown>, args: Record<string, unknown>): { fresh: Record<string, unknown>; dropped: string[] } | null {
-  const keys = Object.keys(args).filter((k) => !CARRY_META.has(k) && args[k] != null);
-  const same = (k: string) => k in prev && JSON.stringify(prev[k]) === JSON.stringify(args[k]);
-  const freshGroups = new Set(keys.filter((k) => !same(k)).map(carryGroup));
-  if (!freshGroups.size) return null;
-  const dropped = keys.filter((k) => same(k) && !freshGroups.has(carryGroup(k)));
-  if (!dropped.length) return null;
-  const fresh = Object.fromEntries(Object.keys(args).filter((k) => !dropped.includes(k)).map((k) => [k, args[k]]));
-  return { fresh, dropped };
-}
+/** 만능 검색이 아는 조건 이름 — AI가 지어낸 이름은 말없이 무시되므로 '걸린 조건'으로 세지 않음 (2026-12-29 minCloseVsHighPct) */
+const SCREEN_KEYS = new Set(Object.keys(TOOL_DECLS.find((d) => d.name === "screen_stocks")!.parameters.properties));
 
 /** 앞 조건을 뺀 결과일 때 안내 한 줄 — '이렇게 찾았어요' 줄 바로 아래 (없으면 '마감 기준' 줄 아래, 그것도 없으면 맨 앞). AI가 이미 '합치면'을 말했으면 안 붙임 */
 export function withCarryNote(text: string, note: string | null): string {
@@ -1593,7 +1525,7 @@ export function fixNumbers(text: string, items: { name: string; sub?: string; ch
   let out = text.replace(/(?<![\d.,])\d{1,3}(?:,\d+)+(?![\d,])/g, (m) => {
     const groups = m.split(",");
     return groups.slice(1).every((g) => g.length === 3) || groups.slice(1).every((g) => g.length <= 2) ? m : Number(groups.join("")).toLocaleString("en-US");
-  });
+  }).replace(/(?<![\d.,])(\d{1,3}),(\d{2})(?=\s*(?:억|만\s*원|원))/g, (_m, a: string, b: string) => Number(a + b).toLocaleString("en-US")); // '3,08억' → '308억' (2026-12-29)
   for (const { name, sub, chg } of items) {
     if (chg == null || !name || Math.abs(chg) < 1 || !out.includes(name)) continue;
     const known = (sub?.match(/\d+(?:\.\d+)?/g) ?? []).map(Number);

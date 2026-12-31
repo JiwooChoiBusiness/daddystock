@@ -739,6 +739,10 @@ async function screen(ctx: Ctx, input: Record<string, unknown>): Promise<ToolRes
   }
 
   // 이력 조건 (이평선 교차·방향 전환, N일 하락 후 반등, N일 최저·최고, 봉 모양, 거래량 배수 범위·연속, 투자자 순매수 금액)
+  // '최근 5거래일 고가·저가 폭이 작은': 몇 %인지 말이 없으면 기간에 맞춘 기본 폭 (5일 4% 이하, 20일 8% 이하 / 큰 쪽은 5일 20% 이상)
+  const rangeN = num(a.rangeDays) ?? (/^range/.test(String(a.sortBy ?? "")) ? 5 : null);
+  const noRange = rangeN != null && a.minRangePct == null && a.maxRangePct == null;
+  const wide = a.sortBy === "rangeDesc";
   const h: HistArgs = {
     maCross: a.maCross === "golden" || a.maCross === "dead" ? a.maCross : undefined,
     maFast: num(a.maFast) ?? undefined,
@@ -758,8 +762,14 @@ async function screen(ctx: Ctx, input: Record<string, unknown>): Promise<ToolRes
     minBodyPct: num(a.minBodyPct) ?? undefined,
     minUpperWickPct: num(a.minUpperWickPct) ?? undefined,
     minLowerWickPct: num(a.minLowerWickPct) ?? undefined,
+    maxUpperWickPct: num(a.maxUpperWickPct) ?? undefined,
+    maxLowerWickPct: num(a.maxLowerWickPct) ?? undefined,
     maxLowVsOpenPct: num(a.maxLowVsOpenPct) ?? undefined,
     maxCloseVsHighPct: num(a.maxCloseVsHighPct) ?? undefined,
+    minCloseVsHighPct: num(a.minCloseVsHighPct) ?? undefined,
+    rangeDays: rangeN ?? undefined,
+    minRangePct: num(a.minRangePct) ?? (noRange && wide ? Math.round(9 * Math.sqrt(rangeN)) : undefined),
+    maxRangePct: num(a.maxRangePct) ?? (noRange && !wide ? Math.max(2, Math.round(1.8 * Math.sqrt(rangeN))) : undefined),
     minCloseVsLowPct: num(a.minCloseVsLowPct) ?? undefined,
     maxCloseVsLowPct: num(a.maxCloseVsLowPct) ?? undefined,
     minLowerWickToBody: num(a.minLowerWickToBody) ?? undefined,
@@ -854,11 +864,13 @@ async function screen(ctx: Ctx, input: Record<string, unknown>): Promise<ToolRes
 
   // 지표 전환은 '지표 전환' 탭과 같은 종목 수가 나오게 거래대금 10억 이상이 기본 (0을 주면 전체)
   const askedTv = num(a.minTradeValueEok);
-  const tvDefault = !!turnKind && askedTv == null && minAvgEok == null;
+  const maxTv = num(a.maxTradeValueEok); // 2026-12-29 아버지 "거래대금이 500억~1000억": 위쪽을 걸 수 없어 13종목 (실제 6)
+  const tvDefault = !!turnKind && askedTv == null && maxTv == null && minAvgEok == null;
   const minTv = tvDefault ? TURN_MIN_TRADE_VALUE / 1e8 : askedTv;
-  if (minTv != null && minTv > 0) {
-    keep(new Set(last.filter((r) => (r.tradeValue ?? 0) >= minTv * 1e8).map((r) => r.code)));
-    conds.push(`오늘 거래대금 ${minTv}억 이상${tvDefault ? " (기본 조건)" : ""}`);
+  const lowTv = minTv != null && minTv > 0 ? minTv : null;
+  if (lowTv != null || (maxTv != null && maxTv > 0)) {
+    keep(new Set(last.filter((r) => (r.tradeValue ?? 0) >= (lowTv ?? 0) * 1e8 && (!maxTv || (r.tradeValue ?? 0) <= maxTv * 1e8)).map((r) => r.code)));
+    conds.push(`오늘 거래대금 ${lowTv != null && maxTv ? `${lowTv}억 ~ ${maxTv}억` : lowTv != null ? `${lowTv}억 이상` : `${maxTv}억 이하`}${tvDefault ? " (기본 조건)" : ""}`);
   }
   // 시가총액 (2026-12-17 아버지 "20일동안 -20%이고 시가총액 1천억" — 조건이 없어 말없이 빠졌음)
   const minCap = num(a.minMktcapEok);
@@ -884,7 +896,8 @@ async function screen(ctx: Ctx, input: Record<string, unknown>): Promise<ToolRes
   }
 
   const per = (code: string, market: KrxMarket) => pc?.byKey.get(`${market}:${code}`);
-  const sortBy = String(a.sortBy ?? (turnKind ? "tradeValue" : ""));
+  const rangeOf = [...extraCols].find(([k]) => k.endsWith("고저폭%"))?.[1];
+  const sortBy = String(a.sortBy ?? (turnKind ? "tradeValue" : rangeOf ? "rangeAsc" : ""));
   const metric = (r: KrxDailyRow): number => {
     switch (sortBy) {
       case "changeAsc":
@@ -899,6 +912,9 @@ async function screen(ctx: Ctx, input: Record<string, unknown>): Promise<ToolRes
         return per(r.code, r.market)?.avgTradeValue ?? 0;
       case "investorNet":
         return Math.abs(invSum?.get(r.code) ?? 0);
+      case "rangeAsc":
+      case "rangeDesc":
+        return (sortBy === "rangeAsc" ? -1 : 1) * (rangeOf?.get(r.code) ?? 0);
       default:
         return r.changePct; // changeDesc
     }
@@ -939,7 +955,7 @@ async function screen(ctx: Ctx, input: Record<string, unknown>): Promise<ToolRes
       const v = extraCols.get(k)?.get(r.code);
       if (v == null) continue;
       const label = k.replace(/[%억]$/, "").replace(/(\d+)일/, "$1일 ");
-      bits.push(k.endsWith("%") ? `${label} ${pct(v)}` : k.endsWith("억") ? `${label} ${v > 0 ? "+" : ""}${v}억` : `${label} ${v}`);
+      bits.push(k.endsWith("고저폭%") ? `${label} ${v}%` : k.endsWith("%") ? `${label} ${pct(v)}` : k.endsWith("억") ? `${label} ${v > 0 ? "+" : ""}${v}억` : `${label} ${v}`);
     }
     const g = gradeOf(ctx, r.code);
     if (g) bits.push(`ML ${g}`);
@@ -1544,6 +1560,7 @@ export const TOOL_DECLS = [
         maxPeriodReturnPct: N,
         minAvgTradeValueEok: S("INTEGER", "기간 평균 일 거래대금 최소 (억)"),
         minTradeValueEok: I,
+        maxTradeValueEok: S("INTEGER", "그날 거래대금 최대 (억; '500억~1000억' → min 500, max 1000)"),
         minMktcapEok: S("INTEGER", "시가총액 최소 (억; 1천억=1000, 1조=10000)"),
         asOfDate: S("STRING", "지난 거래일 기준으로 찾기 YYYY-MM-DD ('어제 5% 갭상승한 종목'처럼 조건 전체를 그날 기준으로, 휴장이면 그 전 거래일). '어제 음봉 오늘 양봉'처럼 날짜별 모양엔 쓰지 마"),
         maxMktcapEok: S("INTEGER", "시가총액 최대 (억)"),
@@ -1587,8 +1604,14 @@ export const TOOL_DECLS = [
         minBodyPct: S("NUMBER", "오늘 몸통 크기 최소 % (장대봉)"),
         minUpperWickPct: S("NUMBER", "윗꼬리 최소 % (올랐다 밀린 폭)"),
         minLowerWickPct: S("NUMBER", "아랫꼬리 최소 % (빠졌다 회복한 폭)"),
+        maxUpperWickPct: S("NUMBER", "윗꼬리 최대 % ('윗꼬리 3% 이내' → 3)"),
+        maxLowerWickPct: N,
         maxLowVsOpenPct: S("NUMBER", "장중 저가가 시가 대비 % 이하 (음수, '시가대비 5% 하락한 저가' → -5)"),
-        maxCloseVsHighPct: S("NUMBER", "종가가 장중 고가 대비 % 이하 (음수, '고가에서 5% 하락' → -5)"),
+        maxCloseVsHighPct: S("NUMBER", "종가가 장중 고가보다 그만큼 이상 낮음 (음수, '고가에서 5% 하락' → -5)"),
+        minCloseVsHighPct: S("NUMBER", "종가가 장중 고가에서 그만큼 안쪽 (음수, '고가에서 3% 이내' → -3, '1~3% 하락' → min -3·max -1)"),
+        rangeDays: S("INTEGER", "최근 N거래일 최고가와 최저가의 차이를 볼 기간 ('5거래일 고가·저가 폭이 작은' → 5)"),
+        minRangePct: N,
+        maxRangePct: S("NUMBER", "그 차이 최대 % (안 말하면 비워 둠: 기간에 맞춘 기본값)"),
         minCloseVsLowPct: S("NUMBER", "종가가 그날 장중 저가보다 % 이상 높음 ('오늘 저가보다 5% 이상 위 종가'·'오늘 저점에서 10% 오른' → 10)"),
         maxCloseVsLowPct: N,
         maxLowVsPrevPct: S("NUMBER", "장중 저가가 전일 종가 대비 % 이하 (음수, '전일 종가보다 5% 빠졌다가' → -5)"),
@@ -1652,7 +1675,7 @@ export const TOOL_DECLS = [
         market: MARKET,
         ml: ML,
         sortBy: S("STRING", "정렬 (기본 changeDesc 오늘 상승률)", {
-          enum: ["changeDesc", "changeAsc", "tradeValue", "periodDesc", "periodAsc", "avgTradeValue", "investorNet"],
+          enum: ["changeDesc", "changeAsc", "tradeValue", "periodDesc", "periodAsc", "avgTradeValue", "investorNet", "rangeAsc", "rangeDesc"],
         }),
         limit: LIMIT,
       },
