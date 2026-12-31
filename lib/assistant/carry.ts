@@ -140,11 +140,13 @@ export function keepPrev(prev: Args | null, args: Args, question: string): { arg
 
 /**
  * 아버지가 말한 날짜로 찾던 중이면 이어 묻기에서도 그 날짜 (2026-12-27 '거래대금 500억'에 12/23 → 12/24, 2027-01-01 '100억이상'에 12/29 → 12/30으로 말없이 바뀜).
- * 앞 조건을 이어받지 않은 새 질문이면 그대로
+ * 앞 조건을 이어받지 않은 새 질문이면 그대로. 대화가 길면 최근 8마디만 와서 날짜를 말한 첫 질문이 안 보이므로, 그때는(cutLatest = 최신 거래일)
+ * 최신 거래일보다 앞날로 찾던 중이면 아버지가 말한 날짜로 봄
  */
-export function keepDate(prev: Args | null, args: Args, question: string, earlier: string[]): Args {
+export function keepDate(prev: Args | null, args: Args, question: string, earlier: string[], cutLatest?: string): Args {
   if (!prev?.asOfDate || args.asOfDate === prev.asOfDate || DATE_WORDS.test(question) || RESET_WORDS.test(question)) return args;
-  if (!earlier.some((t) => DATE_WORDS.test(t))) return args; // AI가 채운 날짜면 최신 자료로
+  const past = !!cutLatest && String(prev.asOfDate).replace(/\D/g, "") < cutLatest;
+  if (!past && !earlier.some((t) => DATE_WORDS.test(t))) return args; // AI가 채운 날짜면 최신 자료로
   return Object.keys(args).some((k) => carryGroup(k) !== "asOf" && !isNoop(k, args[k]) && same(args, prev, k)) ? { ...args, asOfDate: prev.asOfDate } : args;
 }
 

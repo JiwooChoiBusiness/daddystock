@@ -186,8 +186,8 @@ export function fixPriceRange(name: string, args: Args, question: string, prev: 
 const has = (args: Args, re: RegExp) => Object.entries(args).some(([k, v]) => re.test(k) && v != null && v !== "" && v !== false);
 /** [질문의 말, 그 말을 받는 조건, 이름] — 조건이 하나도 없으면 못 건 것 */
 const TOPICS: [RegExp, RegExp, string][] = [
-  [/(?<![신])고가|고점|최고가/, /High|high|Upper|Range|fvg|^turn/, "고가"],
-  [/저가|저점|바닥|(?<!거래량[이은]?|거래대금[이은]?)최저/, /Low|low|Range|fvg|^turn|^maTurn|VolDays$|priorD/, "저가"],
+  [/(?<![신])고가|고점|최고가/, /High|high|Upper|[rR]ange|fvg|^turn/, "고가"],
+  [/저가|저점|바닥|(?<!거래량[이은]?|거래대금[이은]?)최저/, /Low|low|[rR]ange|fvg|^turn|^maTurn|VolDays$|priorD/, "저가"],
   [/꼬리/, /Wick|CloseVs/, "꼬리"],
   [/거래량/, /VolRatio|^volume(?:Down|Up)Days|VolumeRatio/, "거래량"],
   [new RegExp(`거래대[금그굼긍김]`), /TradeValue|VolRatio|VolumeRatio|^volume(?:Down|Up)Days/, "거래대금"],

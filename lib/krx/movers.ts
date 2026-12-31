@@ -22,7 +22,7 @@ export const DEFAULT_MOVERS_PREFS: MoversPrefs = {
 
 /** 개별주만: 스팩(기업인수목적회사) 제외. ETF·ETN은 애초에 주식 일별매매정보에 없음 */
 export function isIndividualStock(row: KrxDailyRow): boolean {
-  return !/스팩|SPAC/i.test(row.name);
+  return !/스팩|SPAC|기업인수목적/i.test(row.name);
 }
 
 /** 마지막 날 시세 + 연속 기간 누적 등락률 */

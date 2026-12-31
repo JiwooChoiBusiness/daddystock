@@ -172,6 +172,9 @@ describe("이어 묻기: 하나씩 더하는 조건", () => {
     expect(keepDate(prev, args, "오늘 거래대금 500억", said)).toBe(args);
     expect(keepDate(prev, args, "거래대금 500억", ["7~20% 상승"])).toBe(args); // AI가 채운 날짜
     expect(keepDate(prev, { minGapPct: 5 }, "5% 갭상승", said)).toEqual({ minGapPct: 5 });
+    // 긴 대화라 날짜를 말한 첫 질문이 잘렸을 때: 최신 거래일보다 앞날이면 유지
+    expect(keepDate(prev, args, "500억이상", ["거래대금 1000억"], "20261230").asOfDate).toBe("2026-12-23");
+    expect(keepDate(prev, args, "500억이상", ["거래대금 1000억"], "20261223")).toBe(args);
   });
 });
 
@@ -181,6 +184,7 @@ describe("못 건 조건은 답에 밝힘", () => {
     expect(u("순매수 거래량이 20일 평균 보다 5배 증가한 종목", { minVolRatio: 5, volumeBasis: "volume" })).toEqual(["순매수가 평소의 몇 배인지는 아직 찾을 수 없어요. 여기서는 전체 거래량 기준이에요."]);
     expect(u("20일 평균 거래량이 최저인곳", { lowestInDays: 20, sortBy: "changeAsc" })).toEqual(["거래량 조건은 걸지 못하고 찾았어요."]);
     expect(u("오늘 거래량이  최저인곳", { todayChange: "down", volumeBasis: "volume" })).toEqual(["거래량 조건은 걸지 못하고 찾았어요."]);
+    expect(u("최근5거래일중 고가와 저가의 폭이 작은종목", { rangeDays: 5, sortBy: "rangeAsc" })).toEqual([]);
     expect(u("고가에서 3% 이내", { minCloseVsHigh: -3 })).toEqual(["고가 조건은 걸지 못하고 찾았어요."]); // AI가 지어낸 이름
     expect(u("평균 거래대금 50억~100억", { minAvgTradeValueEok: 50 })).toEqual(["'100억' 조건은 걸지 못하고 찾았어요."]);
     expect(u("5일 평균 거래량의 2배", { minVolRatio: 2, volumeBasis: "volume" })).toEqual(["평균은 5일이 아니라 직전 20거래일로 계산했어요."]);
@@ -233,7 +237,7 @@ describe("기록에 남은 대화를 그대로 다시 (AI 응답 흉내)", () =>
   const sse = (parts: unknown[]) => new Response(`data: ${JSON.stringify({ candidates: [{ content: { role: "model", parts } }], usageMetadata: { totalTokenCount: 10 } })}\n\n`, { status: 200, headers: { "Content-Type": "text/event-stream" } });
 
   /** [질문, AI가 넣은 조건] 을 차례로 묻고, 실제로 검색에 쓴 조건과 답을 돌려줌 */
-  async function chat(turns: [string, Args][]) {
+  async function chat(turns: [string, Args][], keep = Infinity) {
     vi.stubEnv("GEMINI_API_KEY", "test-key");
     vi.stubEnv("GEMINI_MODELS", "test-model");
     vi.spyOn(tools, "loadCtx").mockResolvedValue({ days: [{ basDd: "20261229", rows: [] }], flows: [], ml: null } as never);
@@ -244,7 +248,7 @@ describe("기록에 남은 대화를 그대로 다시 (AI 응답 흉내)", () =>
       const replies = [sse([{ functionCall: { name: S, args } }]), sse([{ text: "12월 29일 마감 기준\n이렇게 찾았어요: 조건\n3개예요." }])];
       vi.stubGlobal("fetch", vi.fn(async () => replies.shift() ?? sse([{ text: "끝" }])));
       history.push({ role: "user", text: q });
-      const r = await ask(history);
+      const r = await ask(history.slice(-Math.min(keep, history.length)));
       out.push({ args: JSON.parse(r.lastQuery!.slice(S.length + 1)) as Args, text: r.text });
       history.push({ role: "assistant", text: r.text, lastQuery: r.lastQuery });
     }
@@ -289,6 +293,31 @@ describe("기록에 남은 대화를 그대로 다시 (AI 응답 흉내)", () =>
       ["20일 평균거래량의 2배", { volumeBasis: "volume", volumeUpDays: 1, minTodayChangePct: 5 }],
     ]);
     expect(r[1].args).toEqual({ maxTodayChangePct: 15, minTodayChangePct: 5, minAvgTradeValueEok: 50, volumeBasis: "volume", minVolRatio: 2 });
+  });
+
+  it("5번째 질문이라 첫 질문의 날짜가 안 와도 그 날짜로 찾음 (2027-01-01 운영 확인 때 12/28 → 12/30)", async () => {
+    const day = { asOfDate: "2026-12-28" };
+    const base = { ...rise, ...value2, minCloseVsHighPct: -3 };
+    const r = await chat([
+      ["12월28일 고가에서 2%이내의 하락 하고 7~20% 오른종목", { ...rise, minCloseVsHighPct: -2, ...day }],
+      ["20일평균 거래대금 보다 2배 이상", { ...rise, minCloseVsHighPct: -2, ...value2, ...day }],
+      ["고가에서 3%이내의 꼬리", { ...base, ...day }],
+      ["거래대금 1000억", { ...base, minTradeValueEok: 1000, ...day }],
+      ["500억이상", { ...base, minTradeValueEok: 500, asOfDate: "2026-12-29" }],
+    ], 8);
+    expect(r[4].args).toEqual({ ...base, minTradeValueEok: 500, ...day });
+  });
+
+  it("요약이 늦어 목록만 보여 줄 때도 조건을 밝힘", async () => {
+    vi.stubEnv("GEMINI_API_KEY", "test-key");
+    vi.stubEnv("GEMINI_MODELS", "busy-model");
+    vi.spyOn(tools, "loadCtx").mockResolvedValue({ days: [{ basDd: "20261229", rows: [] }], flows: [], ml: null } as never);
+    vi.spyOn(TOOL_IMPL, S).mockResolvedValue({ data: { basDd: "20261229", count: 1, conditions: ["오늘 거래대금 500억 이상"] }, cards: { title: "x (1종목)", items: [{ code: "000001", name: "종목", market: "KOSPI", sub: "" }] } } as never);
+    const replies = [sse([{ functionCall: { name: S, args: { minTradeValueEok: 500 } } }])];
+    vi.stubGlobal("fetch", vi.fn(async () => replies.shift() ?? new Response("{}", { status: 429 })));
+    const r = await ask([{ role: "user", text: "거래대금 500억 이상" }]);
+    expect(r.conditions).toEqual(["오늘 거래대금 500억 이상"]);
+    expect(r.text).toContain("이렇게 찾았어요: 오늘 거래대금 500억 이상");
   });
 
   it("못 건 조건은 조건 줄 바로 아래에 밝힘", async () => {

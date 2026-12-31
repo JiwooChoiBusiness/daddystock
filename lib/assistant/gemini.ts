@@ -902,7 +902,7 @@ export async function ask(history: ChatTurn[], opts: AskOptions = {}): Promise<A
           // 조건 하나만 더한 이어 묻기면 AI가 버린 앞 조건을 되살리고, 앞에서 말한 날짜도 그대로
           const joined = follow && !stale ? keepPrev(before, own, lastQ) : null;
           if (follow) [carryNote, joinNote] = [stale?.note ?? null, joined?.note ?? null];
-          const args = follow ? keepDate(before, stale?.args ?? joined?.args ?? own, lastQ, earlier) : own;
+          const args = follow ? keepDate(before, stale?.args ?? joined?.args ?? own, lastQ, earlier, history[0]?.role === "assistant" ? latestDd : undefined) : own;
           const impl = Object.hasOwn(TOOL_IMPL, name) ? TOOL_IMPL[name] : undefined;
           const sig = name + " " + JSON.stringify(Object.fromEntries(Object.entries(args).sort(([a], [b]) => a.localeCompare(b))));
           return { name, callName, agents, testRule, chart, args, impl, sig };
@@ -1001,6 +1001,7 @@ export async function ask(history: ChatTurn[], opts: AskOptions = {}): Promise<A
             sums = Object.entries(stats).filter(([k, v]) => typeof v === "number" && /Eok$|_억$/.test(k)).map(([, v]) => v as number);
             const cs = (result.data as { conditions?: unknown } | null)?.conditions;
             if (isList) lastConds = Array.isArray(cs) ? cs.filter((c): c is string => typeof c === "string") : null;
+            if (isList && !budget) bestConditions = lastConds; // 요약이 늦어 목록만 보여 줄 때도 조건은 밝힘
             const dd = (result.data as { basDd?: unknown } | null)?.basDd;
             if (typeof dd === "string") lastDd = dd;
             // 결과 먼저: 목록이 나오면 AI 설명을 기다리지 않고 화면에 바로 (같은 조회를 다시 받은 거면 안 보냄)
@@ -1053,7 +1054,7 @@ export async function ask(history: ChatTurn[], opts: AskOptions = {}): Promise<A
       ...(budget ? { summary: available ? "automatic" as const : "unavailable" as const } : {}),
       text: bestAnalysis ? automaticSummary(bestAnalysis) : budget
         ? (available ? "조건에 맞는 종목 " + bestCards!.items.length + "개를 찾았어요. 아래 목록에서 확인해 주세요." : "조건에 맞는 종목이 없어요.")
-        : [timeoutText(bestCards!), ...(callLog.every((c) => c.name === "screen_stocks") ? unmetNow() : [])].join("\n"),
+        : [timeoutText(bestCards!), ...(bestConditions?.length ? [`이렇게 찾았어요: ${bestConditions.join(" + ")}`] : []), ...(callLog.every((c) => c.name === "screen_stocks") ? unmetNow() : [])].join("\n"),
       basDd: bestAnalysis?.basDd,
       conditions: bestConditions ?? undefined,
       cards: bestCards,
@@ -1623,11 +1624,12 @@ export function tidyAnswer(text: string): string {
 }
 
 /** 답 첫머리 'O월 O일 마감 기준'이 이번 조회의 기준일과 다르면 바로잡기 — AI가 지시문 예시 날짜를 베낀 일(2026-12-11 '12월 4일 마감 기준')
- *  기준일이 여럿이면(수급이 하루 늦는 등) 그중 하나와 맞으면 그대로 둔다 */
+ *  '12/30(수) 마감 기준'으로 쓴 것도 봄 (2027-01-01: 12/29 자료에 '12/30 마감 기준'). 기준일이 여럿이면(수급이 하루 늦는 등) 그중 하나와 맞으면 그대로 둔다 */
 export function fixDateHeader(text: string, basDds: string[]): string {
   const dds = [...new Set(basDds.filter((d) => /^\d{8}$/.test(d)))].sort();
   if (!dds.length) return text;
-  return text.replace(/(\d{1,2})월\s*(\d{1,2})일\s*마감\s*기준/, (m, mo: string, da: string) => {
+  const plainDate = text.replace(/(?<![\d/~.])(\d{1,2})\/(\d{1,2})(?:\s*\([월화수목금토일]\))?\s*마감\s*기준/, "$1월 $2일 마감 기준");
+  return plainDate.replace(/(\d{1,2})월\s*(\d{1,2})일\s*마감\s*기준/, (m, mo: string, da: string) => {
     const md = `${mo.padStart(2, "0")}${da.padStart(2, "0")}`;
     if (dds.some((d) => d.slice(4) === md)) return m;
     const d = dds.at(-1)!;
