@@ -1510,7 +1510,10 @@ function writeFoundLine(text: string, conds: string[], { count, pastDay }: { cou
   if (i >= 0) {
     const m = /^(.*?)이렇게 찾았어요\s*[:：]?\s*(.*)$/.exec(lines[i])!;
     const rest = /\.\s+(\S.*)$/.exec(m[2].replace(/^[^.]*?(?=\.\s)/, "")); // 같은 줄에 이어 쓴 다음 문장은 살림
-    lines.splice(i, 1, ...(m[1].trim() && !/^[-*•\s]+$/.test(m[1]) ? [m[1].trim()] : []), line, ...(rest ? [rest[1]] : []));
+    // '마감 기준 (이렇게 찾았어요: …)'처럼 괄호 안에 쓴 줄이면 괄호도 같이 걷어냄 (2027-01-01 '12월 28일 마감 기준 (')
+    const before = m[1].replace(/\s*[(（]\s*$/, "");
+    const after = rest && (before !== m[1] ? rest[1].replace(/^([^()（）]*)[)）]\s*$/, "$1") : rest[1]);
+    lines.splice(i, 1, ...(before.trim() && !/^[-*•\s]+$/.test(before) ? [before.trim()] : []), line, ...(after ? [after] : []));
     return lines.join("\n");
   }
   const h = lines.findIndex((l) => /마감\s*기준/.test(l));
@@ -1612,9 +1615,25 @@ export function fixStockFacts(text: string, items: { name: string; sub?: string;
   }).join("\n");
 }
 
-/** 이상한 머리말 정리: "증권데이터 분석 중..." · '---' 줄 · "### [검색 결과]" 같은 대괄호 제목 */
-export function tidyAnswer(text: string): string {
+// 지난 날 검색 때 AI에게만 주는 메모(tools.ts "표·카드의 '오늘'은 12/28 장이에요")
+const DAY_MEMO = /표\s*[·ㆍ,/]?\s*카드의\s*['"‘’“”]?오늘['"‘’“”]?은\s*(?:\d{1,2}\/\d{1,2}|\d{1,2}월\s*\d{1,2}일)\s*(?:\([월화수목금토일]\))?\s*장(?:이에요|입니다|이야|임)?\s*\.?/g;
+/** 그 메모를 답에 베낀 것을 지움 — 날짜를 틀리게 옮기기도 함 (2027-01-01 12/28 자료에 "(표·카드의 '오늘'은 12/30 장이에요)") */
+function dropDayMemo(text: string): string {
   return text
+    .split("\n")
+    .flatMap((l) => {
+      const cut = l.replace(DAY_MEMO, "");
+      if (cut === l) return [l];
+      const clean = cut.replace(/\s*[(（]\s*[)）]/g, "").trimEnd();
+      return /^[-*•\s]*$/.test(clean) ? [] : [clean];
+    })
+    .join("\n");
+}
+
+/** 이상한 머리말 정리: "증권데이터 분석 중..." · '---' 줄 · "### [검색 결과]" 같은 대괄호 제목 · 베낀 메모 · '마감 기준 ('로 끝난 괄호 */
+export function tidyAnswer(text: string): string {
+  return dropDayMemo(text)
+    .replace(/(마감[ \t]*기준)[ \t]*[(（][ \t]*$/m, "$1")
     .replace(/^[^\n]{0,30}?(?:분석|조회|검색|확인)\s*중\s*(?:\.{2,}|…)\s*/, "")
     .split("\n")
     .filter((l) => !/^\s*-{3,}\s*$/.test(l) && !/^\s*#{1,6}\s*\[[^\]]*\]\s*$/.test(l))
